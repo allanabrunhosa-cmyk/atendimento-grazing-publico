@@ -12,6 +12,10 @@ export type LeitorProjecoesRecebidasOperacao=(pedidos:PedidoProjecaoRecebidaOper
 const tipoSeguro=(v:unknown)=>typeof v==='string'&&/^[a-z_]{1,80}$/.test(v)?v:'desconhecido';
 const emojiValido=(v:unknown):v is string=>typeof v==='string'&&v.length<=128&&/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(v)&&/^[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}\u200d]+$/u.test(v);
 const textoSnapshot=(p:SnapshotRecebida)=>p.formato==='reaction'?p.estado==='emoji'?`Reagiu com ${p.emoji}`:p.estado==='removida'?'Reação removida.':AVISO_REACAO_INDISPONIVEL:p.formato==='album'?AVISO_ALBUM_RECEBIDO:p.formato==='meta_nao_suportada'?AVISO_META_FORMATO_NAO_SUPORTADO:AVISO_MENSAGEM_RECEBIDA_INDISPONIVEL;
+/** A Meta entrega o invólucro 131051 sem tipo nem conteúdo. Não há o que responder:
+ * a mensagem fica no histórico, mas não reabre conversa nem vira pendência. */
+export const mensagemSemConteudoMetaOperacao=(metadados:Record<string,unknown>)=>objetoOperacao(metadados.projecaoRecebida)&&metadados.projecaoRecebida.formato==='meta_nao_suportada';
+export const SQL_MENSAGEM_SEM_CONTEUDO_META="(m.tipo='unsupported' AND m.metadados->'projecaoRecebida'->>'formato'='meta_nao_suportada')";
 /** Somente campos conhecidos viram projeção. O recibo durável conserva o original. */
 export function projetarMensagemRecebidaOperacao(item:Record<string,unknown>):ProjecaoMensagemRecebidaOperacao{
  const tipoOriginal=tipoSeguro(item.type);let projecaoRecebida:SnapshotRecebida={versao:1,formato:'indisponivel'};
