@@ -16,7 +16,8 @@ const motivos:Record<string,string>={
 const causasMeta:Record<string,string>={
  '190':'A credencial da Meta expirou ou ficou inválida.',
  '131026':'O WhatsApp não conseguiu entregar a mensagem. A Meta não informou a causa específica.',
- '131042':'A Meta identificou um problema no pagamento da conta comercial.',
+ '131031':'A Meta bloqueou a conta do WhatsApp Business. Confira o Gerenciador do WhatsApp.',
+ '131042':'A Meta acusa problema de cobrança na conta do WhatsApp Business: pagamento pendente ou forma de pagamento recusada.',
  '131047':'A janela de 24 horas terminou. Use um template aprovado.',
  '131053':'O WhatsApp não conseguiu carregar o arquivo. Confira o formato e o tamanho.',
  '131049':'A Meta bloqueou a entrega desta mensagem de marketing.',
