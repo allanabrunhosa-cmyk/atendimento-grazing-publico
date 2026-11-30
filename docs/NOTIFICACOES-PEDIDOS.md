@@ -1,0 +1,83 @@
+# Notificações de pedidos
+
+## O que faz
+
+Duas mensagens automáticas de WhatsApp, disparadas pelo status do pedido no site.
+Cada uma usa um template aprovado na Meta, escolhido em Automações.
+
+| Notificação | Dispara quando o pedido fica | Trava |
+| --- | --- | --- |
+| Pedido recebido | Pago Online (`processing`) ou Pago Manual / Confirmado (`completed`) | Entrega marcada para hoje ou depois. Sem data de entrega, só pedido criado hoje ou ontem. |
+| Saiu para entrega | Retirado (`retirado-entrega`) | Só pedido com entrega (`delivery`), nunca retirada na loja (`takeaway`), e com entrega marcada para hoje. |
+
+- A data e o método de entrega vêm do plugin de entrega (`exwfood_date_deli_unix` e
+  `exwfood_order_method`). O dia é comparado no horário de São Paulo.
+- Cada pedido recebe cada notificação no máximo uma vez.
+- O aviso de pago continua válido se o pedido avança para Impresso, Pronto ou
+  Retirado antes do envio. Cancelado, estornado ou negado cancelam o envio pendente.
+- Um pedido barrado pelas travas aparece em "Últimos disparos" com o motivo
+  (por exemplo, "Não enviada: retirada na loja").
+- A mensagem entra na conversa aberta do cliente. Sem conversa aberta, cria uma
+  nova, que segue a mesma regra das conversas recebidas: com a Donatella fora do
+  automático, a conversa fica com a equipe.
+- Antes do envio, o serviço confere de novo a regra, o status, as travas, o
+  telefone e o template.
+
+## O que não faz
+
+- Não move negócios no pipeline (as regras de CRM do sistema anterior ficam desligadas).
+- Não executa as três regras importadas do sistema anterior, nem o "feedback no dia
+  seguinte". No escopo de chat humano, só valem as regras salvas pelo painel.
+- Salvar no painel não liga a recepção nem os envios. Isso fica no servidor.
+
+## Chaves no servidor
+
+Em `woocommerce`, na configuração privada da operação:
+
+- `notificacoesPedidos: true` liga a recepção do webhook e o envio das notificações.
+  Só é aceita no escopo `chat_humano`, fase `humano`. `automacoesHabilitadas`
+  continua `false`.
+- `webhookSecret`: o segredo dos webhooks do Woo.
+- `webhookIds`: os IDs dos dois webhooks do Woo, como texto.
+- `url`: o endereço da loja; precisa bater com o `X-WC-Webhook-Source`.
+
+A saúde (`/operacao/saude`) mostra `notificacoesPedidos`.
+
+## Permissão
+
+"Notificações de pedidos" ganhou a ação **editar** no HUB (`automacoes.editar`).
+Ver continua em `automacoes.visualizar`. Perfis antigos com "configurar" herdam editar.
+
+## Ativação, nesta ordem
+
+1. Publicar o código. Sem `notificacoesPedidos`, nada muda na operação.
+2. Dar a permissão de editar a quem vai configurar.
+3. Em Automações, escolher o template de cada notificação, ligar cada uma e salvar.
+   Prefira templates de utilidade: os de marketing têm limite por pessoa na Meta
+   (erro 131049).
+4. Gerar um segredo longo e criar dois webhooks no WooCommerce (Configurações →
+   Avançado → Webhooks), os dois **pausados**:
+   - Tópicos: "Pedido criado" e "Pedido atualizado".
+   - URL de entrega: `https://atendimento.grazinghub.com.br/api/atendimento/woocommerce/webhook`.
+   - Segredo: o gerado. Versão da API: WP REST API v3.
+5. Pôr `webhookSecret`, os dois `webhookIds` e `notificacoesPedidos: true` na
+   configuração privada, reiniciar o serviço e conferir a saúde.
+6. Ativar os dois webhooks no Woo. O ping de ativação recebe 200.
+7. Acompanhar "Últimos disparos" em Automações.
+
+## Como desligar
+
+- Uma notificação: desmarcar "Notificação ligada" e salvar.
+- Todas: `notificacoesPedidos: false` e reiniciar, ou pausar os webhooks no Woo.
+
+## Validação
+
+- `testes/atendimento/woocommerce-notificacoes-pedido.test.ts`: regras do painel,
+  travas de data e método, dia de São Paulo, escopo de chat humano e transporte.
+- `testes/atendimento/operacao-automacoes-painel.test.tsx` e
+  `operacao-interface.test.tsx`: tela, permissão, gravação explícita e falhas.
+- `testes/atendimento/woocommerce-notificacoes-pedido-banco.ts` (fora do vitest,
+  PostgreSQL local fictício): painel → webhook assinado → execução → fila →
+  validação final → worker com transporte simulado. 47 verificações, nenhum envio
+  externo. Inclui regra antiga ativa ignorada, retirada na loja, pedidos antigos,
+  regra alterada e pedido cancelado antes do envio.

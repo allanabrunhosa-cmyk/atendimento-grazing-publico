@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Escolha } from './operacao-ui';
 import FollowupOperacao from './FollowupOperacao';
-import { limparTextoOperacao, type AgendaOperacao, type ClienteOperacao, type ItemPipelineOperacao, type SessaoOperacao, type StatusAutomacoesPedido } from './operacao-api';
+import NotificacoesPedidoOperacao from './NotificacoesPedidoOperacao';
+import { limparTextoOperacao, type AgendaOperacao, type ClienteOperacao, type ItemPipelineOperacao, type SessaoOperacao } from './operacao-api';
 import type { CasoDuvida, CandidatoConhecimento } from '../../src/lib/atendimento/duvidas-aprendizagem';
 
 type Propriedades={tela:string;cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void};
@@ -46,14 +47,9 @@ function ConhecimentoOperacao({cliente,sessao,falhar,avisar}:Propriedades){
 }
 
 function AutomacoesOperacionais({cliente,sessao,falhar,avisar}:Propriedades){
- return <section className="panel operacao-form operacao-configuracao"><h2>Automações</h2><p className="muted">Acompanhamento das conversas e notificações de pedidos. Cada alteração é salva explicitamente; os envios continuam sujeitos à liberação do servidor.</p>{sessao.usuario.permissoes.includes('automacoes.visualizar')&&<AutomacoesPedidoOperacao cliente={cliente} falhar={falhar}/>}<FollowupOperacao cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar}/></section>;
+ return <section className="panel operacao-form operacao-configuracao"><h2>Automações</h2><p className="muted">Acompanhamento das conversas e notificações de pedidos. Cada alteração é salva explicitamente; os envios continuam sujeitos à liberação do servidor.</p>{sessao.usuario.permissoes.includes('automacoes.visualizar')&&<NotificacoesPedidoOperacao cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar}/>}<FollowupOperacao cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar}/></section>;
 }
 
-function AutomacoesPedidoOperacao({cliente,falhar}:Pick<Propriedades,'cliente'|'falhar'>){
- const [estado,setEstado]=useState<StatusAutomacoesPedido|null>(null),[situacao,setSituacao]=useState<'carregando'|'pronto'|'falha'>('carregando'),[rodada,setRodada]=useState(0);
- useEffect(()=>{let vivo=true;queueMicrotask(async()=>{if(!vivo)return;setSituacao('carregando');try{const s=await cliente.status();if(vivo){setEstado(s.woocommerce);setSituacao('pronto');}}catch(e){if(vivo){setEstado(null);setSituacao('falha');falhar(e);}}});return()=>{vivo=false;};},[cliente,falhar,rodada]);
- return <section className="operacao-resposta" aria-label="Notificações de pedidos"><h2>Notificações de pedidos</h2>{situacao==='carregando'?<p role="status">Conferindo notificações de pedidos…</p>:estado?<><p>Regras disponíveis: {estado.regras}. Execução: {estado.habilitado?'habilitada':'desligada'}. Envios: {estado.enviosLiberados?'liberados pelo servidor':'desarmados'}.</p><p>Pendências de execução: {estado.pendentes}. Transferidas à fila de envio: {estado.enfileiradas}. Canceladas: {estado.canceladas}.</p><p>Última recepção: {estado.ultimaRecepcao?<time dateTime={estado.ultimaRecepcao}>{data(estado.ultimaRecepcao)}</time>:'Nenhuma recepção registrada.'}</p><p className="muted">A transferência à fila não comprova entrega. Pausar a Donatella não suspende estas notificações de pedidos; a liberação delas é controlada separadamente no servidor.</p></>:<p role="status">{situacao==='falha'?'Não foi possível conferir as notificações de pedidos. Atualize para tentar novamente.':'Situação das notificações de pedidos ainda não informada pelo servidor.'}</p>}<button className="btn" disabled={situacao==='carregando'} onClick={()=>setRodada(r=>r+1)}><RefreshCw size={16}/>Atualizar notificações de pedidos</button></section>;
-}
 
 
 function AgendaOperacional({cliente,sessao,falhar,avisar}:Propriedades){

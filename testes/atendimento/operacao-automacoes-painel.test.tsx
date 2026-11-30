@@ -6,7 +6,13 @@ import PaineisOperacao from '../../apps/atendimento-chat-consulta/PaineisOperaca
 import {criarClienteOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 
 const em='2026-10-10T14:00:00.000Z';
-const sessao:SessaoOperacao={usuario:{id:'usuario-ficticio',nome:'Pessoa de teste',perfilId:'fixture',permissoes:['consultar','automacoes.visualizar','followup.visualizar','followup.editar']},csrf:'fixture',modo:'homologacao',escritasReais:false};
+const sessao:SessaoOperacao={usuario:{id:'usuario-ficticio',nome:'Pessoa de teste',perfilId:'fixture',permissoes:['consultar','automacoes.visualizar','automacoes.editar','followup.visualizar','followup.editar']},csrf:'fixture',modo:'homologacao',escritasReais:false};
+const modelos=[
+ {id:'modelo-utilidade',nome:'pedido_confirmado_ficticio',idioma:'pt_BR',categoria:'UTILITY',cabecalho:null,corpo:'Olá {{1}}, recebemos o pedido {{2}}.',rodape:null,posicoes:2,suportado:true},
+ {id:'modelo-marketing',nome:'pedido_marketing_ficticio',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Pedido {{1}} a caminho!',rodape:null,posicoes:1,suportado:true},
+ {id:'modelo-imagem',nome:'promo_imagem_ficticia',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Promoção',rodape:null,posicoes:0,suportado:false},
+];
+const notificacoes={regras:[{tipo:'pedido_pago',ativa:false,modeloId:null,camposVariaveis:[],versao:0,atualizadaEm:null,integra:true},{tipo:'saiu_entrega',ativa:true,modeloId:'modelo-marketing',camposVariaveis:['id'],versao:2,atualizadaEm:em,integra:true}],modelos,execucoes:[{id:'fa330010-0000-4000-a000-000000000010',pedido:'4401',tipo:'saiu_entrega',estado:'cancelada',codigo:'RETIRADA_NA_LOJA',criadaEm:em,enfileiradaEm:null,conversaId:null,mensagemEstado:null},{id:'fa330011-0000-4000-a000-000000000011',pedido:'4402',tipo:'pedido_pago',estado:'enfileirada',codigo:'ENFILEIRADA',criadaEm:em,enfileiradaEm:em,conversaId:'fa330012-0000-4000-a000-000000000012',mensagemEstado:'entregue'}]};
 const json=(v:unknown)=>new Response(JSON.stringify(v),{headers:{'content-type':'application/json'}});
 function fixture(){
  let pendentes=2;
@@ -17,6 +23,8 @@ function fixture(){
   if(p==='/status')return json({modo:'homologacao',enviosReais:false,receptor:'desarmado',fila:{pendentes:0,incertos:0,falhas:0},backup:{ultimoSucessoEm:null,falha:null},agente:{modo:'desligado',modelo:'fixture',disponivel:false},woocommerce:{habilitado:false,enviosLiberados:false,regras:3,pendentes,enfileiradas:4,canceladas:1,ultimaRecepcao:em},atualizadoEm:em,importadoEm:em});
   if(p==='/agente/followup')return json({configuracao,versao:3,origem:'local'});
   if(p==='/agente/followup/configurar'&&o?.method==='POST')return json({versao:4});
+  if(p==='/automacoes/pedidos'&&(o?.method??'GET')==='GET')return json(notificacoes);
+  if(p==='/automacoes/pedidos/configurar'&&o?.method==='POST')return json({tipo:'pedido_pago',versao:1});
   if(p==='/configuracao')return json({versao:1,agente:{modo:'desligado',modelo:'fixture'},horarios:{inicio:'09:00',fim:'18:00',dias:[1,2,3,4,5]},automacoes:false,enviosReais:false});
   if(p==='/agente')return json({modo:'desligado',modelo:'fixture',maxTokens:512,equipeApoio:'fixture',limites:{maxChamadas:2,custoPorChamadaCentavos:2,maxCustoCentavos:4,maxDuracaoMs:10000,timeoutChamadaMs:5000},custoCentavosDia:0,autoridadeAutomatica:false,grupoExterno:'indisponivel',versao:1,credenciais:{anthropic:false,woo:false,voz:false},enviosReais:false});
   throw Error('ENDPOINT_FIXTURE_INEXISTENTE:'+p);
@@ -30,7 +38,7 @@ it('Automações reúne acompanhamento e pedidos sem formulário ou consulta de 
  const {buscar,falhar}=montar();
  expect(await screen.findByLabelText('Mensagem de acompanhamento')).toBeTruthy();
  const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
- await within(pedidos).findByText('Regras disponíveis: 3. Execução: desligada. Envios: desarmados.');
+ await within(pedidos).findByText('Recepção dos pedidos do site: desligada no servidor. Envios: desarmados. Notificações ligadas: 3.');
  expect(screen.queryByLabelText('Início do atendimento')).toBeNull();
  expect(screen.queryByLabelText('Fim do atendimento')).toBeNull();
  expect(screen.queryByText('Dias de atendimento')).toBeNull();
@@ -55,10 +63,10 @@ it('acompanhamento mantém salvamento explícito, versão e idempotência sem al
 it('reconferir notificações não salva nem descarta uma edição do acompanhamento',async()=>{
  const {buscar,alterarPendentes}=montar();
  const intervalo=await screen.findByLabelText('Intervalo em minutos'),painel=await screen.findByRole('region',{name:'Notificações de pedidos'});
- await within(painel).findByText(/Pendências de execução: 2/);
+ await within(painel).findByText(/Na fila: 2\./);
  fireEvent.change(intervalo,{target:{value:'75'}});alterarPendentes();
  fireEvent.click(within(painel).getByRole('button',{name:'Atualizar notificações de pedidos'}));
- await within(painel).findByText(/Pendências de execução: 1/);
+ await within(painel).findByText(/Na fila: 1\./);
  expect(intervalo).toHaveProperty('value','75');
  expect(screen.getByRole('button',{name:'Salvar acompanhamento'})).toHaveProperty('disabled',false);
  expect(buscar.mock.calls.every(([,o])=>o?.method==='GET')).toBe(true);
@@ -71,4 +79,43 @@ it('o acompanhamento conserva limites numéricos e permissão de configuração'
  fireEvent.change(intervalo,{target:{value:'4'}});
  expect(screen.getByRole('button',{name:'Salvar acompanhamento'})).toHaveProperty('disabled',true);
  expect(buscar.mock.calls.every(([,o])=>o?.method==='GET')).toBe(true);
+});
+
+it('notificações de pedido mostram as duas regras, travas e últimos disparos sem gravar',async()=>{
+ const {buscar,falhar}=montar();
+ const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
+ expect(await within(pedidos).findByRole('heading',{name:'Pedido recebido'})).toBeTruthy();
+ expect(within(pedidos).getByRole('heading',{name:'Saiu para entrega'})).toBeTruthy();
+ expect(within(pedidos).getByText(/não vale para retirada na loja/)).toBeTruthy();
+ expect(within(pedidos).getByText(/Template de marketing: a Meta limita/)).toBeTruthy();
+ expect(within(pedidos).getByText('Pedido 12345 a caminho!')).toBeTruthy();
+ const historico=within(pedidos).getByRole('region',{name:'Últimos disparos'});
+ expect(within(historico).getByText('Não enviada: retirada na loja')).toBeTruthy();
+ expect(within(historico).getByText('Entregue')).toBeTruthy();
+ expect(within(pedidos).getByRole('button',{name:'Salvar pedido recebido'})).toHaveProperty('disabled',true);
+ expect(buscar.mock.calls.every(([,o])=>(o?.method??'GET')==='GET')).toBe(true);
+ expect(falhar).not.toHaveBeenCalled();
+});
+it('salvar pedido recebido envia template, variáveis, versão e idempotência',async()=>{
+ const {cliente,buscar,avisar,falhar}=montar();await cliente.sessao();
+ const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
+ await within(pedidos).findByRole('heading',{name:'Pedido recebido'});
+ fireEvent.click(within(pedidos).getByRole('combobox',{name:'Template de Pedido recebido'}));
+ expect(screen.queryByRole('option',{name:/promo_imagem_ficticia/})).toBeNull();
+ const opcao=await screen.findByRole('option',{name:/pedido_confirmado_ficticio/});fireEvent.pointerDown(opcao,{pointerType:'mouse'});fireEvent.click(opcao);
+ await within(pedidos).findByText('Olá Maria, recebemos o pedido 12345.');
+ const ligar=within(within(pedidos).getByRole('region',{name:'Pedido recebido'})).getByRole('checkbox',{name:'Notificação ligada'});fireEvent.click(ligar);
+ fireEvent.click(within(pedidos).getByRole('button',{name:'Salvar pedido recebido'}));
+ await waitFor(()=>expect(avisar).toHaveBeenCalled());
+ const escritas=buscar.mock.calls.filter(([,o])=>o?.method==='POST');
+ expect(escritas).toHaveLength(1);expect(String(escritas[0][0])).toMatch(/\/automacoes\/pedidos\/configurar$/);
+ expect(JSON.parse(String(escritas[0][1]?.body))).toEqual({tipo:'pedido_pago',ativa:true,modeloId:'modelo-utilidade',camposVariaveis:['billing.first_name','id'],versao:0,idempotencia:expect.any(String)});
+ expect(falhar).not.toHaveBeenCalled();
+});
+it('sem permissão de editar, as notificações ficam só para consulta',async()=>{
+ const {buscar}=montar(['consultar','automacoes.visualizar']);
+ const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
+ await within(pedidos).findByText(/Editar as notificações exige a permissão/);
+ expect(within(pedidos).getAllByRole('checkbox',{name:'Notificação ligada'}).every(c=>(c as HTMLInputElement).disabled)).toBe(true);
+ expect(buscar.mock.calls.every(([,o])=>(o?.method??'GET')==='GET')).toBe(true);
 });
