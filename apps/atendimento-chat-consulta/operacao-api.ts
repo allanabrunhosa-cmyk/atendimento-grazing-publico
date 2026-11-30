@@ -33,7 +33,7 @@ export type ConfiguracaoOperacao = {versao:number;agente:{modo:'desligado'|'rasc
 export type TipoNotificacaoPedido = 'pedido_pago'|'saiu_entrega';
 export type CampoNotificacaoPedido = 'billing.first_name'|'id';
 export type RegraNotificacaoPedido = {tipo:TipoNotificacaoPedido;ativa:boolean;modeloId:string|null;camposVariaveis:CampoNotificacaoPedido[];versao:number;atualizadaEm:string|null;integra:boolean};
-export type ModeloNotificacaoPedido = {id:string;nome:string;idioma:string;categoria:string|null;cabecalho:string|null;corpo:string;rodape:string|null;posicoes:number;suportado:boolean};
+export type ModeloNotificacaoPedido = {id:string;nome:string;idioma:string;categoria:string|null;cabecalho:string|null;corpo:string;rodape:string|null;variaveis:string[];posicoes:number;suportado:boolean};
 export type ExecucaoNotificacaoPedido = {id:string;pedido:string;tipo:TipoNotificacaoPedido;estado:string;codigo:string|null;criadaEm:string;enfileiradaEm:string|null;conversaId:string|null;mensagemEstado:string|null};
 export type NotificacoesPedidoOperacao = {regras:RegraNotificacaoPedido[];modelos:ModeloNotificacaoPedido[];execucoes:ExecucaoNotificacaoPedido[]};
 export type FollowupOperacao = {configuracao:{habilitado:boolean;minutos:number;texto:string};versao:number;origem:'legado'|'local'|'ausente'};
@@ -241,7 +241,7 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
    const campo=(v:unknown)=>{if(v!=='billing.first_name'&&v!=='id')throw new ErroOperacao('INVALIDO');return v as CampoNotificacaoPedido;};
    return {
     regras:registros(d.regras,2).map(r=>({tipo:tipo(r.tipo),ativa:booleano(r.ativa),modeloId:nulo(r.modeloId,180),camposVariaveis:(Array.isArray(r.camposVariaveis)&&r.camposVariaveis.length<=20?r.camposVariaveis:[null]).map(campo),versao:inteiro(r.versao),atualizadaEm:r.atualizadaEm===null?null:instante(r.atualizadaEm),integra:booleano(r.integra)})),
-    modelos:registros(d.modelos,500).map(m=>({id:texto(m.id,180),nome:texto(m.nome,512),idioma:texto(m.idioma,20),categoria:nulo(m.categoria,40),cabecalho:nulo(m.cabecalho,1024),corpo:texto(m.corpo,32768),rodape:nulo(m.rodape,1024),posicoes:inteiro(m.posicoes),suportado:booleano(m.suportado)})),
+    modelos:registros(d.modelos,500).map(m=>({id:texto(m.id,180),nome:texto(m.nome,512),idioma:texto(m.idioma,20),categoria:nulo(m.categoria,40),cabecalho:nulo(m.cabecalho,1024),corpo:texto(m.corpo,32768),rodape:nulo(m.rodape,1024),variaveis:textos(m.variaveis,21,12).map(v=>{if(!/^(header:)?[1-9]\d?$/.test(v))throw new ErroOperacao('INVALIDO');return v;}),posicoes:inteiro(m.posicoes),suportado:booleano(m.suportado)})),
     execucoes:registros(d.execucoes,30).map(e=>({id:texto(e.id,64),pedido:texto(e.pedido,20),tipo:tipo(e.tipo),estado:texto(e.estado,40),codigo:nulo(e.codigo,80),criadaEm:instante(e.criadaEm),enfileiradaEm:e.enfileiradaEm===null?null:instante(e.enfileiradaEm),conversaId:nulo(e.conversaId,64),mensagemEstado:nulo(e.mensagemEstado,40)})),
    };
   },

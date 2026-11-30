@@ -3,14 +3,16 @@ import React from 'react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import PaineisOperacao from '../../apps/atendimento-chat-consulta/PaineisOperacao';
+import {camposSugeridosPedido} from '../../apps/atendimento-chat-consulta/NotificacoesPedidoOperacao';
 import {criarClienteOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 
 const em='2026-10-10T14:00:00.000Z';
 const sessao:SessaoOperacao={usuario:{id:'usuario-ficticio',nome:'Pessoa de teste',perfilId:'fixture',permissoes:['consultar','automacoes.visualizar','automacoes.editar','followup.visualizar','followup.editar']},csrf:'fixture',modo:'homologacao',escritasReais:false};
 const modelos=[
- {id:'modelo-utilidade',nome:'pedido_confirmado_ficticio',idioma:'pt_BR',categoria:'UTILITY',cabecalho:null,corpo:'Olá {{1}}, recebemos o pedido {{2}}.',rodape:null,posicoes:2,suportado:true},
- {id:'modelo-marketing',nome:'pedido_marketing_ficticio',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Pedido {{1}} a caminho!',rodape:null,posicoes:1,suportado:true},
- {id:'modelo-imagem',nome:'promo_imagem_ficticia',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Promoção',rodape:null,posicoes:0,suportado:false},
+ {id:'modelo-utilidade',nome:'pedido_confirmado_ficticio',idioma:'pt_BR',categoria:'UTILITY',cabecalho:null,corpo:'Olá {{1}}, recebemos o pedido {{2}}.',rodape:null,variaveis:['1','2'],posicoes:2,suportado:true},
+ {id:'modelo-cabecalho',nome:'pedido_retirado_ficticio',idioma:'pt_BR',categoria:'UTILITY',cabecalho:'Olá {{1}}, está a caminho!',corpo:'O pedido {{1}} saiu.',rodape:null,variaveis:['header:1','1'],posicoes:2,suportado:true},
+ {id:'modelo-marketing',nome:'pedido_marketing_ficticio',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Pedido {{1}} a caminho!',rodape:null,variaveis:['1'],posicoes:1,suportado:true},
+ {id:'modelo-imagem',nome:'promo_imagem_ficticia',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Promoção',rodape:null,variaveis:[],posicoes:0,suportado:false},
 ];
 const notificacoes={regras:[{tipo:'pedido_pago',ativa:false,modeloId:null,camposVariaveis:[],versao:0,atualizadaEm:null,integra:true},{tipo:'saiu_entrega',ativa:true,modeloId:'modelo-marketing',camposVariaveis:['id'],versao:2,atualizadaEm:em,integra:true}],modelos,execucoes:[{id:'fa330010-0000-4000-a000-000000000010',pedido:'4401',tipo:'saiu_entrega',estado:'cancelada',codigo:'RETIRADA_NA_LOJA',criadaEm:em,enfileiradaEm:null,conversaId:null,mensagemEstado:null},{id:'fa330011-0000-4000-a000-000000000011',pedido:'4402',tipo:'pedido_pago',estado:'enfileirada',codigo:'ENFILEIRADA',criadaEm:em,enfileiradaEm:em,conversaId:'fa330012-0000-4000-a000-000000000012',mensagemEstado:'entregue'}]};
 const json=(v:unknown)=>new Response(JSON.stringify(v),{headers:{'content-type':'application/json'}});
@@ -118,4 +120,26 @@ it('sem permissão de editar, as notificações ficam só para consulta',async()
  await within(pedidos).findByText(/Editar as notificações exige a permissão/);
  expect(within(pedidos).getAllByRole('checkbox',{name:'Notificação ligada'}).every(c=>(c as HTMLInputElement).disabled)).toBe(true);
  expect(buscar.mock.calls.every(([,o])=>(o?.method??'GET')==='GET')).toBe(true);
+});
+
+it('sugere número do pedido onde o texto diz "pedido {{n}}" e nome no resto',()=>{
+ expect(camposSugeridosPedido({cabecalho:'Pedido {{1}} realizado com sucesso!',corpo:'Olá {{1}}, Recebemos o seu pedido!',variaveis:['header:1','1']})).toEqual(['id','billing.first_name']);
+ expect(camposSugeridosPedido({cabecalho:'Olá {{1}}, sua experiência está a caminho!',corpo:'O pedido {{1}}, já foi retirado.',variaveis:['header:1','1']})).toEqual(['billing.first_name','id']);
+ expect(camposSugeridosPedido({cabecalho:null,corpo:'Olá {{1}}, recebemos o pedido nº {{2}}.',variaveis:['1','2']})).toEqual(['billing.first_name','id']);
+});
+it('template com cabeçalho mostra um campo para cada variável e salva na ordem do envio',async()=>{
+ const {cliente,buscar,avisar,falhar}=montar();await cliente.sessao();
+ const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
+ const saiu=await within(pedidos).findByRole('region',{name:'Saiu para entrega'});
+ fireEvent.click(within(saiu).getByRole('combobox',{name:'Template de Saiu para entrega'}));
+ const opcao=await screen.findByRole('option',{name:/pedido_retirado_ficticio/});fireEvent.pointerDown(opcao,{pointerType:'mouse'});fireEvent.click(opcao);
+ expect(await within(saiu).findByRole('combobox',{name:'Cabeçalho {{1}} de Saiu para entrega'})).toBeTruthy();
+ expect(within(saiu).getByRole('combobox',{name:'Texto {{1}} de Saiu para entrega'})).toBeTruthy();
+ expect(within(saiu).getByText('Olá Maria, está a caminho!')).toBeTruthy();
+ expect(within(saiu).getByText('O pedido 12345 saiu.')).toBeTruthy();
+ fireEvent.click(within(saiu).getByRole('button',{name:'Salvar saiu para entrega'}));
+ await waitFor(()=>expect(avisar).toHaveBeenCalled());
+ const escrita=buscar.mock.calls.find(([,o])=>o?.method==='POST');
+ expect(JSON.parse(String(escrita?.[1]?.body))).toEqual({tipo:'saiu_entrega',ativa:true,modeloId:'modelo-cabecalho',camposVariaveis:['billing.first_name','id'],versao:2,idempotencia:expect.any(String)});
+ expect(falhar).not.toHaveBeenCalled();
 });

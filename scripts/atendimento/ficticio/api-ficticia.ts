@@ -322,13 +322,13 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
 
   // Notificações de pedido fictícias: templates e disparos de exemplo, sem Woo nem Meta.
   const modelosPedido = [
-    { id: 'ficticio-pedido-confirmado', nome: 'pedido_confirmado_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: null, corpo: 'Olá {{1}}! Recebemos o seu pedido {{2}} e o pagamento foi confirmado. Avisaremos quando ele sair para entrega.', rodape: null, posicoes: 2, suportado: true },
-    { id: 'ficticio-saiu-entrega', nome: 'saiu_entrega_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: null, corpo: 'Seu pedido {{1}} saiu para entrega e chega em breve.', rodape: null, posicoes: 1, suportado: true },
-    { id: 'ficticio-pedido-marketing', nome: 'pedido_feito_ficticio', idioma: 'pt_BR', categoria: 'MARKETING', cabecalho: null, corpo: 'Oba, {{1}}! Seu pedido foi feito.', rodape: null, posicoes: 1, suportado: true },
+    { id: 'ficticio-pedido-confirmado', nome: 'pedido_confirmado_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: null, corpo: 'Olá {{1}}! Recebemos o seu pedido {{2}} e o pagamento foi confirmado. Avisaremos quando ele sair para entrega.', rodape: null, variaveis: ['1', '2'], posicoes: 2, suportado: true },
+    { id: 'ficticio-saiu-entrega', nome: 'saiu_entrega_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: 'Olá {{1}}, seu pedido está a caminho!', corpo: 'O pedido {{1}} saiu para entrega e chega em breve.', rodape: null, variaveis: ['header:1', '1'], posicoes: 2, suportado: true },
+    { id: 'ficticio-pedido-marketing', nome: 'pedido_feito_ficticio', idioma: 'pt_BR', categoria: 'MARKETING', cabecalho: null, corpo: 'Oba, {{1}}! Seu pedido foi feito.', rodape: null, variaveis: ['1'], posicoes: 1, suportado: true },
   ];
   const regrasPedido: Record<'pedido_pago' | 'saiu_entrega', { tipo: 'pedido_pago' | 'saiu_entrega'; ativa: boolean; modeloId: string | null; camposVariaveis: string[]; versao: number; atualizadaEm: string | null; integra: boolean }> = {
     pedido_pago: { tipo: 'pedido_pago', ativa: false, modeloId: null, camposVariaveis: [], versao: 0, atualizadaEm: null, integra: true },
-    saiu_entrega: { tipo: 'saiu_entrega', ativa: true, modeloId: 'ficticio-saiu-entrega', camposVariaveis: ['id'], versao: 1, atualizadaEm: agora().toISOString(), integra: true },
+    saiu_entrega: { tipo: 'saiu_entrega', ativa: true, modeloId: 'ficticio-saiu-entrega', camposVariaveis: ['billing.first_name', 'id'], versao: 1, atualizadaEm: agora().toISOString(), integra: true },
   };
   const execucoesPedido = [
     { id: 'f0000001-0000-4000-a000-000000000001', pedido: '90001', tipo: 'saiu_entrega', estado: 'enfileirada', codigo: 'ENFILEIRADA', criadaEm: agora().toISOString(), enfileiradaEm: agora().toISOString(), conversaId: null, mensagemEstado: 'entregue' },
