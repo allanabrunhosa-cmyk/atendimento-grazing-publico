@@ -20,14 +20,19 @@ export function situacaoExecucaoPedido(e:ExecucaoNotificacaoPedido){
  if(e.estado==='pendente')return ESPERAS[e.codigo??'']??'Na fila';
  return MENSAGEM[e.mensagemEstado??'']??'Na fila de envio';
 }
-function camposPadrao(posicoes:number):CampoNotificacaoPedido[]{return Array.from({length:posicoes},(_,k)=>k===0?'billing.first_name':'id');}
-function preencher(texto:string,campos:CampoNotificacaoPedido[]){return texto.replace(/\{\{([1-9]\d*)\}\}/g,(m,n)=>CAMPOS.find(c=>c.valor===campos[Number(n)-1])?.exemplo??m);}
+/** Cada variável do template tem o seu campo, na ordem do envio: cabeçalho, depois texto. */
+const rotuloVariavel=(chave:string)=>chave.startsWith('header:')?`Cabeçalho {{${chave.slice(7)}}}`:`Texto {{${chave}}}`;
+/** Sugestão inicial: "pedido {{n}}" vira número do pedido; o resto, primeiro nome. */
+export function camposSugeridosPedido(m:Pick<ModeloNotificacaoPedido,'cabecalho'|'corpo'|'variaveis'>):CampoNotificacaoPedido[]{
+ return m.variaveis.map(chave=>{const cabecalho=chave.startsWith('header:'),n=cabecalho?chave.slice(7):chave,texto=(cabecalho?m.cabecalho:m.corpo)??'',i=texto.indexOf(`{{${n}}}`);return i>=0&&/pedido\s*(n[º°o.]?\s*)?#?\s*$/i.test(texto.slice(Math.max(0,i-24),i))?'id':'billing.first_name';});
+}
+function preencher(texto:string,prefixo:''|'header:',variaveis:string[],campos:CampoNotificacaoPedido[]){return texto.replace(/\{\{([1-9]\d*)\}\}/g,(m,n)=>CAMPOS.find(c=>c.valor===campos[variaveis.indexOf(prefixo+n)])?.exemplo??m);}
 
 function RegraNotificacao({regra,modelos,pode,salvar}:{regra:RegraNotificacaoPedido;modelos:ModeloNotificacaoPedido[];pode:boolean;salvar:(r:{ativa:boolean;modeloId:string;camposVariaveis:CampoNotificacaoPedido[]})=>Promise<void>}){
  const t=TIPOS[regra.tipo],[ativa,setAtiva]=useState(regra.ativa),[modeloId,setModeloId]=useState(regra.modeloId??''),[campos,setCampos]=useState(regra.camposVariaveis),[ocupado,setOcupado]=useState(false);
  const suportados=useMemo(()=>modelos.filter(m=>m.suportado),[modelos]),modelo=suportados.find(m=>m.id===modeloId),salvoAusente=!!regra.modeloId&&!modelos.some(m=>m.id===regra.modeloId);
  const dirty=ativa!==regra.ativa||modeloId!==(regra.modeloId??'')||campos.join('|')!==regra.camposVariaveis.join('|'),valido=!!modelo&&campos.length===modelo.posicoes,id='notificacao-'+regra.tipo;
- function escolherModelo(v:string){setModeloId(v);const m=suportados.find(x=>x.id===v);setCampos(m?(v===regra.modeloId&&regra.camposVariaveis.length===m.posicoes?regra.camposVariaveis:camposPadrao(m.posicoes)):[]);}
+ function escolherModelo(v:string){setModeloId(v);const m=suportados.find(x=>x.id===v);setCampos(m?(v===regra.modeloId&&regra.camposVariaveis.length===m.posicoes?regra.camposVariaveis:camposSugeridosPedido(m)):[]);}
  async function enviar(){if(!modelo||!valido||!pode)return;setOcupado(true);try{await salvar({ativa,modeloId,camposVariaveis:campos});}finally{setOcupado(false);}}
  return <section className="notificacao-pedido" aria-labelledby={id}><h3 id={id}>{t.titulo}</h3><p>{t.quando}</p><p className="muted">{t.trava}</p>
   {!regra.integra&&<p className="chip envios-desarmados">A regra salva no servidor não confere com esta notificação. Salve de novo para regravar.</p>}
@@ -36,8 +41,8 @@ function RegraNotificacao({regra,modelos,pode,salvar}:{regra:RegraNotificacaoPed
   <Escolha id={id+'-modelo'} label={'Template de '+t.titulo} value={modeloId} disabled={ocupado||!pode} onChange={escolherModelo} options={[{valor:'',rotulo:'Escolha um template aprovado'},...suportados.map(m=>({valor:m.id,rotulo:`${m.nome} (${m.idioma})${m.categoria?' · '+(CATEGORIAS[m.categoria]??m.categoria.toLowerCase()):''}`}))]}/>
   {salvoAusente&&<p className="chip envios-desarmados">O template salvo não está mais aprovado. Escolha outro para voltar a enviar.</p>}
   {modelo?.categoria==='MARKETING'&&<p className="chip envios-desarmados">Template de marketing: a Meta limita quantas mensagens de marketing cada pessoa recebe e pode bloquear o envio (erro 131049). Prefira um template de utilidade.</p>}
-  {modelo&&modelo.posicoes>0&&<div className="notificacao-variaveis">{campos.map((c,k)=><div key={k}><label htmlFor={`${id}-variavel-${k+1}`}>{`Variável {{${k+1}}}`}</label><Escolha id={`${id}-variavel-${k+1}`} label={`Variável ${k+1} de ${t.titulo}`} value={c} disabled={ocupado||!pode} onChange={v=>setCampos(l=>l.map((x,j)=>j===k?v as CampoNotificacaoPedido:x))} options={CAMPOS.map(({valor,rotulo})=>({valor,rotulo}))}/></div>)}</div>}
-  {modelo&&<figure className="notificacao-previa"><figcaption className="muted">Prévia com dados de exemplo</figcaption>{modelo.cabecalho&&<strong>{preencher(modelo.cabecalho,campos)}</strong>}<p>{preencher(modelo.corpo,campos)}</p>{modelo.rodape&&<small className="muted">{modelo.rodape}</small>}</figure>}
+  {modelo&&modelo.posicoes>0&&<div className="notificacao-variaveis">{modelo.variaveis.map((chave,k)=><div key={chave}><label htmlFor={`${id}-variavel-${k+1}`}>{rotuloVariavel(chave)}</label><Escolha id={`${id}-variavel-${k+1}`} label={`${rotuloVariavel(chave)} de ${t.titulo}`} value={campos[k]??''} disabled={ocupado||!pode} onChange={v=>setCampos(l=>l.map((x,j)=>j===k?v as CampoNotificacaoPedido:x))} options={CAMPOS.map(({valor,rotulo})=>({valor,rotulo}))}/></div>)}</div>}
+  {modelo&&<figure className="notificacao-previa"><figcaption className="muted">Prévia com dados de exemplo</figcaption>{modelo.cabecalho&&<strong>{preencher(modelo.cabecalho,'header:',modelo.variaveis,campos)}</strong>}<p>{preencher(modelo.corpo,'',modelo.variaveis,campos)}</p>{modelo.rodape&&<small className="muted">{modelo.rodape}</small>}</figure>}
   <div className="toolbar"><button className="btn primary" disabled={ocupado||!pode||!dirty||!valido} onClick={()=>void enviar()}>Salvar {t.titulo.toLowerCase()}</button></div>
  </section>;
 }

@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
-import {montarRegraPedidoWoo,tipoRegraPainelWoo,estadoAlvoAindaValidoWoo,bloqueioEntregaWoo,entregaPedidoWoo,diaSaoPauloWoo,normalizarRegraWoo,hashWoo,REGRAS_PEDIDO_WOO,ServicoAutomacoesWoo,type ConfiguracaoAutomacoesWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
+import {montarRegraPedidoWoo,tipoRegraPainelWoo,estadoAlvoAindaValidoWoo,parametrosRegraWoo,analisarPedidoWoo,bloqueioEntregaWoo,entregaPedidoWoo,diaSaoPauloWoo,normalizarRegraWoo,hashWoo,REGRAS_PEDIDO_WOO,ServicoAutomacoesWoo,type ConfiguracaoAutomacoesWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
 import {ServicoPainelPedidosWoo,resumoModeloPedidoWoo} from '../../src/lib/atendimento/operacao-woocommerce-painel';
 import {validarEscopoChat,conferirEnvioChat,escritaChatPermitida,type CorteMinimoChat} from '../../src/lib/atendimento/operacao-chat-minimo';
 import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
@@ -26,6 +26,19 @@ describe('regras de pedido montadas pelo painel',()=>{
   for(const s of ['processing','completed','em-producao','pedido-pronto','retirado-entrega'])expect(estadoAlvoAindaValidoWoo(pago,s)).toBe(true);
   for(const s of ['cancelled','refunded','negado','failed','on-hold'])expect(estadoAlvoAindaValidoWoo(pago,s)).toBe(false);
   expect(estadoAlvoAindaValidoWoo(saiu,'retirado-entrega')).toBe(true);expect(estadoAlvoAindaValidoWoo(saiu,'completed')).toBe(false);
+ });
+ it('no painel, cabeçalho e texto têm campos próprios, na ordem do envio',()=>{
+  // Formato do pedido_retirado: nome no cabeçalho, número do pedido no texto.
+  const retirado=[{type:'HEADER',format:'TEXT',text:'Olá {{1}}, a caminho!'},{type:'BODY',text:'O pedido {{1}} saiu.'}];
+  const r=montarRegraPedidoWoo('saiu_entrega',{ativa:true,modeloId:'m',camposVariaveis:['billing.first_name','id']}),p=analisarPedidoWoo(pedido());
+  expect(r.headerCompartilhado).toBe(false);
+  expect(parametrosRegraWoo(r,p,retirado)).toEqual(['Pessoa fictícia','4401']);
+  expect(parametrosRegraWoo({...r,camposVariaveis:['id','billing.first_name']},p,[{type:'HEADER',format:'TEXT',text:'Pedido {{1}}'},{type:'BODY',text:'Olá {{1}}'}])).toEqual(['4401','Pessoa fictícia']);
+  for(const campos of [['id'],['id','id','id']] as const)expect(()=>parametrosRegraWoo({...r,camposVariaveis:[...campos]},p,retirado)).toThrow('WOO_MAPA_VARIAVEL_AUSENTE');
+ });
+ it('regra importada continua repetindo a posição 1 no cabeçalho',()=>{
+  const antiga=normalizarRegraWoo({id:'fa330001-0000-4000-a000-000000000001',active:true,trigger_topic:'order.updated',action_type:'whatsapp_message',delay_minutes:0,cooldown_hours:0,cancel_if_changed:true,filters:{logic:'AND',conditions:[{field:'status',operator:'changed_to',value:'retirado-entrega'}]},action_config:{phone_field:'billing.phone',template_id:'origem',variables:['id']}},'m');
+  expect(parametrosRegraWoo(antiga,analisarPedidoWoo(pedido()),[{type:'HEADER',format:'TEXT',text:'Retirada {{1}}'},{type:'BODY',text:'Pedido {{1}}'}])).toEqual(['4401','4401']);
  });
  it('regra importada do sistema anterior não conta como regra do painel',()=>{
   const antiga=normalizarRegraWoo({id:'fa330001-0000-4000-a000-000000000001',active:true,trigger_topic:'order.updated',action_type:'whatsapp_message',delay_minutes:1440,cooldown_hours:0,cancel_if_changed:true,filters:{logic:'AND',conditions:[{field:'status',operator:'changed_to',value:'retirado-entrega'}]},action_config:{phone_field:'billing.phone',template_id:'modelo-origem',variables:['billing.first_name']}},'modelo-ficticio');
@@ -54,8 +67,8 @@ describe('travas de data e método de entrega',()=>{
 });
 
 describe('painel de notificações sem banco',()=>{
- it('conta posições do template e marca o que o envio não suporta',()=>{
-  expect(resumoModeloPedidoWoo({id:'m1',nome:'pedido_ficticio',idioma:'pt_BR',categoria:'UTILITY',componentes:[{type:'HEADER',format:'TEXT',text:'Pedido {{1}}'},{type:'BODY',text:'Olá {{1}}, pedido {{2}} recebido.'}]})).toMatchObject({posicoes:2,suportado:true,cabecalho:'Pedido {{1}}',corpo:'Olá {{1}}, pedido {{2}} recebido.'});
+ it('lista cada variável do cabeçalho e do texto e marca o que o envio não suporta',()=>{
+  expect(resumoModeloPedidoWoo({id:'m1',nome:'pedido_ficticio',idioma:'pt_BR',categoria:'UTILITY',componentes:[{type:'HEADER',format:'TEXT',text:'Pedido {{1}}'},{type:'BODY',text:'Olá {{1}}, pedido {{2}} recebido.'}]})).toMatchObject({variaveis:['header:1','1','2'],posicoes:3,suportado:true,cabecalho:'Pedido {{1}}',corpo:'Olá {{1}}, pedido {{2}} recebido.'});
   expect(resumoModeloPedidoWoo({id:'m2',nome:'imagem',idioma:'pt_BR',categoria:'MARKETING',componentes:[{type:'HEADER',format:'IMAGE'},{type:'BODY',text:'Oi'}]}).suportado).toBe(false);
  });
  it('recusa entrada fora do contrato antes de abrir transação',async()=>{

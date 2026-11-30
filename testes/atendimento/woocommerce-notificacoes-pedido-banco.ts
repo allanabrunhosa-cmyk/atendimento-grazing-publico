@@ -33,7 +33,7 @@ const intencao=async(id:string)=>(await pool.query<IntencaoOperacao>('SELECT * F
 const modelos={pago:'fixture-pedido-confirmado-'+empresaId,saiu:'fixture-saiu-entrega-'+empresaId,dois:'fixture-dois-campos-'+empresaId};
 
 try{
- await pool.query("INSERT INTO atendimento_operacao.modelo(id,nome,idioma,estado,componentes,categoria) VALUES($1,'pedido_confirmado_ficticio','pt_BR','APPROVED',$2::jsonb,'UTILITY'),($3,'saiu_entrega_ficticio','pt_BR','APPROVED',$4::jsonb,'UTILITY'),($5,'dois_campos_ficticio','pt_BR','APPROVED',$6::jsonb,'MARKETING')",[modelos.pago,JSON.stringify([{type:'BODY',text:'Olá {{1}}, recebemos o pedido {{2}}.'}]),modelos.saiu,JSON.stringify([{type:'BODY',text:'O pedido {{1}} saiu para entrega.'}]),modelos.dois,JSON.stringify([{type:'BODY',text:'{{1}} e {{2}}'}])]);
+ await pool.query("INSERT INTO atendimento_operacao.modelo(id,nome,idioma,estado,componentes,categoria) VALUES($1,'pedido_confirmado_ficticio','pt_BR','APPROVED',$2::jsonb,'UTILITY'),($3,'saiu_entrega_ficticio','pt_BR','APPROVED',$4::jsonb,'UTILITY'),($5,'dois_campos_ficticio','pt_BR','APPROVED',$6::jsonb,'MARKETING')",[modelos.pago,JSON.stringify([{type:'BODY',text:'Olá {{1}}, recebemos o pedido {{2}}.'}]),modelos.saiu,JSON.stringify([{type:'HEADER',format:'TEXT',text:'Olá {{1}}, seu pedido está a caminho!'},{type:'BODY',text:'O pedido {{1}} saiu para entrega.'}]),modelos.dois,JSON.stringify([{type:'BODY',text:'{{1}} e {{2}}'}])]);
  // Regra antiga do sistema anterior, ativa: o modo painel precisa ignorá-la.
  const antiga=normalizarRegraWoo({id:'fa350001-0000-4000-a000-000000000001',active:true,trigger_topic:'order.updated',action_type:'whatsapp_message',delay_minutes:0,cooldown_hours:0,cancel_if_changed:true,filters:{logic:'AND',conditions:[{field:'status',operator:'changed_to',value:'retirado-entrega'}]},action_config:{phone_field:'billing.phone',template_id:'origem',variables:['id']}},modelos.saiu);
  await pool.query('INSERT INTO atendimento_operacao.woo_regra(empresa_id,id,modelo_id,conteudo,origem,hash,origem_hash) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)',[empresaId,antiga.id,modelos.saiu,JSON.stringify(antiga),JSON.stringify({fonte:'importacao'}),hashWoo(antiga),hashWoo({fonte:'importacao'})]);
@@ -43,13 +43,14 @@ try{
  await recusa(()=>painel.configurar(leitor,salvarPago),/ACESSO/,'sem_permissao_de_editar');
  await recusa(()=>painel.configurar(equipe,{...salvarPago,camposVariaveis:['id'],idempotencia:randomUUID()}),/WOO_MAPA_VARIAVEL_INVALIDO/,'variaveis_a_menos');
  await recusa(()=>painel.configurar(equipe,{...salvarPago,modeloId:'inexistente',idempotencia:randomUUID()}),/WOO_MODELO_NAO_APROVADO/,'modelo_inexistente');
+ await recusa(()=>painel.configurar(equipe,{tipo:'saiu_entrega',ativa:true,modeloId:modelos.saiu,camposVariaveis:['id'],versao:0,idempotencia:randomUUID()}),/WOO_MAPA_VARIAVEL_INVALIDO/,'cabecalho_sem_campo');
  ok((await painel.configurar(equipe,salvarPago)).versao===1,'primeira_versao');
  ok((await painel.configurar(equipe,salvarPago)).versao===1,'repeticao_idempotente');
  await recusa(()=>painel.configurar(equipe,{...salvarPago,idempotencia:randomUUID()}),/OPERACAO_CONFLITO/,'versao_antiga');
- ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:true,modeloId:modelos.saiu,camposVariaveis:['id'],versao:0,idempotencia:randomUUID()})).versao===1,'saiu_entrega_salva');
+ ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:true,modeloId:modelos.saiu,camposVariaveis:['billing.first_name','id'],versao:0,idempotencia:randomUUID()})).versao===1,'saiu_entrega_salva');
  const lista=await painel.listar(leitor);
  ok(lista.regras.length===2&&lista.regras.every(r=>r.ativa&&r.integra&&r.versao===1),'duas_regras_ativas');
- ok(lista.modelos.some(m=>m.id===modelos.pago&&m.posicoes===2&&m.categoria==='UTILITY'),'modelo_listado');
+ ok(lista.modelos.some(m=>m.id===modelos.pago&&m.posicoes===2&&m.categoria==='UTILITY')&&lista.modelos.some(m=>m.id===modelos.saiu&&JSON.stringify(m.variaveis)===JSON.stringify(['header:1','1'])),'modelos_listados_com_variaveis');
  ok((await woo.status()).regras===2,'status_conta_so_painel');
 
  // 5001: pedido do site, pago e depois retirado para entrega hoje.
@@ -67,7 +68,7 @@ try{
  ok((await execucoes(5001)).every(e=>e.regra_id!==antiga.id),'regra_antiga_ignorada');
  const r2=await woo.processarProxima();ok(r2.estado==='enfileirada','saiu_enfileirado');
  const t2=await intencao((r2 as {intencaoId:string}).intencaoId);
- ok(t2.conteudo.modeloId===modelos.saiu&&JSON.stringify(t2.conteudo.variaveis)===JSON.stringify(['5001'])&&t2.conversa_id===t1.conversa_id,'saiu_mesma_conversa');
+ ok(t2.conteudo.modeloId===modelos.saiu&&JSON.stringify(t2.conteudo.variaveis)===JSON.stringify(['Pessoa','5001'])&&t2.conversa_id===t1.conversa_id,'saiu_cabecalho_nome_texto_pedido');
  // Envio atrasado para depois do dia da entrega é recusado na validação final.
  agora+=86400000;ok(!await woo.validarEnvio(t2),'saiu_no_dia_seguinte_recusado');agora-=86400000;ok(await woo.validarEnvio(t2),'saiu_no_dia_aceito');
  // O worker real usa a mesma validação e o transporte simulado.
@@ -98,7 +99,7 @@ try{
  ok((await execucoes(5007))[0]?.estado==='cancelada'&&(await execucoes(5007))[0]?.codigo==='STATUS_ALTERADO','cancelado_cancela_pago');
 
  // 5006: notificação desligada não agenda.
- ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:false,modeloId:modelos.saiu,camposVariaveis:['id'],versao:1,idempotencia:randomUUID()})).versao===2,'saiu_desligada');
+ ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:false,modeloId:modelos.saiu,camposVariaveis:['billing.first_name','id'],versao:1,idempotencia:randomUUID()})).versao===2,'saiu_desligada');
  ok((await receber(pedido(5006,'retirado-entrega',{entrega:'2026-11-30',metodo:'delivery'}))).agendadas===0&&!(await execucoes(5006)).length,'desligada_nao_agenda');
  ok((await woo.status()).regras===1,'status_conta_ativas');
 

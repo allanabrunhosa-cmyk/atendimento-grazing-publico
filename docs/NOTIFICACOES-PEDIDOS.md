@@ -22,6 +22,10 @@ Cada uma usa um template aprovado na Meta, escolhido em Automações.
   automático, a conversa fica com a equipe.
 - Antes do envio, o serviço confere de novo a regra, o status, as travas, o
   telefone e o template.
+- Cada variável do template recebe um campo do pedido (primeiro nome ou número do
+  pedido). O cabeçalho e o texto têm campos próprios: no `pedido_retirado`, o
+  cabeçalho {{1}} é o nome e o texto {{1}} é o número do pedido. A tela sugere
+  "número do pedido" quando o texto diz "pedido {{n}}".
 
 ## O que não faz
 
@@ -78,6 +82,7 @@ Ver continua em `automacoes.visualizar`. Perfis antigos com "configurar" herdam 
   `operacao-interface.test.tsx`: tela, permissão, gravação explícita e falhas.
 - `testes/atendimento/woocommerce-notificacoes-pedido-banco.ts` (fora do vitest,
   PostgreSQL local fictício): painel → webhook assinado → execução → fila →
-  validação final → worker com transporte simulado. 47 verificações, nenhum envio
+  validação final → worker com transporte simulado. 48 verificações, nenhum envio
   externo. Inclui regra antiga ativa ignorada, retirada na loja, pedidos antigos,
-  regra alterada e pedido cancelado antes do envio.
+  regra alterada, pedido cancelado antes do envio e template com cabeçalho e texto
+  em campos diferentes.

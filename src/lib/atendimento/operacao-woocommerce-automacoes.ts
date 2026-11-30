@@ -17,8 +17,11 @@ export const IDENTIDADE_AUTOMACAO_WOO:IdentidadeOperacao={id:'service:donatella-
 export type TipoRegraPedidoWoo='pedido_pago'|'saiu_entrega';
 export type CampoVariavelWoo='billing.first_name'|'id';
 /** Regras importadas do sistema anterior não têm `tipo`. As do painel têm `tipo`,
- * método e janela de entrega, que impedem avisar pedidos antigos ou de retirada. */
-export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:true;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje_ou_futura'|'hoje';estadosMantidos?:string[]};
+ * método e janela de entrega, que impedem avisar pedidos antigos ou de retirada.
+ * `headerCompartilhado`: nas importadas (true), o {{1}} do cabeçalho repete o {{1}}
+ * do texto. Nas do painel (false), cada variável tem o seu campo, na ordem do
+ * template: cabeçalho primeiro, depois o texto. */
+export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:boolean;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje_ou_futura'|'hoje';estadosMantidos?:string[]};
 export type PedidoWoo={id:string;status:string;primeiroNome:string;telefone:string|null;modificadoEm:string|null;original:Objeto};
 /** `apenasRegrasPainel` ignora regras importadas e `crmHabilitado:false` não agenda
  * mudanças de etapa. O escopo de chat humano liga só as notificações do painel. */
@@ -49,7 +52,7 @@ export const TIPOS_REGRA_PEDIDO_WOO=Object.keys(REGRAS_PEDIDO_WOO) as TipoRegraP
 export const CAMPOS_VARIAVEL_WOO:readonly CampoVariavelWoo[]=['billing.first_name','id'];
 export function montarRegraPedidoWoo(tipo:TipoRegraPedidoWoo,p:{ativa:boolean;modeloId:string;camposVariaveis:CampoVariavelWoo[]}):RegraAutomacaoWoo{
  const d:DefinicaoRegraPedidoWoo=REGRAS_PEDIDO_WOO[tipo];
- return {id:d.id,ativa:p.ativa,modeloId:p.modeloId,modeloOrigemId:p.modeloId,topic:'order.updated',logica:d.logica,estados:[...d.estados],delayMinutos:0,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:[...p.camposVariaveis],headerCompartilhado:true,tipo,...d.metodoEntrega?{metodoEntrega:d.metodoEntrega}:{},janelaEntrega:d.janelaEntrega,...d.estadosMantidos?{estadosMantidos:[...d.estadosMantidos]}:{}};
+ return {id:d.id,ativa:p.ativa,modeloId:p.modeloId,modeloOrigemId:p.modeloId,topic:'order.updated',logica:d.logica,estados:[...d.estados],delayMinutos:0,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:[...p.camposVariaveis],headerCompartilhado:false,tipo,...d.metodoEntrega?{metodoEntrega:d.metodoEntrega}:{},janelaEntrega:d.janelaEntrega,...d.estadosMantidos?{estadosMantidos:[...d.estadosMantidos]}:{}};
 }
 /** Só aceita a regra do painel que bate exatamente com a definição do tipo. */
 export function tipoRegraPainelWoo(r:RegraAutomacaoWoo):TipoRegraPedidoWoo|null{
@@ -95,7 +98,9 @@ export function analisarPedidoWoo(v:unknown):PedidoWoo{
 }
 export function parametrosRegraWoo(r:RegraAutomacaoWoo,p:PedidoWoo,componentes:unknown):string[]{
  if(!modeloTextoSuportadoOperacao(componentes))throw Error('WOO_MODELO_INCOMPATIVEL');
- return variaveisModeloOperacao(componentes).map(chave=>{const n=Number(chave.replace(/^header:/,''));const campo=r.camposVariaveis[n-1];if(!campo||chave.startsWith('header:')&&!r.headerCompartilhado)throw Error('WOO_MAPA_VARIAVEL_AUSENTE');const v=campo==='id'?p.id:p.primeiroNome;if(!campoTexto(v,1024)||!v.trim())throw Error('WOO_VARIAVEL_INVALIDA');return v;});
+ const chaves=variaveisModeloOperacao(componentes),porVariavel=r.headerCompartilhado===false;
+ if(porVariavel&&r.camposVariaveis.length!==chaves.length)throw Error('WOO_MAPA_VARIAVEL_AUSENTE');
+ return chaves.map((chave,k)=>{const campo=porVariavel?r.camposVariaveis[k]:r.camposVariaveis[Number(chave.replace(/^header:/,''))-1];if(!campo||!porVariavel&&chave.startsWith('header:')&&!r.headerCompartilhado)throw Error('WOO_MAPA_VARIAVEL_AUSENTE');const v=campo==='id'?p.id:p.primeiroNome;if(!campoTexto(v,1024)||!v.trim())throw Error('WOO_VARIAVEL_INVALIDA');return v;});
 }
 function siteWoo(v:string){try{const u=new URL(v);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error();return u.origin+u.pathname.replace(/\/$/,'');}catch{throw Error('WOO_SITE_INVALIDO');}}
 export function conferirAssinaturaWoo(raw:Buffer,headers:Record<string,string|undefined>,c:ConfiguracaoAutomacoesWoo){

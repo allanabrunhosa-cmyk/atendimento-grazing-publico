@@ -10,18 +10,18 @@ const objeto=(v:unknown):v is Objeto=>!!v&&typeof v==='object'&&!Array.isArray(v
 const prefixo='/api/atendimento/operacao';
 const IDS_REGRAS=TIPOS_REGRA_PEDIDO_WOO.map(t=>REGRAS_PEDIDO_WOO[t].id);
 
-export type ModeloPedidoWoo={id:string;nome:string;idioma:string;categoria:string|null;cabecalho:string|null;corpo:string;rodape:string|null;posicoes:number;suportado:boolean};
+export type ModeloPedidoWoo={id:string;nome:string;idioma:string;categoria:string|null;cabecalho:string|null;corpo:string;rodape:string|null;variaveis:string[];posicoes:number;suportado:boolean};
 export type RegraPedidoPainelWoo={tipo:TipoRegraPedidoWoo;ativa:boolean;modeloId:string|null;camposVariaveis:CampoVariavelWoo[];versao:number;atualizadaEm:string|null;integra:boolean};
 export type ExecucaoPedidoPainelWoo={id:string;pedido:string;tipo:TipoRegraPedidoWoo;estado:string;codigo:string|null;criadaEm:string;enfileiradaEm:string|null;conversaId:string|null;mensagemEstado:string|null};
 
 type LinhaModelo={id:string;nome:string;idioma:string;categoria:string|null;componentes:unknown};
-/** Texto do template para a tela. Posições contam as variáveis {{n}}; o cabeçalho
- * reaproveita a posição 1, como no envio. */
+/** Texto do template para a tela. `variaveis` segue a ordem do envio
+ * (`header:1`, depois `1`, `2`…); cada uma recebe um campo do pedido. */
 export function resumoModeloPedidoWoo(m:LinhaModelo):ModeloPedidoWoo{
  const c=Array.isArray(m.componentes)?m.componentes.filter(objeto):[];
  const texto=(tipo:string)=>{const x=c.find(v=>v.type===tipo);return typeof x?.text==='string'?x.text:null;};
- const posicoes=variaveisModeloOperacao(m.componentes).reduce((n,v)=>Math.max(n,Number(v.replace(/^header:/,''))),0);
- return {id:m.id,nome:m.nome,idioma:m.idioma,categoria:typeof m.categoria==='string'?m.categoria:null,cabecalho:texto('HEADER'),corpo:texto('BODY')??'',rodape:texto('FOOTER'),posicoes,suportado:modeloTextoSuportadoOperacao(m.componentes)};
+ const variaveis=variaveisModeloOperacao(m.componentes);
+ return {id:m.id,nome:m.nome,idioma:m.idioma,categoria:typeof m.categoria==='string'?m.categoria:null,cabecalho:texto('HEADER'),corpo:texto('BODY')??'',rodape:texto('FOOTER'),variaveis,posicoes:variaveis.length,suportado:modeloTextoSuportadoOperacao(m.componentes)};
 }
 const instante=(v:unknown)=>v instanceof Date?v.toISOString():typeof v==='string'?new Date(v).toISOString():null;
 
