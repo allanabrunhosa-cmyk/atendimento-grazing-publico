@@ -14,9 +14,15 @@ export const hashWoo=(v:unknown)=>createHash('sha256').update(JSON.stringify(can
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const campoTexto=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 export const IDENTIDADE_AUTOMACAO_WOO:IdentidadeOperacao={id:'service:donatella-woocommerce',nome:'Automações WooCommerce',perfilId:'service:donatella-woocommerce',sessaoVersao:1,permissoes:['atender'],tipo:'automacao'};
-export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:('billing.first_name'|'id')[];headerCompartilhado:true};
+export type TipoRegraPedidoWoo='pedido_pago'|'saiu_entrega';
+export type CampoVariavelWoo='billing.first_name'|'id';
+/** Regras importadas do sistema anterior não têm `tipo`. As do painel têm `tipo`,
+ * método e janela de entrega, que impedem avisar pedidos antigos ou de retirada. */
+export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:true;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje_ou_futura'|'hoje';estadosMantidos?:string[]};
 export type PedidoWoo={id:string;status:string;primeiroNome:string;telefone:string|null;modificadoEm:string|null;original:Objeto};
-export type ConfiguracaoAutomacoesWoo={site:string;segredo:string;webhookIds:string[];habilitado:boolean;modo:ModoOperacao;autoridade:string;enviosHabilitados:boolean;ficticio?:boolean};
+/** `apenasRegrasPainel` ignora regras importadas e `crmHabilitado:false` não agenda
+ * mudanças de etapa. O escopo de chat humano liga só as notificações do painel. */
+export type ConfiguracaoAutomacoesWoo={site:string;segredo:string;webhookIds:string[];habilitado:boolean;modo:ModoOperacao;autoridade:string;enviosHabilitados:boolean;ficticio?:boolean;crmHabilitado?:boolean;apenasRegrasPainel?:boolean};
 type ModeloWoo={id:string;nome:string;idioma:string;estado:string;componentes:unknown};
 type ExecucaoWoo={id:string;empresa_id:string;regra_id:string;external_id:string;event_id:string;target_signature:string;regra_hash:string;payload:Objeto;status_agendado:string;estado:string;intencao_id:string|null;modelo_hash:string|null;config_hash:string|null;variaveis:string[]|null;telefone:string|null};
 type RegraLinha={id:string;conteudo:RegraAutomacaoWoo;hash:string;modelo_id:string};
@@ -30,9 +36,49 @@ export function normalizarRegraWoo(v:unknown,modeloId:string):RegraAutomacaoWoo{
  if(!paga&&!retirada)throw Error('WOO_REGRA_FORA_ESCOPO');
  return {id:v.id,ativa:v.active,modeloId,modeloOrigemId:cfg.template_id,topic:'order.updated',logica:filters.logic as 'AND'|'OR',estados,delayMinutos:v.delay_minutes as 0|1440,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:campos,headerCompartilhado:true};
 }
+/** Pago Online (processing) ou Pago Manual (completed) avisa o recebimento.
+ * Retirado (retirado-entrega) avisa a saída só de pedido com entrega no dia.
+ * `estadosMantidos`: o aviso de pago segue válido quando o pedido avança para
+ * Impresso, Pronto ou Retirado; cancelado, estornado ou negado cancelam o envio. */
+type DefinicaoRegraPedidoWoo={id:string;estados:readonly string[];logica:'AND'|'OR';metodoEntrega?:'delivery';janelaEntrega:'hoje_ou_futura'|'hoje';estadosMantidos?:readonly string[]};
+export const REGRAS_PEDIDO_WOO={
+ pedido_pago:{id:'7a1c0001-5e2b-4c10-9a00-000000000001',estados:['processing','completed'],logica:'OR',janelaEntrega:'hoje_ou_futura',estadosMantidos:['processing','completed','em-producao','pedido-pronto','retirado-entrega']},
+ saiu_entrega:{id:'7a1c0002-5e2b-4c10-9a00-000000000002',estados:['retirado-entrega'],logica:'AND',metodoEntrega:'delivery',janelaEntrega:'hoje'},
+} as const satisfies Record<TipoRegraPedidoWoo,DefinicaoRegraPedidoWoo>;
+export const TIPOS_REGRA_PEDIDO_WOO=Object.keys(REGRAS_PEDIDO_WOO) as TipoRegraPedidoWoo[];
+export const CAMPOS_VARIAVEL_WOO:readonly CampoVariavelWoo[]=['billing.first_name','id'];
+export function montarRegraPedidoWoo(tipo:TipoRegraPedidoWoo,p:{ativa:boolean;modeloId:string;camposVariaveis:CampoVariavelWoo[]}):RegraAutomacaoWoo{
+ const d:DefinicaoRegraPedidoWoo=REGRAS_PEDIDO_WOO[tipo];
+ return {id:d.id,ativa:p.ativa,modeloId:p.modeloId,modeloOrigemId:p.modeloId,topic:'order.updated',logica:d.logica,estados:[...d.estados],delayMinutos:0,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:[...p.camposVariaveis],headerCompartilhado:true,tipo,...d.metodoEntrega?{metodoEntrega:d.metodoEntrega}:{},janelaEntrega:d.janelaEntrega,...d.estadosMantidos?{estadosMantidos:[...d.estadosMantidos]}:{}};
+}
+/** Só aceita a regra do painel que bate exatamente com a definição do tipo. */
+export function tipoRegraPainelWoo(r:RegraAutomacaoWoo):TipoRegraPedidoWoo|null{
+ if(!r||typeof r.tipo!=='string'||!Object.hasOwn(REGRAS_PEDIDO_WOO,r.tipo)||!Array.isArray(r.camposVariaveis)||r.camposVariaveis.some(c=>!CAMPOS_VARIAVEL_WOO.includes(c)))return null;
+ return hashWoo(montarRegraPedidoWoo(r.tipo,{ativa:r.ativa,modeloId:r.modeloId,camposVariaveis:r.camposVariaveis}))===hashWoo(r)?r.tipo:null;
+}
+function metaPedidoWoo(o:Objeto,chave:string){const m=Array.isArray(o.meta_data)?o.meta_data.find(x=>objeto(x)&&x.key===chave):undefined;return objeto(m)?m.value:undefined;}
+/** Campos do plugin de entrega: o dia vem como meia-noite UTC do dia agendado. */
+export function entregaPedidoWoo(o:Objeto):{dia:string|null;metodo:string|null}{
+ const u=metaPedidoWoo(o,'exwfood_date_deli_unix'),n=typeof u==='number'?u:typeof u==='string'&&/^\d{9,11}$/.test(u)?Number(u):NaN;
+ const m=metaPedidoWoo(o,'exwfood_order_method');
+ return {dia:Number.isSafeInteger(n)&&n>0?new Date(n*1000).toISOString().slice(0,10):null,metodo:typeof m==='string'&&/^[a-z_-]{1,40}$/.test(m)?m:null};
+}
+export const diaSaoPauloWoo=(d:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+/** Motivo para não avisar este pedido, ou null. Regras sem trava não bloqueiam. */
+export function bloqueioEntregaWoo(r:RegraAutomacaoWoo,o:unknown,agora:Date):string|null{
+ if(!r.metodoEntrega&&!r.janelaEntrega)return null;
+ if(!objeto(o))return 'PEDIDO_SEM_DADOS';
+ const {dia,metodo}=entregaPedidoWoo(o),hoje=diaSaoPauloWoo(agora);
+ if(r.metodoEntrega&&metodo!==r.metodoEntrega)return metodo==='takeaway'?'RETIRADA_NA_LOJA':metodo===null?'METODO_ENTREGA_AUSENTE':'METODO_ENTREGA_DIFERENTE';
+ if(r.janelaEntrega==='hoje')return dia===null?'DATA_ENTREGA_AUSENTE':dia===hoje?null:'FORA_DO_DIA_DA_ENTREGA';
+ if(dia!==null)return dia>=hoje?null:'ENTREGA_NO_PASSADO';
+ // Sem data agendada, aceita só pedido criado hoje ou ontem (horário da loja).
+ const criado=typeof o.date_created==='string'&&/^\d{4}-\d\d-\d\dT/.test(o.date_created)?o.date_created.slice(0,10):null;
+ return criado!==null&&criado>=diaSaoPauloWoo(new Date(agora.getTime()-86400000))?null:'PEDIDO_ANTIGO';
+}
 export function assinaturaAlvoWoo(r:RegraAutomacaoWoo){return r.estados.map(s=>'status='+s).sort().join('&');}
 export function correspondeTransicaoWoo(r:RegraAutomacaoWoo,atual:string,anterior:string|null){const resultados=r.estados.map(s=>atual===s&&anterior!==s);return r.logica==='OR'?resultados.some(Boolean):resultados.every(Boolean);}
-export function estadoAlvoAindaValidoWoo(r:RegraAutomacaoWoo,status:string){return r.logica==='OR'?r.estados.includes(status):r.estados.every(s=>s===status);}
+export function estadoAlvoAindaValidoWoo(r:RegraAutomacaoWoo,status:string){if(Array.isArray(r.estadosMantidos))return r.estadosMantidos.includes(status);return r.logica==='OR'?r.estados.includes(status):r.estados.every(s=>s===status);}
 export function normalizarTelefoneWoo(v:unknown,pais:unknown='BR'):string|null{
  if(!campoTexto(v,40)||!/^[+\d().\-\s]+$/.test(v))return null;
  const s=v.trim(),d=s.replace(/\D/g,'');if(s.includes('+')&&!/^\+[^+]+$/.test(s)||!/^[1-9]\d{7,14}$/.test(d))return null;
@@ -84,13 +130,15 @@ export class ServicoAutomacoesWoo{
    const antigo=!!(p.modificadoEm&&anterior?.modificado_em&&Date.parse(p.modificadoEm)<new Date(anterior.modificado_em).getTime()),eventId=randomUUID();
    await tx.query('INSERT INTO atendimento_operacao.woo_evento(id,empresa_id,webhook_id,delivery_id,topic,external_id,payload_hash,raw,estado,status_anterior) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[eventId,this.op.empresaId,h.webhookId,h.deliveryId,h.topic,p.id,payloadHash,raw,antigo?'antigo':'processado',anterior?.ultimo_status_processado??null]);if(antigo)return {estado:'antigo',agendadas:0} as const;
    await tx.query('INSERT INTO atendimento_operacao.woo_pedido(empresa_id,external_id,status,ultimo_status_processado,conteudo,modificado_em,importado,ultimo_evento_id) VALUES($1,$2,$3,$3,$4::jsonb,$5,false,$6) ON CONFLICT(empresa_id,external_id) DO UPDATE SET status=excluded.status,ultimo_status_processado=excluded.ultimo_status_processado,conteudo=excluded.conteudo,modificado_em=coalesce(excluded.modificado_em,atendimento_operacao.woo_pedido.modificado_em),importado=false,ultimo_evento_id=excluded.ultimo_evento_id,versao=atendimento_operacao.woo_pedido.versao+1,atualizado_em=now()',[this.op.empresaId,p.id,p.status,JSON.stringify(p.original),p.modificadoEm,eventId]);
-   const regras=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 ORDER BY id FOR SHARE',[this.op.empresaId])).rows;let agendadas=0;
+   const regras=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 ORDER BY id FOR SHARE',[this.op.empresaId])).rows.filter(l=>!cfg.apenasRegrasPainel||tipoRegraPainelWoo(l.conteudo)!==null);let agendadas=0;
    for(const linha of regras){const r=linha.conteudo;if(linha.hash!==hashWoo(r))throw Error('WOO_REGRA_DIVERGENTE');
     if(!estadoAlvoAindaValidoWoo(r,p.status))await this.cancelarPedidoTx(tx,p.id,r.id,'STATUS_ALTERADO');
     if(!r.ativa||!correspondeTransicaoWoo(r,p.status,anterior?.ultimo_status_processado??null))continue;
-    const ins=await tx.query('INSERT INTO atendimento_operacao.woo_execucao(id,empresa_id,regra_id,external_id,event_id,target_signature,regra_hash,payload,status_agendado,executar_em) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT(empresa_id,regra_id,external_id,target_signature) DO NOTHING',[randomUUID(),this.op.empresaId,r.id,p.id,eventId,assinaturaAlvoWoo(r),linha.hash,JSON.stringify(p.original),p.status,new Date(this.agora().getTime()+r.delayMinutos*60000).toISOString()]);agendadas+=ins.rowCount??0;
+    // Pedido fora da janela ou de retirada fica registrado como cancelado, com o motivo.
+    const bloqueio=bloqueioEntregaWoo(r,p.original,this.agora());
+    const ins=await tx.query('INSERT INTO atendimento_operacao.woo_execucao(id,empresa_id,regra_id,external_id,event_id,target_signature,regra_hash,payload,status_agendado,executar_em,estado,codigo) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12) ON CONFLICT(empresa_id,regra_id,external_id,target_signature) DO NOTHING',[randomUUID(),this.op.empresaId,r.id,p.id,eventId,assinaturaAlvoWoo(r),linha.hash,JSON.stringify(p.original),p.status,new Date(this.agora().getTime()+r.delayMinutos*60000).toISOString(),bloqueio?'cancelada':'pendente',bloqueio]);if(!bloqueio)agendadas+=ins.rowCount??0;
    }
-   const agendadasCrm=await programarCrmWooTx(tx,{empresaId:this.op.empresaId,externalId:p.id,eventId,topic:h.topic,status:p.status,anterior:anterior?.ultimo_status_processado??null,payload:p.original,agora:this.agora()});
+   const agendadasCrm=cfg.crmHabilitado===false?0:await programarCrmWooTx(tx,{empresaId:this.op.empresaId,externalId:p.id,eventId,topic:h.topic,status:p.status,anterior:anterior?.ultimo_status_processado??null,payload:p.original,agora:this.agora()});
    return {estado:'preservado',agendadas,agendadasCrm} as const;
   });
  }
@@ -111,14 +159,18 @@ export class ServicoAutomacoesWoo{
    const e=(await tx.query<ExecucaoWoo>("SELECT * FROM atendimento_operacao.woo_execucao WHERE id=$1 AND estado='pendente' FOR UPDATE SKIP LOCKED",[candidato.id])).rows[0];if(!e)return {estado:'sem_pendencia'} as const;
    const cancelar=async(codigo:string)=>{await tx.query("UPDATE atendimento_operacao.woo_execucao SET estado='cancelada',codigo=$2,atualizada_em=now() WHERE id=$1",[e.id,codigo]);return {estado:'cancelada',codigo} as const;};
    const esperar=async(codigo:string)=>{await tx.query("UPDATE atendimento_operacao.woo_execucao SET codigo=$2,proxima_tentativa=$3,atualizada_em=now() WHERE id=$1",[e.id,codigo,new Date(this.agora().getTime()+60000).toISOString()]);return {estado:'bloqueada',codigo} as const;};
-   const linha=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 AND id=$2 FOR SHARE',[this.op.empresaId,e.regra_id])).rows[0];if(!linha||!linha.conteudo.ativa||linha.hash!==hashWoo(linha.conteudo)||linha.hash!==e.regra_hash)return cancelar('REGRA_ALTERADA');const r=linha.conteudo;
-   const atual=(await tx.query('SELECT status,conteudo FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2',[this.op.empresaId,e.external_id])).rows[0];if(!atual||!estadoAlvoAindaValidoWoo(r,atual.status))return cancelar('STATUS_ALTERADO');
+   const linha=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 AND id=$2 FOR SHARE',[this.op.empresaId,e.regra_id])).rows[0];if(!linha||!linha.conteudo.ativa||linha.hash!==hashWoo(linha.conteudo)||linha.hash!==e.regra_hash)return cancelar('REGRA_ALTERADA');const r=linha.conteudo;if(cfg.apenasRegrasPainel&&tipoRegraPainelWoo(r)===null)return cancelar('REGRA_FORA_DO_PAINEL');
+   const atual=(await tx.query('SELECT status,conteudo FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2',[this.op.empresaId,e.external_id])).rows[0];if(!atual||!estadoAlvoAindaValidoWoo(r,atual.status))return cancelar('STATUS_ALTERADO');const bloqueio=bloqueioEntregaWoo(r,atual.conteudo,this.agora());if(bloqueio)return cancelar(bloqueio);
    const modelo=(await tx.query<ModeloWoo>("SELECT id,nome,idioma,estado,componentes FROM atendimento_operacao.modelo WHERE id=$1 AND estado='APPROVED'",[r.modeloId])).rows[0];if(!modelo)return esperar('MODELO_NAO_APROVADO');
    if(!await this.eventoIntegroTx(tx,e))return cancelar('EVENTO_DIVERGENTE');
    const p=analisarPedidoWoo(e.payload);if(!p.telefone)return esperar('DESTINATARIO_AMBIGUO');if(analisarPedidoWoo(atual.conteudo).telefone!==p.telefone)return cancelar('DESTINATARIO_ALTERADO');let variaveis:string[];try{variaveis=parametrosRegraWoo(r,p,modelo.componentes);}catch{return esperar('MODELO_OU_VARIAVEIS_INCOMPATIVEIS');}
    const canal=`whatsapp:${this.op.canalNumeroId}:${p.telefone}`;await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[canal]);
    let contato=(await tx.query('SELECT id,telefone FROM atendimento_operacao.contato WHERE identidade_canal=$1',[canal])).rows[0];if(!contato){if((await this.op.repo.contatosTelefoneExatoTx(tx,p.telefone)).length)return esperar('IDENTIDADE_CONFLITO');contato=(await tx.query('INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal,memoria) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING id,telefone',[randomUUID(),p.primeiroNome.trim()||'Cliente WooCommerce',p.telefone,canal,JSON.stringify({origemAutenticada:'woocommerce',pedidoOrigemId:p.id})])).rows[0];}if(contato.telefone!==p.telefone)return esperar('DESTINATARIO_ALTERADO');
-   let conversa=(await tx.query('SELECT id,versao,ficticia FROM atendimento_operacao.conversa WHERE contato_id=$1 AND estado<>\'encerrada\' AND ficticia=$2 ORDER BY criada_em DESC,id LIMIT 1 FOR UPDATE',[contato.id,cfg.ficticio===true])).rows[0];if(!conversa)conversa=(await tx.query('INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,ficticia) VALUES($1,$2,\'ia\',$3) RETURNING id,versao,ficticia',[randomUUID(),contato.id,cfg.ficticio===true])).rows[0];
+   let conversa=(await tx.query('SELECT id,versao,ficticia FROM atendimento_operacao.conversa WHERE contato_id=$1 AND estado<>\'encerrada\' AND ficticia=$2 ORDER BY criada_em DESC,id LIMIT 1 FOR UPDATE',[contato.id,cfg.ficticio===true])).rows[0];if(!conversa){
+    // Segue a mesma decisão das conversas recebidas: com a Donatella fora do automático, a conversa nasce com a equipe.
+    const inicial=this.op.repo.estadoInicialConversa,estado=typeof inicial==='function'?await inicial(tx,this.agora().toISOString()):inicial??'ia';
+    conversa=(await tx.query('INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,ficticia) VALUES($1,$2,$3,$4) RETURNING id,versao,ficticia',[randomUUID(),contato.id,estado,cfg.ficticio===true])).rows[0];
+   }
    const envio=await this.op.repo.enfileirarTx(tx,this.identidade,{conversaId:conversa.id,versao:Number(conversa.versao),idempotencia:e.id,tipo:'template',modeloId:r.modeloId,variaveis},'automacao');
    await tx.query("UPDATE atendimento_operacao.woo_execucao SET estado='enfileirada',codigo='ENFILEIRADA',intencao_id=$2,modelo_hash=$3,config_hash=$4,variaveis=$5::jsonb,telefone=$6,enfileirada_em=now(),atualizada_em=now() WHERE id=$1",[e.id,envio.id,hashWoo(contratoModeloOperacao(modelo)),configHash(cfg,this.op.canalNumeroId),JSON.stringify(variaveis),p.telefone]);await this.op.repo.auditar(tx,this.identidade,e.id,'woo_automacao_enfileirar',Number(conversa.versao));return {estado:'enfileirada',intencaoId:envio.id} as const;
   });
@@ -126,11 +178,18 @@ export class ServicoAutomacoesWoo{
  async validarEnvioTx(tx:PoolClient,p:IntencaoOperacao):Promise<boolean>{
   const cfg=this.op.configuracao();if(!podeExecutar(cfg)||p.autor_id!==IDENTIDADE_AUTOMACAO_WOO.id||p.conteudo.autor!=='automacao'||p.conteudo.tipo!=='template'||p.conteudo.ficticia!==(cfg.ficticio===true))return false;
   const e=(await tx.query<ExecucaoWoo>("SELECT * FROM atendimento_operacao.woo_execucao WHERE empresa_id=$1 AND intencao_id=$2 AND estado='enfileirada'",[this.op.empresaId,p.id])).rows[0];if(!e||e.telefone!==p.conteudo.telefone||e.config_hash!==configHash(cfg,this.op.canalNumeroId)||hashWoo(e.variaveis)!==hashWoo(p.conteudo.variaveis)||!await this.eventoIntegroTx(tx,e))return false;
-  const r=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 AND id=$2',[this.op.empresaId,e.regra_id])).rows[0],atual=(await tx.query('SELECT status,conteudo FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2',[this.op.empresaId,e.external_id])).rows[0];if(!r||!r.conteudo.ativa||r.hash!==e.regra_hash||r.hash!==hashWoo(r.conteudo)||!atual||!estadoAlvoAindaValidoWoo(r.conteudo,atual.status)||r.conteudo.modeloId!==p.conteudo.modeloId)return false;
+  const r=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 AND id=$2',[this.op.empresaId,e.regra_id])).rows[0],atual=(await tx.query('SELECT status,conteudo FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2',[this.op.empresaId,e.external_id])).rows[0];if(!r||!r.conteudo.ativa||r.hash!==e.regra_hash||r.hash!==hashWoo(r.conteudo)||!atual||!estadoAlvoAindaValidoWoo(r.conteudo,atual.status)||r.conteudo.modeloId!==p.conteudo.modeloId||cfg.apenasRegrasPainel&&tipoRegraPainelWoo(r.conteudo)===null||bloqueioEntregaWoo(r.conteudo,atual.conteudo,this.agora())!==null)return false;
   const m=(await tx.query<ModeloWoo>("SELECT id,nome,idioma,estado,componentes FROM atendimento_operacao.modelo WHERE id=$1 AND estado='APPROVED'",[r.conteudo.modeloId])).rows[0];if(!m||e.modelo_hash!==hashWoo(contratoModeloOperacao(m)))return false;
   try{return analisarPedidoWoo(atual.conteudo).telefone===p.conteudo.telefone&&hashWoo(parametrosRegraWoo(r.conteudo,analisarPedidoWoo(e.payload),m.componentes))===hashWoo(p.conteudo.variaveis);}catch{return false;}
  }
  async validarEnvio(p:IntencaoOperacao){if(!podeExecutar(this.op.configuracao()))return false;return this.op.repo.transacao(tx=>this.validarEnvioTx(tx,p));}
  async processarCrmProxima(){return processarCrmWooProxima({...this.op,agora:()=>this.agora()});}
- async status(){return this.op.repo.transacao(async tx=>({habilitado:this.op.configuracao().habilitado,assinaturaConfigurada:!!this.op.configuracao().segredo,webhookIdsConfigurados:this.op.configuracao().webhookIds.length,enviosLiberados:podeExecutar(this.op.configuracao()),regras:(await tx.query('SELECT ((SELECT count(*) FROM atendimento_operacao.woo_regra WHERE empresa_id=$1)+(SELECT count(*) FROM atendimento_operacao.woo_crm_regra WHERE empresa_id=$1))::int quantidade',[this.op.empresaId])).rows[0]?.quantidade??0,pendencias:(await tx.query('SELECT estado,codigo,count(*)::int quantidade,min(executar_em) mais_antiga FROM (SELECT estado,codigo,executar_em FROM atendimento_operacao.woo_execucao WHERE empresa_id=$1 UNION ALL SELECT estado,codigo,executar_em FROM atendimento_operacao.woo_crm_execucao WHERE empresa_id=$1) filas GROUP BY estado,codigo ORDER BY estado,codigo',[this.op.empresaId])).rows,ultimaRecepcao:(await tx.query('SELECT max(recebido_em) em FROM atendimento_operacao.woo_evento WHERE empresa_id=$1',[this.op.empresaId])).rows[0]?.em??null}));}
+ async status(){return this.op.repo.transacao(async tx=>{
+  const c=this.op.configuracao(),crm=c.crmHabilitado!==false&&!c.apenasRegrasPainel,ids=Object.values(REGRAS_PEDIDO_WOO).map(r=>r.id);
+  const linhas=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1',[this.op.empresaId])).rows;
+  const regras=c.apenasRegrasPainel?linhas.filter(l=>l.conteudo.ativa&&tipoRegraPainelWoo(l.conteudo)!==null).length:linhas.length+(crm?(await tx.query('SELECT count(*)::int quantidade FROM atendimento_operacao.woo_crm_regra WHERE empresa_id=$1',[this.op.empresaId])).rows[0]?.quantidade??0:0);
+  const filtro=c.apenasRegrasPainel?' AND regra_id=ANY($2::uuid[])':'',parametros=c.apenasRegrasPainel?[this.op.empresaId,ids]:[this.op.empresaId];
+  const pendencias=(await tx.query(`SELECT estado,codigo,count(*)::int quantidade,min(executar_em) mais_antiga FROM (SELECT estado,codigo,executar_em FROM atendimento_operacao.woo_execucao WHERE empresa_id=$1${filtro}${crm?' UNION ALL SELECT estado,codigo,executar_em FROM atendimento_operacao.woo_crm_execucao WHERE empresa_id=$1':''}) filas GROUP BY estado,codigo ORDER BY estado,codigo`,parametros)).rows;
+  return {habilitado:c.habilitado,assinaturaConfigurada:!!c.segredo,webhookIdsConfigurados:c.webhookIds.length,enviosLiberados:podeExecutar(c),regras,pendencias,ultimaRecepcao:(await tx.query('SELECT max(recebido_em) em FROM atendimento_operacao.woo_evento WHERE empresa_id=$1',[this.op.empresaId])).rows[0]?.em??null};
+ });}
 }

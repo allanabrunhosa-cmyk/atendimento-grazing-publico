@@ -307,6 +307,29 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     return { versao: item.versao };
   }
 
+  // Notificações de pedido fictícias: templates e disparos de exemplo, sem Woo nem Meta.
+  const modelosPedido = [
+    { id: 'ficticio-pedido-confirmado', nome: 'pedido_confirmado_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: null, corpo: 'Olá {{1}}! Recebemos o seu pedido {{2}} e o pagamento foi confirmado. Avisaremos quando ele sair para entrega.', rodape: null, posicoes: 2, suportado: true },
+    { id: 'ficticio-saiu-entrega', nome: 'saiu_entrega_ficticio', idioma: 'pt_BR', categoria: 'UTILITY', cabecalho: null, corpo: 'Seu pedido {{1}} saiu para entrega e chega em breve.', rodape: null, posicoes: 1, suportado: true },
+    { id: 'ficticio-pedido-marketing', nome: 'pedido_feito_ficticio', idioma: 'pt_BR', categoria: 'MARKETING', cabecalho: null, corpo: 'Oba, {{1}}! Seu pedido foi feito.', rodape: null, posicoes: 1, suportado: true },
+  ];
+  const regrasPedido: Record<'pedido_pago' | 'saiu_entrega', { tipo: 'pedido_pago' | 'saiu_entrega'; ativa: boolean; modeloId: string | null; camposVariaveis: string[]; versao: number; atualizadaEm: string | null; integra: boolean }> = {
+    pedido_pago: { tipo: 'pedido_pago', ativa: false, modeloId: null, camposVariaveis: [], versao: 0, atualizadaEm: null, integra: true },
+    saiu_entrega: { tipo: 'saiu_entrega', ativa: true, modeloId: 'ficticio-saiu-entrega', camposVariaveis: ['id'], versao: 1, atualizadaEm: agora().toISOString(), integra: true },
+  };
+  const execucoesPedido = [
+    { id: 'f0000001-0000-4000-a000-000000000001', pedido: '90001', tipo: 'saiu_entrega', estado: 'enfileirada', codigo: 'ENFILEIRADA', criadaEm: agora().toISOString(), enfileiradaEm: agora().toISOString(), conversaId: null, mensagemEstado: 'entregue' },
+    { id: 'f0000001-0000-4000-a000-000000000002', pedido: '90002', tipo: 'saiu_entrega', estado: 'cancelada', codigo: 'RETIRADA_NA_LOJA', criadaEm: agora().toISOString(), enfileiradaEm: null, conversaId: null, mensagemEstado: null },
+  ];
+  function configurarRegraPedido(p: Record<string, unknown>) {
+    const tipo = p.tipo === 'pedido_pago' || p.tipo === 'saiu_entrega' ? p.tipo : falha('WOO_REGRA_PAINEL_INVALIDA'), r = regrasPedido[tipo];
+    conferir(r.versao, p.versao);
+    const m = modelosPedido.find(v => v.id === p.modeloId) ?? falha('WOO_MODELO_NAO_APROVADO');
+    if (!Array.isArray(p.camposVariaveis) || p.camposVariaveis.length !== m.posicoes || p.camposVariaveis.some(c => c !== 'billing.first_name' && c !== 'id') || typeof p.ativa !== 'boolean') falha('WOO_MAPA_VARIAVEL_INVALIDO');
+    regrasPedido[tipo] = { ...r, ativa: p.ativa as boolean, modeloId: m.id, camposVariaveis: p.camposVariaveis as string[], versao: r.versao + 1, atualizadaEm: agora().toISOString() };
+    return { tipo, versao: r.versao + 1 };
+  }
+
   async function rotas(metodo: string, path: string, u: URL, p: Record<string, unknown> | undefined): Promise<unknown> {
     const corpo = p ?? {};
     if (metodo === 'GET') {
@@ -321,6 +344,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       if (path === '/contato') { const c = conversas.find(v => v.contatoId === u.searchParams.get('id')) ?? falha('OPERACAO_CONTATO_AUSENTE'); return { contato: contatoDTO(c) }; }
       if (path === '/equipe') return { usuarios: [{ id: identidade.id, nome: identidade.nome }, COLEGA_FICTICIO], equipes: [EQUIPE_FICTICIA] };
       if (path === '/modelos') return { registros: [] };
+      if (path === '/automacoes/pedidos') return { regras: Object.values(regrasPedido), modelos: modelosPedido, execucoes: execucoesPedido };
       if (path === '/agenda') return { registros: agenda };
       if (path === '/pipeline') return { registros: pipeline, etapas };
       if (path === '/atividades') return { pagina: pagina(u), mais: false, todos: true, usuarios: [{ id: identidade.id, nome: identidade.nome }, COLEGA_FICTICIO], registros: [] };
@@ -346,6 +370,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     if (metodo === 'PUT' && path === '/agenda') return salvarItem(agenda, corpo);
     if (metodo === 'POST' && path === '/pipeline') return salvarItem(pipeline, corpo);
     if (metodo === 'POST' && path === '/atalhos/salvar') return salvarAtalho(corpo);
+    if (metodo === 'POST' && path === '/automacoes/pedidos/configurar') return configurarRegraPedido(corpo);
     if (metodo === 'POST' && path === '/atalhos/excluir') { conferir(atalhos.versao, corpo.versao); if (!atalhos.registros.some(a => a.id === corpo.id)) falha('OPERACAO_ATALHO_AUSENTE'); atalhos = { versao: atalhos.versao + 1, registros: atalhos.registros.filter(a => a.id !== corpo.id) }; return { versao: atalhos.versao, id: corpo.id }; }
     if (INDISPONIVEIS.includes(path)) falha('FICTICIO_RECURSO_INDISPONIVEL');
     return undefined;
