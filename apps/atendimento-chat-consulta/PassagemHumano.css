@@ -1,0 +1,9 @@
+.passagem-humano{display:grid;gap:14px}
+.passagem-humano .toolbar h2{margin:0}
+.passagem-humano label:not(.operacao-check){display:grid;gap:6px;min-width:0}
+.passagem-humano select.field{width:100%;min-width:0}
+.passagem-humano .muted{margin:0;line-height:1.5}
+.passagem-humano .agente-dados{grid-template-columns:repeat(3,minmax(0,1fr))}
+.passagem-humano-problemas{margin:0;padding-left:20px;color:var(--danger);font-size:.85rem;line-height:1.5}
+.passagem-humano .erro{margin:0;color:var(--danger);font-size:.85rem;overflow-wrap:anywhere}
+@media (max-width:640px){.passagem-humano .agente-dados{grid-template-columns:1fr}}

@@ -36,5 +36,15 @@ export function useSomNovasMensagens(usuarioId:string|undefined){
   volume.gain.setValueAtTime(0,agora+0.32);volume.gain.linearRampToValueAtTime(0.3,agora+0.335);volume.gain.linearRampToValueAtTime(0,agora+0.7);
   nota.connect(volume);volume.connect(audio.destination);nota.onended=()=>{nota.disconnect();volume.disconnect();};nota.start(agora);nota.stop(agora+0.72);
  },[]);
- return {ativo,alternar,avisar,erro};
+ /** Chamado da Donatella: três toques descendentes, mais longos que o de
+  * mensagem nova, para a equipe distinguir sem olhar a tela. */
+ const avisarChamado=useCallback(()=>{
+  if(!ligado.current||!contexto.current||contexto.current.state!=='running')return;
+  const audio=contexto.current,agora=audio.currentTime;
+  if(agora-ultimoAlerta.current<0.9)return;ultimoAlerta.current=agora+1.2;
+  const nota=audio.createOscillator(),volume=audio.createGain();nota.type='sine';
+  [1568,1318.5,1046.5].forEach((f,i)=>{const t0=agora+i*0.38;nota.frequency.setValueAtTime(f,t0);volume.gain.setValueAtTime(0,t0);volume.gain.linearRampToValueAtTime(0.32,t0+0.02);volume.gain.linearRampToValueAtTime(0,t0+0.32);});
+  nota.connect(volume);volume.connect(audio.destination);nota.onended=()=>{nota.disconnect();volume.disconnect();};nota.start(agora);nota.stop(agora+1.16);
+ },[]);
+ return {ativo,alternar,avisar,avisarChamado,erro};
 }
