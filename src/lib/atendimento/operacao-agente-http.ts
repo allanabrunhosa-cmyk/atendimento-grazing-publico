@@ -6,6 +6,7 @@ import type { ServicoAgenteOperacional } from './operacao-agente';
 import type { ConfiguracaoAgente,ConfiguracaoSkillsAgente,TomAgente } from './repositorio-agente-pg';
 import type {ConfiguracaoFollowup} from './operacao-followup';
 import type {PedidoReconciliacaoAgente} from './operacao-agente-painel';
+import type {ConfiguracaoChamados} from './operacao-chamado-humano';
 const prefixo='/api/atendimento/operacao';
 function enviar(res:ServerResponse,valor:unknown,head=false){res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(head?undefined:JSON.stringify(valor));}
 function campos(p:Record<string,unknown>|undefined,aceitos:string[]) {if(!p||Object.keys(p).some(k=>!aceitos.includes(k)))throw Error('OPERACAO_ENTRADA_INVALIDA');return p;}
@@ -14,7 +15,7 @@ function campos(p:Record<string,unknown>|undefined,aceitos:string[]) {if(!p||Obj
 export function criarExtensaoAgenteOperacional(agente:ServicoAgenteOperacional,empresaId:string) {
  return async(req:IncomingMessage,res:ServerResponse,i:IdentidadeOperacao,p?:Record<string,unknown>)=>{
   const path=new URL(req.url??'/', 'https://atendimento.grazinghub.com.br').pathname.slice(prefixo.length),metodo=req.method??'GET',somente=['GET','HEAD'].includes(metodo);
-  if(!['/agente','/agente/configurar','/agente/controle','/agente/reconciliar','/agente/testar','/agente/opcoes','/agente/skills','/agente/skills/configurar','/agente/tom','/agente/tom/configurar','/agente/followup','/agente/followup/configurar','/agente/entrega','/agente/entrega/configurar','/agente/prompt','/agente/prompt/configurar','/duvidas','/duvidas/responder','/duvidas/assumir','/duvidas/preparar','/duvidas/enfileirar','/duvidas/encerrar','/conhecimento','/conhecimento/sugerir','/conhecimento/revisar','/conhecimento/revogar','/conhecimento/substituir','/conhecimento/cadastrar','/conhecimento/importar'].includes(path))return false;
+  if(!['/agente','/agente/configurar','/agente/controle','/agente/reconciliar','/agente/testar','/agente/opcoes','/agente/skills','/agente/skills/configurar','/agente/tom','/agente/tom/configurar','/agente/followup','/agente/followup/configurar','/agente/entrega','/agente/entrega/configurar','/agente/prompt','/agente/prompt/configurar','/agente/chamados','/agente/chamados/configurar','/chamados','/duvidas','/duvidas/responder','/duvidas/assumir','/duvidas/preparar','/duvidas/enfileirar','/duvidas/encerrar','/conhecimento','/conhecimento/sugerir','/conhecimento/revisar','/conhecimento/revogar','/conhecimento/substituir','/conhecimento/cadastrar','/conhecimento/importar'].includes(path))return false;
   const core=agente.duvidas(i),ator={id:i.id,empresaId,versaoSessao:i.sessaoVersao};let resultado:unknown;
   if(path==='/agente'&&somente)resultado=await agente.estado(i);
   else if(path==='/agente/controle'&&metodo==='POST'){const dados=campos(p,['acao','versao','idempotencia']);resultado=await agente.controlar(i,dados as {acao:'ligar'|'pausar';versao:number;idempotencia:string});}
@@ -31,6 +32,9 @@ export function criarExtensaoAgenteOperacional(agente:ServicoAgenteOperacional,e
   else if(path==='/agente/entrega/configurar'&&metodo==='POST'){const dados=campos(p,['texto','aprovada','versao','idempotencia']);resultado=await agente.configurarEntrega(i,dados as {texto:string;aprovada:boolean;versao:number;idempotencia:string});}
   else if(path==='/agente/prompt'&&somente)resultado=await agente.promptCentral(i);
   else if(path==='/agente/prompt/configurar'&&metodo==='POST'){const dados=campos(p,['texto','versao','idempotencia']);resultado=await agente.configurarPromptCentral(i,dados as {texto:string;versao:number;idempotencia:string});}
+  else if(path==='/agente/chamados'&&somente)resultado=await agente.chamados(i);
+  else if(path==='/agente/chamados/configurar'&&metodo==='POST'){const dados=campos(p,['conteudo','versao','idempotencia']);resultado=await agente.configurarChamados(i,dados as {conteudo:ConfiguracaoChamados;versao:number;idempotencia:string});}
+  else if(path==='/chamados'&&somente)resultado=await agente.chamadosAbertos(i);
   else if(path==='/agente/configurar'&&metodo==='POST') {const dados=campos(p,['conteudo','versao','idempotencia']);resultado=await agente.configurar(i,dados as {conteudo:ConfiguracaoAgente;versao:number;idempotencia:string});}
   else if(path==='/duvidas'&&somente)resultado={casos:await core.listarCasos(ator)};
   else if(path==='/conhecimento'&&somente)resultado={candidatos:await core.listarConhecimentos(ator)};

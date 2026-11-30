@@ -17,6 +17,7 @@ import type {IntencaoOperacao} from './operacao-envio';
 import {agendarFollowupTx,configuracaoFollowupTx,processarFollowup,validarEnvioFollowupTx,validarConfiguracaoFollowup,type ConfiguracaoFollowup} from './operacao-followup';
 import {configuracaoAgenteParaCorte} from './operacao-agente-corte';
 import {processarAlertaApoio,registrarAlertaApoioTx,validarEnvioAlertaApoioTx,observarAlertaApoioTx} from './operacao-alerta-apoio';
+import {abrirChamadoTx,configuracaoChamadosTx,listarChamadosAbertosTx,observarChamadosTx,processarChamados,validarConfiguracaoChamados,validarEnvioChamadoTx,variaveisAvisoChamado,CHAVE_CONFIGURACAO_CHAMADOS,type ConfiguracaoChamados} from './operacao-chamado-humano';
 import {estadoPainel,controlarAgente,testarAgente,reconciliarAgente,type PedidoReconciliacaoAgente} from './operacao-agente-painel';
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
@@ -35,6 +36,9 @@ export type ConfiguracaoPrivadaAgente = {
  painelHabilitado?:boolean;consumoOperacaoAutorizado?:boolean;creditoApiConfirmado?:boolean;
  testesAutorizados?:boolean;orcamentoTestesTotalCentavos?:number;reservaHistoricaTestesCentavos?:number;
  automacoesApoioHabilitadas?:boolean;
+ /** Chamados da Donatella para Comercial/Suporte com aviso ao plantão por WhatsApp.
+  * Independente de automacoesApoioHabilitadas (alerta legado e follow-up). */
+ chamadosHumanoHabilitados?:boolean;
  /** Estado do transporte humano, independente da ativação da IA. */
  enviosHumanosHabilitados?:boolean;
  provedores?:Partial<Record<ProvedorAgente,{chave:string;modelos:string[];maxTokens:number;reservaMinimaCentavos?:number}>>;
@@ -116,6 +120,21 @@ export class ServicoAgenteOperacional {
    });
   });
  }
+ /** Passagem para humano: celulares de plantão, template do aviso e estado. */
+ async chamados(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'ia.visualizar');return {...await observarChamadosTx(tx,this.d.configuracao.empresaId),ativo:this.d.configuracao.chamadosHumanoHabilitados===true};});}
+ async configurarChamados(i:IdentidadeOperacao,p:{conteudo:ConfiguracaoChamados;versao:number;idempotencia:string}){
+  validarConfiguracaoChamados(p.conteudo);
+  return this.d.operacao.transacao(async tx=>{
+   await this.d.operacao.exigir(tx,i,'ia.editar');return this.d.operacao.comando(tx,i,p.idempotencia,p,async()=>{
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('config:chamados_humano',0))");
+    const atual=await configuracaoChamadosTx(tx);if(atual.versao!==p.versao)throw Error('OPERACAO_CONFLITO');
+    if(p.conteudo.modeloNome){const m=(await tx.query<{componentes:unknown}>("SELECT componentes FROM atendimento_operacao.modelo WHERE nome=$1 AND estado='APPROVED'",[p.conteudo.modeloNome])).rows;if(m.length!==1||variaveisAvisoChamado(m[0].componentes,{etapa:'aviso',equipe:'comercial',cliente:'',resumo:''})===null)throw Error('OPERACAO_CHAMADOS_MODELO_INVALIDO');}
+    const r=await tx.query("INSERT INTO atendimento_operacao.configuracao(chave,conteudo) VALUES($1,$2::jsonb) ON CONFLICT(chave) DO UPDATE SET conteudo=excluded.conteudo,versao=atendimento_operacao.configuracao.versao+1,atualizada_em=now() RETURNING versao",[CHAVE_CONFIGURACAO_CHAMADOS,JSON.stringify(p.conteudo)]);
+    await this.d.operacao.auditar(tx,i,CHAVE_CONFIGURACAO_CHAMADOS,'configurar_chamados',Number(r.rows[0].versao));return {versao:Number(r.rows[0].versao)};
+   });
+  });
+ }
+ async chamadosAbertos(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'consultar');return {chamados:await listarChamadosAbertosTx(tx,this.d.configuracao.empresaId)};});}
  /** Condições de entrega que a ferramenta delivery_conditions entrega à agente.
   * Só valem com entregaAprovada; a habilidade Entrega é ligada à parte. */
  async entrega(i:IdentidadeOperacao){
@@ -355,6 +374,7 @@ export class ServicoAgenteOperacional {
    const origemAlerta=(await this.d.operacao.pool.query<{tarefa:TarefaIA}>('SELECT t.tarefa FROM atendimento_operacao.alerta_apoio a JOIN atendimento_operacao.agente_tarefa t ON t.id=a.tarefa_id WHERE a.intencao_id=$1 AND a.empresa_id=$2',[p.id,this.d.configuracao.empresaId])).rows[0];
    if(origemAlerta&&!await this.repositorio.configuracaoVigente(origemAlerta.tarefa,atual.versao))return false;
    const alerta=await this.d.operacao.transacao(tx=>validarEnvioAlertaApoioTx(tx,p,this.d.configuracao.empresaId));if(alerta!==null)return alerta;
+   const chamado=await this.d.operacao.transacao(tx=>validarEnvioChamadoTx(tx,p,this.d.configuracao.empresaId));if(chamado!==null)return chamado&&this.d.configuracao.chamadosHumanoHabilitados===true;
    const followup=await this.d.operacao.transacao(tx=>validarEnvioFollowupTx(tx,p));
    if(followup!==null){if(!followup)return false;const fonte=(await this.d.operacao.pool.query<{tarefa:TarefaIA;hash:string}>("SELECT a.tarefa,a.hash FROM atendimento_operacao.timer t JOIN atendimento_operacao.agente_tarefa a ON a.id=(t.conteudo->>'tarefaId')::uuid WHERE t.intencao_id=$1",[p.id])).rows[0];return !!fonte&&hashTarefaAgente(fonte.tarefa)===fonte.hash&&await this.autorizado(fonte.tarefa)&&contextoAtualIA(fonte.tarefa,await this.repositorio.contexto(fonte.tarefa))&&!(await this.horario(fonte.tarefa)).politica;}
    const a=(await this.d.operacao.pool.query<{tarefa:TarefaIA;decisao:DecisaoIA;hash:string}>('SELECT tarefa,decisao,hash FROM atendimento_operacao.agente_tarefa WHERE intencao_id=$1 AND empresa_id=$2',[p.id,this.d.configuracao.empresaId])).rows[0];
@@ -377,6 +397,11 @@ export class ServicoAgenteOperacional {
   if(this.d.configuracao.inferenciaHabilitada!==true)return {estado:'inferencia_desarmada'} as const;
   if(cfg.configuracao.modo==='automatico'&&!this.d.configuracao.autoridadeAutomatica)return {estado:'autoridade_automatica_desarmada'} as const;
   let bloqueioAlerta:{estado:'alerta_bloqueado';codigo:string}|undefined;
+  if(this.d.configuracao.chamadosHumanoHabilitados===true&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica&&this.configuracaoAutorizada(cfg.configuracao)){
+   // Um aviso de plantão por rodada. Falha aqui não pode parar o atendimento da Donatella.
+   try{const chamado=await processarChamados(this.d.operacao,IDENTIDADE_AGENTE,this.d.configuracao.empresaId);if(chamado.estado==='chamado_aviso_enfileirado'||chamado.estado==='chamado_aviso_sem_destino')return chamado;}
+   catch{await this.repositorio.evento(null,'CHAMADO_AVISO_FALHOU').catch(()=>undefined);}
+  }
   if(this.d.configuracao.automacoesApoioHabilitadas!==false&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica&&this.configuracaoAutorizada(cfg.configuracao)){
    const alerta=await processarAlertaApoio(this.d.operacao,IDENTIDADE_AGENTE,this.d.configuracao.empresaId);
    if(alerta.estado==='alerta_enfileirado'||alerta.estado==='alerta_cancelado')return alerta;
@@ -421,7 +446,13 @@ export class ServicoAgenteOperacional {
      if(this.d.configuracao.automacoesApoioHabilitadas!==false&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica)await this.d.operacao.transacao(async tx=>{
       const atual=(await tx.query("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];
       if(Number(atual?.versao)===cfg.versao&&atual.conteudo?.modo==='automatico'&&atual.conteudo.autoridadeAutomatica)await registrarAlertaApoioTx(tx,p,caso.id);
-     });return caso;},
+     });
+     // O chamado acompanha o caso, mas uma falha ao abri-lo não desfaz o caso nem a espera pela equipe.
+     if(this.d.configuracao.chamadosHumanoHabilitados===true&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica)await this.d.operacao.transacao(async tx=>{
+      const atual=(await tx.query("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];
+      if(Number(atual?.versao)===cfg.versao&&atual.conteudo?.modo==='automatico'&&atual.conteudo.autoridadeAutomatica&&await abrirChamadoTx(tx,p,caso.id,motivo))await this.d.operacao.notificarChat(tx);
+     }).catch(()=>this.repositorio.evento(p.id,'CHAMADO_NAO_ABERTO').catch(()=>undefined));
+     return caso;},
    });
    if(decisao.estado==='rascunho'&&decisao.texto&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica) {
     const anexoId=decisao.motivo==='FORA_HORARIO'?undefined:await this.prepararAudioResposta(tarefa,decisao.texto,controller.signal);

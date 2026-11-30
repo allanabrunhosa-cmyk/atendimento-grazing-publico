@@ -134,6 +134,19 @@ describe('API fictícia do painel', () => {
     expect(r.texto).toContain('https://loja-exemplo.invalid/produto/mini-bolos-exemplo');
   });
 
+  it('passagem para humano: chamados abertos e configuração dos plantões, com as regras reais', async () => {
+    const abertos = await cliente.chamados();
+    expect(abertos.length).toBeGreaterThan(0);
+    expect(['comercial', 'suporte']).toContain(abertos[0].equipe);
+    const c = await cliente.chamadosConfig();
+    expect(c.pronto).toBe(false);
+    expect(c.modelos.map(m => m.nome)).toContain('chamado_donatella');
+    await expect(cliente.configurarChamados({ conteudo: { habilitado: true, modeloNome: '', telefones: { comercial: '', suporte: '', gestor: '' } }, versao: c.versao, idempotencia: crypto.randomUUID() })).rejects.toBeInstanceOf(ErroOperacao);
+    await cliente.configurarChamados({ conteudo: { habilitado: true, modeloNome: 'chamado_donatella', telefones: { comercial: '5511900000001', suporte: '5511900000002', gestor: '' } }, versao: c.versao, idempotencia: crypto.randomUUID() });
+    const depois = await cliente.chamadosConfig();
+    expect(depois.pronto).toBe(true);
+    expect(depois.configuracao.telefones.comercial).toBe('5511900000001');
+  });
   it('não faz nenhuma chamada de rede fora do servidor local', () => {
     expect(chamadas.length).toBeGreaterThan(0);
     expect(chamadas.every(u => u.startsWith(base + '/'))).toBe(true);

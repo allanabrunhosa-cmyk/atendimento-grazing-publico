@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { ServicoDuvidas, type AtorDuvidas } from '../../../src/lib/atendimento/duvidas-aprendizagem';
+import { validarConfiguracaoChamados, type ConfiguracaoChamados } from '../../../src/lib/atendimento/operacao-chamado-humano';
 import { criarExtensaoAgenteOperacional } from '../../../src/lib/atendimento/operacao-agente-http';
 import { validarCondicoesEntrega, type ServicoAgenteOperacional } from '../../../src/lib/atendimento/operacao-agente';
 import { estadoVenda, ORIENTACAO_COLETA_CORPORATIVA, pedidoOrcamento, type MotivoVendaEquipe } from '../../../src/lib/atendimento/encaminhamento-venda';
@@ -98,6 +99,9 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   validarConfiguracaoAgente(configuracaoAgente);
   let skills: ConfiguracaoSkillsAgente = structuredClone(SKILLS_AGENTE_PADRAO), tom: TomAgente = structuredClone(TOM_AGENTE_PADRAO), followup: ConfiguracaoFollowup = { habilitado: false, minutos: 60, texto: '' }, entrega = { texto: '', aprovada: false }, prompt = structuredClone(PROMPT_CENTRAL_PADRAO);
   let versaoAgente = 1, versaoSkills = 1, versaoTom = 1, versaoFollowup = 1, versaoEntrega = 1, versaoPrompt = 0;
+  // Passagem para humano: telefones e template fictícios; os chamados abertos acompanham o estado das conversas.
+  let chamadosCfg: ConfiguracaoChamados = { habilitado: false, modeloNome: '', telefones: { comercial: '', suporte: '', gestor: '' } }, versaoChamados = 0;
+  const modelosChamado = [{ nome: 'chamado_donatella', categoria: 'UTILITY', variaveis: 3 }, { nome: 'ola', categoria: 'MARKETING', variaveis: 2 }].filter(m => m.variaveis === 0 || m.variaveis === 3);
   const estadoAgente = () => ({ ...configuracaoAgente, provedor: configuracaoAgente.provedor ?? 'anthropic', versao: versaoAgente, moedaOrcamento: 'USD', inferenciaHabilitada: false, credenciais: { anthropic: false, woo: false, voz: false }, enviosReais: false, prontoParaLigar: false, pendencias: ['Ambiente fictício: a Donatella não chama a IA, não consulta o site e não envia mensagens.'], estadoEfetivo: 'desligada', enviosHumanosHabilitados: false, idioma: 'pt-BR', fusoHorario: 'America/Sao_Paulo', horario: null, controle: { habilitada: false, ativadaEm: null }, teste: { disponivel: true, pendencias: [], limiteTotalCentavos: 0, reservadoCentavos: 0 } });
 
   /** "Testar pergunta" sem IA: mostra o assunto e as fontes que a Donatella
@@ -186,6 +190,9 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     },
   });
 
+  // Dois chamados fictícios nas primeiras conversas com a Donatella; somem quando alguém assume.
+  const inicioChamados = agora().getTime();
+  const chamadosAbertos = () => conversas.filter(c => c.estado === 'ia').slice(0, 2).map((c, i) => ({ id: '00000000-0000-4000-a000-00000000000' + (i + 1), conversaId: c.id, nome: c.nome, equipe: i === 0 ? 'comercial' as const : 'suporte' as const, motivo: i === 0 ? 'PEDIDO_CORPORATIVO' : 'SEM_FONTE_VIGENTE', resumo: i === 0 ? 'Pedido corporativo: “Preciso de um café da manhã para 40 pessoas na empresa dia 12”' : 'Dúvida sem resposta: “O pedido que chegou hoje veio sem os talheres, como resolvo?”', abertoEm: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString(), avisos: [{ etapa: 'aviso' as const, destino: i === 0 ? 'comercial' as const : 'suporte' as const, estado: 'enfileirado' as const, em: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString() }] }));
   const agente = {
     duvidas: () => duvidas,
     async estado() { return estadoAgente(); },
@@ -219,6 +226,12 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     async entrega() { return { versao: versaoEntrega, texto: entrega.texto, aprovada: entrega.aprovada }; },
     async promptCentral() { return { texto: prompt.texto, versao: versaoPrompt }; },
     async configurarPromptCentral(_i: IdentidadeOperacao, p: { texto: string; versao: number }) { const novo = { texto: typeof p.texto === 'string' ? p.texto.trim() : p.texto }; validarPromptCentralAgente(novo); conferir(versaoPrompt, p.versao); prompt = novo; return { versao: ++versaoPrompt }; },
+    async chamados() {
+      const pendencias = [...(!chamadosCfg.modeloNome ? ['Escolha o template do aviso.'] : []), ...(!chamadosCfg.telefones.comercial ? ['Informe o celular do plantão Comercial.'] : []), ...(!chamadosCfg.telefones.suporte ? ['Informe o celular do plantão Suporte.'] : [])];
+      return { configuracao: structuredClone(chamadosCfg), versao: versaoChamados, pronto: !pendencias.length, pendencias, modelos: modelosChamado, abertos: chamadosAbertos().length, avisos24h: 0, ultimoAvisoEm: null, ativo: true };
+    },
+    async configurarChamados(_i: IdentidadeOperacao, p: { conteudo: ConfiguracaoChamados; versao: number }) { conferir(versaoChamados, p.versao); validarConfiguracaoChamados(p.conteudo); if (p.conteudo.modeloNome && !modelosChamado.some(m => m.nome === p.conteudo.modeloNome)) falha('OPERACAO_CHAMADOS_MODELO_INVALIDO'); chamadosCfg = structuredClone(p.conteudo); return { versao: ++versaoChamados }; },
+    async chamadosAbertos() { return { chamados: chamadosAbertos() }; },
     async configurarEntrega(_i: IdentidadeOperacao, p: { texto: string; aprovada: boolean; versao: number }) { validarCondicoesEntrega(p); conferir(versaoEntrega, p.versao); entrega = { texto: p.texto.trim(), aprovada: p.aprovada }; return { versao: ++versaoEntrega }; },
   };
   const extensao = criarExtensaoAgenteOperacional(agente as unknown as ServicoAgenteOperacional, EMPRESA_FICTICIA);
