@@ -9,7 +9,16 @@ describe('resolução da hierarquia do Atendimento',()=>{
  it('preserva o legado antes do marcador e nega ações novas ausentes depois dele',()=>{
   expect(resolverPermissoesAtendimento({permissoes:legado})).toEqual(LISTA_CAPACIDADES_ATENDIMENTO);
   const depois=resolverPermissoesAtendimento({...pronto,permissoes:legado});
-  expect(depois).toEqual(['consultar','atender','configuracao.visualizar','configurar']);
+  expect(depois).toEqual(['consultar','atender','configuracao.visualizar','configurar','automacoes.editar']);
+ });
+ it('editar as notificações de pedido segue Configurações gerais › Editar, sem chave própria',()=>{
+  const tudo:Permissoes={crm:['visualizar'],'crm.atendimento.configuracoes':['visualizar','editar'],'crm.atendimento.automacoes':['visualizar']};
+  expect(resolverPermissoesAtendimento({...pronto,permissoes:tudo})).toEqual(expect.arrayContaining(['automacoes.visualizar','automacoes.editar']));
+  // A ação Editar antiga em Notificações de pedidos não concede nada sozinha.
+  const antiga:Permissoes={crm:['visualizar'],'crm.atendimento.configuracoes':['visualizar'],'crm.atendimento.automacoes':['visualizar','editar']};
+  expect(resolverPermissoesAtendimento({...pronto,permissoes:antiga})).not.toContain('automacoes.editar');
+  // O veto em Configurações gerais vale também para as notificações.
+  expect(resolverPermissoesAtendimento({...pronto,permissoes:tudo,excecoes:{'crm.atendimento.configuracoes':{editar:false}}})).not.toContain('automacoes.editar');
  });
  it('mantém a precedência histórica do alias somente antes da materialização',()=>{
   const permissoes:Permissoes={crm:[],'crm.atendimento':['visualizar','editar']};

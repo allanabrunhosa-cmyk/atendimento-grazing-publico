@@ -117,7 +117,7 @@ it('salvar pedido recebido envia template, variáveis, versão e idempotência',
 it('sem permissão de editar, as notificações ficam só para consulta',async()=>{
  const {buscar}=montar(['consultar','automacoes.visualizar']);
  const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
- await within(pedidos).findByText(/Editar as notificações exige a permissão/);
+ await within(pedidos).findByText(/exige, no HUB, a permissão Atendimento › Configurações gerais › Editar/);
  expect(within(pedidos).getAllByRole('checkbox',{name:'Notificação ligada'}).every(c=>(c as HTMLInputElement).disabled)).toBe(true);
  expect(buscar.mock.calls.every(([,o])=>(o?.method??'GET')==='GET')).toBe(true);
 });

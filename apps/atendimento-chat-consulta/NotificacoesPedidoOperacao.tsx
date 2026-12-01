@@ -68,7 +68,7 @@ export default function NotificacoesPedidoOperacao({cliente,sessao,falhar,avisar
   </>:<p role="status">{situacao==='falha'?'Não foi possível conferir as notificações de pedidos. Atualize para tentar novamente.':'Situação das notificações de pedidos ainda não informada pelo servidor.'}</p>}
   {!dados&&situacao!=='carregando'&&<p role="status">Não foi possível carregar as regras das notificações. Atualize para tentar novamente.</p>}
   {dados&&<>{dados.regras.map(r=><RegraNotificacao key={r.tipo+':'+r.versao} regra={r} modelos={dados.modelos} pode={pode} salvar={v=>salvar(r,v)}/>)}
-   {!pode&&<p className="muted">Editar as notificações exige a permissão de editar Notificações de pedidos no HUB.</p>}
+   {!pode&&<p className="muted">Editar as notificações exige, no HUB, a permissão Atendimento › Configurações gerais › Editar.</p>}
    <section className="notificacao-historico" aria-label="Últimos disparos"><h3>Últimos disparos</h3>{dados.execucoes.length?<ul>{dados.execucoes.map(e=><li key={e.id}><span>Pedido {e.pedido}</span><span>{TIPOS[e.tipo].titulo}</span><span>{situacaoExecucaoPedido(e)}</span><time dateTime={e.criadaEm}>{data(e.criadaEm)}</time></li>)}</ul>:<p className="muted">Nenhum pedido acionou estas notificações ainda.</p>}</section>
   </>}
   <p className="muted">A transferência à fila não comprova entrega. Pausar a Donatella não suspende estas notificações; a recepção e os envios são liberados separadamente no servidor.</p>

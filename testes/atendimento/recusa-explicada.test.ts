@@ -12,7 +12,7 @@ describe('recusa explicada no painel',()=>{
  });
  it('traduz a permissão que faltou para o caminho da matriz do HUB',()=>{
   expect(caminhoPermissaoHub('ia.editar')).toBe('Atendimento › Agente e inteligência artificial › Editar');
-  expect(caminhoPermissaoHub('automacoes.editar')).toBe('Atendimento › Notificações de pedidos › Editar');
+  expect(caminhoPermissaoHub('automacoes.editar')).toBe('Atendimento › Configurações gerais › Editar');
   expect(caminhoPermissaoHub('inexistente')).toBe('');
   expect(mensagemErroOperacao(new ErroOperacao('PERMISSAO',403,'ia.editar'))).toContain('falta marcar: Atendimento › Agente e inteligência artificial › Editar');
   expect(mensagemErroOperacao(new ErroOperacao('PERMISSAO',403))).toBe('Sua conta não tem permissão para esta ação.');
