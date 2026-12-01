@@ -41,3 +41,9 @@ Testes usam respostas simuladas e PostgreSQL exclusivo, sem rede externa.
 Não editar perfis reais, ativar a IA ou enviar mensagens a clientes para testar.
 O estado da Donatella, a autoridade dos envios humanos e as integrações privadas
 não fazem parte desta alteração.
+
+## Recusa explicada — 01/12/2026
+
+- `403` por permissão devolve `permissao` (a capacidade que faltou). O painel mostra o caminho da matriz do HUB onde marcar (`caminhoPermissaoHub`).
+- `403 CHAT_ESCRITA_FORA_ESCOPO_RECUSADA` é função desligada no servidor, não permissão: o painel avisa que não depende do usuário.
+- Toda rota de gravação nova do painel precisa entrar em `escritaPainelDonatellaPermitida` (`operacao-chat-minimo.ts`); sem isso ninguém grava, nem administrador. Regressão: `testes/atendimento/recusa-explicada.test.ts`.
