@@ -49,13 +49,16 @@ A saúde (`/operacao/saude`) mostra `notificacoesPedidos`.
 
 ## Permissão
 
-"Notificações de pedidos" ganhou a ação **editar** no HUB (`automacoes.editar`).
-Ver continua em `automacoes.visualizar`. Perfis antigos com "configurar" herdam editar.
+Editar as notificações (`automacoes.editar`) segue **Atendimento › Configurações gerais ›
+Editar** no HUB, a mesma ação que libera as configurações do atendimento. Não há chave
+própria: uma ação nova nasceria desligada para todos os perfis, inclusive os que já
+têm tudo marcado, e só quem administra Usuários & Permissões conseguiria concedê-la.
+Ver continua em "Notificações de pedidos › Visualizar" (`automacoes.visualizar`).
 
 ## Ativação, nesta ordem
 
 1. Publicar o código. Sem `notificacoesPedidos`, nada muda na operação.
-2. Dar a permissão de editar a quem vai configurar.
+2. Conferir que quem vai configurar tem "Configurações gerais › Editar" no HUB.
 3. Em Automações, escolher o template de cada notificação, ligar cada uma e salvar.
    Prefira templates de utilidade: os de marketing têm limite por pessoa na Meta
    (erro 131049).

@@ -114,7 +114,8 @@ describe('Conta HUB atual no destino sem copiar identidades ou privilégios da o
  it('após readiness nega novas capacidades ausentes mesmo com os direitos históricos',async()=>{
   usuario.permissoesHierarquia=true;
   usuario.permissoes={crm:['visualizar','editar'],'crm.atendimento.configuracoes':['visualizar','editar']};const {request}=await entrar();const i=(await auth.autenticar(request))!;
-  expect(i.permissoes).toEqual(['consultar','atender','configuracao.visualizar','configurar']);
+  // Editar as notificações de pedido acompanha Configurações gerais › Editar.
+  expect(i.permissoes).toEqual(['consultar','atender','configuracao.visualizar','configurar','automacoes.editar']);
   for(const a of ['mensagens.adicionar','notas.adicionar','skills.excluir','conhecimento.editar'])expect(await auth.autorizar(i,a)).toBe(false);
  });
  it('o marcador da hierarquia encerra somente a compatibilidade das operações novas',async()=>{

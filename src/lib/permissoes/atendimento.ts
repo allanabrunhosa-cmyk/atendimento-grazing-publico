@@ -15,9 +15,9 @@ export const RECURSOS_ATENDIMENTO: SecaoAtendimento[] = [
   { id: "crm.atendimento.skills", nome: "Habilidades da Donatella", rota: "", acoes: ["visualizar", "adicionar", "editar", "excluir"], descricao: "Adicionar cria uma habilidade. Excluir retira a habilidade do conjunto configurado." },
   { id: "crm.atendimento.tom", nome: "Tom de voz", rota: "", acoes: ["visualizar", "editar"] },
   { id: "crm.atendimento.followup", nome: "Acompanhamento automático", rota: "", acoes: ["visualizar", "editar"] },
-  { id: "crm.atendimento.configuracoes", nome: "Configurações gerais", rota: "", acoes: ["visualizar", "editar"] },
+  { id: "crm.atendimento.configuracoes", nome: "Configurações gerais", rota: "", acoes: ["visualizar", "editar"], descricao: "Editar também escolhe o template e liga ou desliga cada notificação de pedido. A liberação dos envios continua no servidor." },
   { id: "crm.atendimento.modelos", nome: "Templates", nomeMatriz: "Biblioteca de templates", rota: "", acoes: ["visualizar", "adicionar", "editar", "excluir"], descricao: "Controla o cadastro da biblioteca. O envio de um template exige adicionar mensagens. Excluir preserva as mensagens já enviadas." },
-  { id: "crm.atendimento.automacoes", nome: "Notificações de pedidos", rota: "", acoes: ["visualizar", "editar"], descricao: "Editar escolhe o template e liga ou desliga cada notificação de pedido. A liberação dos envios continua no servidor." },
+  { id: "crm.atendimento.automacoes", nome: "Notificações de pedidos", rota: "", acoes: ["visualizar"] },
   { id: "crm.atendimento.canais", nome: "Canais e integração Meta", rota: "", acoes: ["visualizar"] },
   { id: "crm.atendimento.equipe", nome: "Equipe disponível", rota: "", acoes: ["visualizar"] },
   { id: "crm.atendimento.conversas", nome: "Novas conversas", rota: "", acoes: ["visualizar", "adicionar"], descricao: "Permite preparar e iniciar uma conversa a partir de um contato salvo. Também exige visualizar contatos e adicionar mensagens. A edição das conversas existentes fica em Conversas e fila." },
@@ -64,7 +64,6 @@ export const NOVAS_CAPACIDADES_ATENDIMENTO = {
   "modelos.sincronizar": { recurso: "crm.atendimento.modelos.sincronizacao", acao: "editar", origemLegada: "configurar", origens: ["consultar", "modelos.visualizar", "configurar"] },
   "atividades.visualizar": { recurso: "crm.atendimento.atividades", acao: "visualizar", origemLegada: "consultar", origens: ["consultar"] },
   "atividades.equipe.visualizar": { recurso: "crm.atendimento.atividades.equipe", acao: "visualizar", origemLegada: "configurar", origens: ["consultar", "configurar"] },
-  "automacoes.editar": { recurso: "crm.atendimento.automacoes", acao: "editar", origemLegada: "configurar", origens: ["consultar", "automacoes.visualizar", "configurar"] },
 } as const;
 
 // origemLegada orienta a migração e a compatibilidade antes do sinal de prontidão.
@@ -104,6 +103,8 @@ export const CAPACIDADES_ATENDIMENTO = {
   "followup.editar": { recurso: "crm.atendimento.followup", acao: "editar", origemLegada: "configurar" },
   "configuracao.visualizar": { recurso: "crm.atendimento.configuracoes", acao: "visualizar", origemLegada: "consultar" },
   configurar: { recurso: "crm.atendimento.configuracoes", acao: "editar", origemLegada: "configurar" },
+  // Notificações de pedidos seguem Configurações gerais → Editar, sem chave própria no HUB.
+  "automacoes.editar": { recurso: "crm.atendimento.configuracoes", acao: "editar", origemLegada: "configurar" },
   "modelos.visualizar": { recurso: "crm.atendimento.modelos", acao: "visualizar", origemLegada: "consultar" },
   "automacoes.visualizar": { recurso: "crm.atendimento.automacoes", acao: "visualizar", origemLegada: "consultar" },
   "canais.visualizar": { recurso: "crm.atendimento.canais", acao: "visualizar", origemLegada: "consultar" },
