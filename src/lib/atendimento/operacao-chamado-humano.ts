@@ -28,6 +28,15 @@ export const CONFIGURACAO_CHAMADOS_PADRAO:ConfiguracaoChamados={habilitado:false
 
 /** Só dígitos com DDI. Brasil: DDD + celular de 9 dígitos (começa com 9) ou fixo de 8 (começa de 2 a 5). */
 export const telefoneChamadoValido=(s:string)=>s.startsWith('55')&&s.length<=13?/^55[1-9]{2}(?:9\d{8}|[2-5]\d{7})$/.test(s):/^\d{10,15}$/.test(s);
+/** O WhatsApp entrega o celular brasileiro de contas antigas sem o nono dígito
+ * (wa_id de 12 dígitos). Forma canônica para comparar: sem o 9 depois do DDD. Só vale
+ * para celular cujo número antigo começava de 6 a 9; fixo (2 a 5) nunca muda. */
+export const telefoneCanonico=(s:string)=>s.replace(/^55(\d{2})9([6-9]\d{7})$/,'55$1$2');
+export const mesmoTelefone=(a:string,b:string)=>!!a&&!!b&&telefoneCanonico(a)===telefoneCanonico(b);
+/** As grafias de um celular brasileiro, com e sem o nono dígito; outros números ficam como estão. */
+export function variantesTelefone(s:string){const c=telefoneCanonico(s),m=/^55(\d{2})([6-9]\d{7})$/.exec(c);return [...new Set([s,c,...(m?[`55${m[1]}9${m[2]}`]:[])])];}
+/** A mesma forma canônica dentro do SQL. */
+export const telefoneCanonicoSql=(expressao:string)=>`regexp_replace(${expressao},'^55([0-9]{2})9([6-9][0-9]{7})$','55\\1\\2')`;
 const nomeModeloValido=(s:string)=>/^[a-z0-9_]{1,180}$/.test(s);
 /** Lê a configuração salva sem confiar no formato; o que faltar fica vazio. */
 export function lerConfiguracaoChamados(v:unknown):ConfiguracaoChamados{
@@ -126,11 +135,15 @@ export async function destinoInternoTx(repo:RepositorioOperacaoPg,tx:PoolClient,
  const d=INTERNOS[p.destinatario],numero=repo.canalWhatsApp?.numeroId;
  if(typeof numero!=='string'||!/^\d{5,25}$/.test(numero))return {bloqueio:'CANAL_WHATSAPP_INDISPONIVEL'};
  if(!telefoneChamadoValido(p.telefone))return {bloqueio:`CONFIGURACAO_${d.codigo}_INCOMPLETA`};
- const identidade=`whatsapp:${numero}:${p.telefone}`;
- await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[identidade]);
- let contatoId=(await tx.query<{id:string}>('SELECT id FROM atendimento_operacao.contato WHERE identidade_canal=$1',[identidade])).rows[0]?.id;
+ const identidade=`whatsapp:${numero}:${p.telefone}`,identidades=variantesTelefone(p.telefone).map(t=>`whatsapp:${numero}:${t}`);
+ await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`whatsapp:${numero}:${telefoneCanonico(p.telefone)}`]);
+ // Com e sem o nono dígito: vale o contato de onde a pessoa de fato escreve (o wa_id),
+ // para a resposta dela cair na mesma conversa da pergunta. Sem resposta ainda, o cadastrado.
+ let contatoId=(await tx.query<{id:string}>(`SELECT c.id FROM atendimento_operacao.contato c LEFT JOIN LATERAL (SELECT max(v.ultima_cliente_em) u FROM atendimento_operacao.conversa v WHERE v.contato_id=c.id AND v.ficticia=$2) x ON true WHERE c.identidade_canal=ANY($1::text[]) ORDER BY x.u DESC NULLS LAST,(c.identidade_canal=$3) DESC,c.id LIMIT 1`,[identidades,p.ficticia,identidade])).rows[0]?.id;
  if(!contatoId){
-  const iguais=await repo.contatosTelefoneExatoTx(tx,p.telefone);
+  const porId=new Map<string,{id:string;identidade_canal:string|null}>();
+  for(const t of variantesTelefone(p.telefone))for(const x of await repo.contatosTelefoneExatoTx(tx,t))porId.set(x.id,x);
+  const iguais=[...porId.values()];
   if(iguais.length>1||iguais.some(x=>x.identidade_canal!==null))return {bloqueio:`DESTINATARIO_${d.codigo}_CONFLITO`};
   if(iguais.length){contatoId=iguais[0].id;await tx.query('UPDATE atendimento_operacao.contato SET identidade_canal=$2,versao=versao+1,atualizada_em=now() WHERE id=$1',[contatoId,identidade]);}
   else{contatoId=idEstavel(`contato-${d.prefixo}:`+identidade);await tx.query("INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal,tags,notas,memoria) VALUES($1,$2,$3,$4,$5::text[],$6,$7::jsonb)",[contatoId,p.nome,p.telefone,identidade,d.tags,d.notas,JSON.stringify({destinatarioInterno:p.destinatario,empresaId:p.empresaId})]);}
@@ -187,10 +200,10 @@ export async function validarEnvioChamadoTx(tx:PoolClient,p:IntencaoOperacao,emp
  if(!a)return null;
  if(a.empresa_id!==empresaId||a.estado!=='aberto'||a.conversa_estado!=='ia')return false;
  const {configuracao:cfg}=await configuracaoChamadosTx(tx);
- if(!configuracaoAvisos(cfg)||hash(cfg)!==a.config_hash||p.conteudo.tipo!=='template'||p.conteudo.telefone!==cfg.telefones[a.destino]||hash(p.conteudo.variaveis)!==hash(a.variaveis))return false;
+ if(!configuracaoAvisos(cfg)||hash(cfg)!==a.config_hash||p.conteudo.tipo!=='template'||!mesmoTelefone(String(p.conteudo.telefone??''),cfg.telefones[a.destino])||hash(p.conteudo.variaveis)!==hash(a.variaveis))return false;
  const m=await modeloAprovadoTx(tx,cfg.modeloNome);if(!m||m.id!==p.conteudo.modeloId||hash(m)!==a.modelo_hash)return false;
  const c=(await tx.query<{telefone:string}>('SELECT c.telefone FROM atendimento_operacao.conversa v JOIN atendimento_operacao.contato c ON c.id=v.contato_id WHERE v.id=$1',[p.conversa_id])).rows[0];
- return !!c&&c.telefone===cfg.telefones[a.destino];
+ return !!c&&mesmoTelefone(c.telefone,cfg.telefones[a.destino]);
 }
 
 export type ChamadoAberto={id:string;conversaId:string;nome:string;equipe:EquipeChamado;motivo:string;resumo:string;abertoEm:string;avisos:{etapa:EtapaAvisoChamado;destino:DestinoAvisoChamado;estado:string;em:string}[]};

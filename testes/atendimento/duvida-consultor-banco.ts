@@ -201,6 +201,39 @@ try{
  await repo.agir(ana,r.conversaId,{acao:'assumir',versao:await versaoConversa(r.conversaId),idempotencia:randomUUID()});
  await rodada('sem_pendencias');igual(await agente.validarEnvioIA(await intencao(pend.intencaoId!)),false);igual((await worker.enviarProximo()).estado,'recusado');
 
+ // 13. Celular com o nono dígito no cartão, mas o WhatsApp entrega as respostas sem ele
+ // (wa_id antigo). A resposta é reconhecida pela citação, não vira tarefa nem dúvida nova,
+ // e as mensagens seguintes ao consultor saem para o contato de onde ele escreve.
+ const COM_NOVE='5551980000301',SEM_NOVE='555180000301';
+ const v13=(await agente.duvidasConsultor(ana)).versao;
+ await agente.configurarDuvidasConsultor(ana,{conteudo:{habilitado:true,telefone:COM_NOVE,modeloNome:MODELO_DUVIDA.nome,esperaMin:10,diretoEquipe:['revisao']},versao:v13,idempotencia:randomUUID()});
+ const n=await receber('Quero falar com um atendente sobre a fita do laço');await rodada('aguardando_apoio');
+ const pn=await rodada('duvida_mensagem_enfileirada');igual(pn.tipo,'pergunta');igual((await enviar(pn.intencaoId!)).conteudo.telefone,COM_NOVE);
+ const dn=await duvida(n.conversaId),tarefasAntesNove=await tarefas(),duvidasAntesNove=Number((await pool.query('SELECT count(*)::int total FROM atendimento_operacao.duvida_consultor')).rows[0].total);
+ const rn=await receber('A fita do laço é de cetim creme.',SEM_NOVE,await wamidPergunta(dn.id));
+ igual(await tarefas(),tarefasAntesNove,'SEM_NOVE_NAO_VIRA_TAREFA');igual(Number((await pool.query('SELECT count(*)::int total FROM atendimento_operacao.duvida_consultor')).rows[0].total),duvidasAntesNove,'SEM_DUVIDA_NOVA');
+ const dn2=await duvida(n.conversaId);igual(dn2.estado,'respondida');igual(dn2.resposta_mensagem_id,rn.mensagemId);
+ await rodada('duvida_retomada');await rodada('rascunho');igual((await ultimaIntencao(n.conversaId)).conteudo.texto,'A fita do laço é de cetim creme.');await enviar((await ultimaIntencao(n.conversaId)).id);
+ await rodada('duvida_concluida');
+ const pn2=await rodada('duvida_mensagem_enfileirada');igual(pn2.tipo,'proposta');const propN=await enviar(pn2.intencaoId!);
+ igual(propN.conteudo.telefone,SEM_NOVE,'PROPOSTA_PARA_O_WA_ID');igual(propN.conversa_id,rn.conversaId,'MESMA_CONVERSA_DA_RESPOSTA');
+ await receber('2',SEM_NOVE);await rodada('duvida_conhecimento');igual((await duvida(n.conversaId)).proposta.estado,'nao_guardada');
+ await enviar((await rodada('duvida_mensagem_enfileirada')).intencaoId!);
+ // A próxima pergunta já sai para o contato de onde o consultor escreve.
+ const n2=await receber('Quero falar com um atendente sobre o papel de seda');await rodada('aguardando_apoio');
+ const pq=await enviar((await rodada('duvida_mensagem_enfileirada')).intencaoId!);igual(pq.conteudo.telefone,SEM_NOVE);igual(pq.conversa_id,rn.conversaId);
+
+ // 14. Resposta pela aba Dúvidas do agente: vale como a resposta do consultor e a Donatella retoma.
+ const d14=await duvida(n2.conversaId),caso14=(await pool.query('SELECT conteudo FROM atendimento_apoio.casos WHERE id=$1',[d14.caso_id])).rows[0].conteudo;
+ await agente.duvidas(ana).responder({id:ana.id,empresaId:'grazing',versaoSessao:ana.sessaoVersao},{casoId:d14.caso_id,revisao:caso14.revisao,mensagemId:'painel-'+randomUUID(),texto:'Usamos papel de seda branco por baixo das frutas.'});
+ await rodada('duvida_retomada');igual((await duvida(n2.conversaId)).estado,'retomada');
+ await rodada('rascunho');igual((await ultimaIntencao(n2.conversaId)).conteudo.texto,'Usamos papel de seda branco por baixo das frutas.');await enviar((await ultimaIntencao(n2.conversaId)).id);
+ await rodada('duvida_concluida');const prop14=(await duvida(n2.conversaId)).proposta;igual(prop14.estado,'aguardando');ok(String(prop14.resposta).includes('Usamos papel de seda branco'));
+ await enviar((await rodada('duvida_mensagem_enfileirada')).intencaoId!);
+ // Responder de novo pelo WhatsApp em cima da pergunta já respondida não troca a resposta.
+ await receber('Outra coisa',SEM_NOVE,await wamidPergunta(d14.id));
+ igual((await duvida(n2.conversaId)).resposta_texto,null);
+
  // 12. Desligar as perguntas: o próximo pedido vai direto ao plantão.
  const v=(await agente.duvidasConsultor(ana)).versao;
  await agente.configurarDuvidasConsultor(ana,{conteudo:{habilitado:false,telefone:CONSULTOR,modeloNome:MODELO_DUVIDA.nome,esperaMin:10,diretoEquipe:['revisao']},versao:v,idempotencia:randomUUID()});

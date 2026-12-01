@@ -44,6 +44,15 @@ O que faltou: {{3}}
 Responda em cima desta mensagem que eu continuo o atendimento. Se preferir, responda equipe para chamar o plantão.
 ```
 
+**Celular com e sem o nono dígito.**
+- O WhatsApp entrega o celular brasileiro de contas antigas sem o 9 (wa_id de 12 dígitos), enquanto o painel guarda com ele.
+- A recepção, a marcação de contato interno e a conferência antes do envio comparam os números sem o 9. Isso vale para o consultor e para os plantões.
+- Só celulares cujo número antigo começava de 6 a 9 são tratados assim; fixos nunca mudam.
+- As mensagens ao consultor e aos plantões saem para o contato de onde a pessoa de fato escreve.
+- A citação é reconhecida pelo wamid mesmo quando a resposta chega por outro contato.
+
+**Resposta pela aba Dúvidas do agente.** A resposta dada por lá (gravada no caso de apoio) vale como a resposta do consultor: a Donatella retoma o cliente com ela e propõe guardar. Só conta a resposta mais nova que a última mudança da dúvida, para a retomada não se repetir.
+
 **Mensagens ao consultor.**
 - A pergunta é template, na conversa interna do próprio WhatsApp do consultor (`whatsapp:<número>:<telefone>`).
 - Propostas e avisos são texto e só saem dentro da janela de 24 horas do consultor; fora dela, são descartados.
@@ -63,7 +72,7 @@ Responda em cima desta mensagem que eu continuo o atendimento. Se preferir, resp
 ## Validação
 
 - Testes de unidade: configuração e delegação, casos que vão direto à equipe, variáveis do template, palavras `equipe`, `assumo`, `1` e `2`, o que vira conhecimento, a faixa e a retomada no orquestrador.
-- Prova PostgreSQL isolada `testes/atendimento/duvida-consultor-banco.ts`: 295 verificações, com provedor falso e sem rede. Cobre:
+- Prova PostgreSQL isolada `testes/atendimento/duvida-consultor-banco.ts`: 348 verificações, com provedor falso e sem rede. Cobre:
   - fluxo completo com conhecimento guardado e o cliente seguinte respondido por ele;
   - prazo vencido com resposta atrasada;
   - `equipe`, `assumo` e caso ambíguo;
@@ -74,6 +83,8 @@ Responda em cima desta mensagem que eu continuo o atendimento. Se preferir, resp
   - janela fechada;
   - falta de permissão;
   - pergunta pendente recusada;
+  - resposta vinda do celular sem o nono dígito;
+  - resposta pela aba Dúvidas do agente;
   - dúvidas desligadas.
 - `chamado-humano-banco.ts` e `agente-fluxo-preparado-banco.ts` continuam passando. `agente-painel-banco.ts` já falhava na main antes desta mudança.
 - Painel fictício conferido no navegador: cartão salvo, faixa com a dúvida e tela de celular.

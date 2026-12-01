@@ -7,7 +7,7 @@ import type {IntencaoOperacao} from './operacao-envio';
 import {CONTEUDO_COMERCIAL_MUTAVEL,type FonteIA,type TarefaIA,type TemaIA} from './ia-orquestrador';
 import {possuiDadosPessoais,type CategoriaConhecimento} from './duvidas-aprendizagem';
 import {modeloTextoSuportadoOperacao,variaveisModeloOperacao} from './operacao-modelos';
-import {abrirChamadoTx,destinoInternoTx,linhaVariavelChamado,modeloAprovadoTx,tabelasChamadosTx,telefoneChamadoValido} from './operacao-chamado-humano';
+import {abrirChamadoTx,destinoInternoTx,linhaVariavelChamado,mesmoTelefone,modeloAprovadoTx,tabelasChamadosTx,telefoneChamadoValido} from './operacao-chamado-humano';
 
 /** Dúvidas para o consultor: quando a Donatella precisa de apoio, ela primeiro
  * pergunta ao celular cadastrado no painel. A resposta vira fonte só daquela
@@ -160,8 +160,10 @@ async function receberTx(tx:PoolClient,m:{empresaId:string;conversaId:string;men
  if(!await tabelasDuvidasTx(tx))return {estado:'ignorada'} as const;
  const {configuracao:cfg}=await configuracaoDuvidasTx(tx);
  if(!cfg.habilitado||!cfg.telefone)return {estado:'ignorada'} as const;
- const v=(await tx.query<{telefone:string;autor:string;citada_id:string|null}>('SELECT ct.telefone,m.autor,m.citada_id FROM atendimento_operacao.mensagem m JOIN atendimento_operacao.conversa c ON c.id=m.conversa_id JOIN atendimento_operacao.contato ct ON ct.id=c.contato_id WHERE m.id=$1 AND c.id=$2',[m.mensagemId,m.conversaId])).rows[0];
- if(!v||v.autor!=='cliente'||v.telefone!==cfg.telefone)return {estado:'ignorada'} as const;
+ // A citação pode vir sem citada_id quando a resposta chega por outro contato (o celular
+ // sem o nono dígito): aí vale o wamid citado, guardado nos metadados.
+ const v=(await tx.query<{telefone:string;autor:string;citada_id:string|null}>("SELECT ct.telefone,m.autor,coalesce(m.citada_id,(SELECT q.id FROM atendimento_operacao.mensagem q WHERE q.wamid=m.metadados->>'citadaWamid' ORDER BY q.criada_em DESC LIMIT 1)) citada_id FROM atendimento_operacao.mensagem m JOIN atendimento_operacao.conversa c ON c.id=m.conversa_id JOIN atendimento_operacao.contato ct ON ct.id=c.contato_id WHERE m.id=$1 AND c.id=$2",[m.mensagemId,m.conversaId])).rows[0];
+ if(!v||v.autor!=='cliente'||!mesmoTelefone(v.telefone,cfg.telefone))return {estado:'ignorada'} as const;
  await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['duvidas-consultor:'+m.empresaId]);
  const selecionar=`SELECT d.id,d.estado,d.conversa_id,v.estado conversa_estado,d.resposta_texto,d.proposta FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.conversa v ON v.id=d.conversa_id`;
  const citado=v.citada_id?(await tx.query<LinhaAberta&{tipo:'pergunta'|'proposta'}>(`SELECT x.tipo,d.id,d.estado,d.conversa_id,v.estado conversa_estado,d.resposta_texto,d.proposta FROM atendimento_operacao.duvida_consultor_mensagem x JOIN atendimento_operacao.duvida_consultor d ON d.id=x.duvida_id JOIN atendimento_operacao.conversa v ON v.id=d.conversa_id WHERE x.mensagem_id=$1 AND x.empresa_id=$2 AND x.tipo IN ('pergunta','proposta')`,[v.citada_id,m.empresaId])).rows[0]:undefined;
@@ -188,7 +190,7 @@ async function receberTx(tx:PoolClient,m:{empresaId:string;conversaId:string;men
 }
 async function responderDuvidaTx(tx:PoolClient,m:{empresaId:string;mensagemId:string;conteudo:string},d:LinhaAberta,acao:RespostaConsultor){
  const aviso=(texto:string)=>avisoTx(tx,m.empresaId,texto,{duvidaId:d.id,origemMensagemId:m.mensagemId});
- if(d.resposta_texto!==null){await aviso(TEXTOS_CONSULTOR.jaRespondida);return {estado:'ja_respondida'} as const;}
+ if(d.resposta_texto!==null||['respondida','retomada','concluida'].includes(d.estado)){await aviso(TEXTOS_CONSULTOR.jaRespondida);return {estado:'ja_respondida'} as const;}
  if(!['enviada','equipe'].includes(d.estado)){if(d.estado==='encerrada')await aviso(TEXTOS_CONSULTOR.tardia);return {estado:'fechada'} as const;}
  if(d.conversa_estado!=='ia'){
   await tx.query("UPDATE atendimento_operacao.duvida_consultor SET estado='encerrada',atualizada_em=now() WHERE id=$1",[d.id]);await aviso(TEXTOS_CONSULTOR.tardia);return {estado:'tardia'} as const;
@@ -241,6 +243,10 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
   const {configuracao:cfg}=await configuracaoDuvidasTx(tx,true);
   // Desligada a configuração, o que estava esperando o consultor vai para o plantão.
   if(!configuracaoDuvidasPronta(cfg))await tx.query("UPDATE atendimento_operacao.duvida_consultor SET estado='equipe',atualizada_em=now() WHERE empresa_id=$1 AND estado IN ('aguardando_envio','enviada','respondida')",[empresaId]);
+  // Resposta dada pela aba Dúvidas do agente: vale como a resposta do consultor. Só a
+  // resposta mais nova que a última mudança da dúvida conta, para não repetir a retomada.
+  const peloPainel=await tx.query(`UPDATE atendimento_operacao.duvida_consultor d SET estado='respondida',atualizada_em=now() FROM atendimento_apoio.casos c WHERE c.empresa_id=d.empresa_id AND c.id=d.caso_id AND d.empresa_id=$1 AND d.estado IN ('aguardando_envio','enviada','equipe') AND d.resposta_texto IS NULL AND length(c.conteudo->'resposta'->>'texto')>0 AND (c.conteudo->'resposta'->>'recebidaEm')::timestamptz>d.atualizada_em`,[empresaId]);
+  if(peloPainel.rowCount)await repo.notificarChat(tx);
   const fixa=async(c:LinhaDuvida)=>(await tx.query<{ficticia:boolean;nome:string;ultima_cliente_em:Date|null;estado:string}>('SELECT v.ficticia,ct.nome,v.ultima_cliente_em,v.estado FROM atendimento_operacao.conversa v JOIN atendimento_operacao.contato ct ON ct.id=v.contato_id WHERE v.id=$1',[c.conversa_id])).rows[0];
   // 1. Mensagens de texto pendentes ao consultor (proposta e avisos).
   if(configuracaoDuvidasPronta(cfg)){
@@ -281,9 +287,9 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
   }
   // 4. Retomada concluída: a resposta ao cliente saiu (ou a conversa andou). Fecha o
   // chamado que estiver aberto e propõe guardar a resposta como conhecimento.
-  const concluida=(await tx.query<LinhaDuvida&{decisao_estado:string|null;intencao_id:string|null;tarefa:TarefaIA}>("SELECT d.*,a.decisao->>'estado' decisao_estado,a.intencao_id,a.tarefa FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.agente_tarefa a ON a.id=d.tarefa_id WHERE d.empresa_id=$1 AND d.estado='retomada' AND (a.decisao->>'estado'='rascunho' AND a.intencao_id IS NOT NULL OR a.decisao->>'estado'='invalidado') ORDER BY d.atualizada_em,d.id LIMIT 1 FOR UPDATE OF d",[empresaId])).rows[0];
+  const concluida=(await tx.query<LinhaDuvida&{decisao_estado:string|null;intencao_id:string|null;tarefa:TarefaIA;texto:string|null}>("SELECT d.*,a.decisao->>'estado' decisao_estado,a.intencao_id,a.tarefa,coalesce(d.resposta_texto,c.conteudo->'resposta'->>'texto') texto FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.agente_tarefa a ON a.id=d.tarefa_id JOIN atendimento_apoio.casos c ON c.empresa_id=d.empresa_id AND c.id=d.caso_id WHERE d.empresa_id=$1 AND d.estado='retomada' AND (a.decisao->>'estado'='rascunho' AND a.intencao_id IS NOT NULL OR a.decisao->>'estado'='invalidado') ORDER BY d.atualizada_em,d.id LIMIT 1 FOR UPDATE OF d",[empresaId])).rows[0];
   if(concluida){
-   const c=await fixa(concluida),proposta=propostaConhecimento({tema:concluida.tarefa.tema,pergunta:concluida.tarefa.pergunta,resposta:concluida.resposta_texto??''}),nome=primeiroNome(c?.nome??'');
+   const c=await fixa(concluida),proposta=propostaConhecimento({tema:concluida.tarefa.tema,pergunta:concluida.tarefa.pergunta,resposta:concluida.texto??''}),nome=primeiroNome(c?.nome??'');
    await tx.query("UPDATE atendimento_operacao.duvida_consultor SET estado='concluida',proposta=$2::jsonb,atualizada_em=now() WHERE id=$1",[concluida.id,JSON.stringify(proposta)]);
    if(await tabelasChamadosTx(tx))await tx.query("UPDATE atendimento_operacao.chamado_humano SET estado='encerrado',resolvido_em=now(),atualizado_em=now() WHERE conversa_id=$1 AND estado='aberto'",[concluida.conversa_id]);
    if(proposta.estado==='aguardando')await tx.query("INSERT INTO atendimento_operacao.duvida_consultor_mensagem(id,empresa_id,duvida_id,tipo,texto,estado) VALUES($1,$2,$3,'proposta',$4,'pendente') ON CONFLICT DO NOTHING",[idEstavel('duvida-proposta:'+concluida.id),empresaId,concluida.id,TEXTOS_CONSULTOR.proposta(nome,proposta.resposta)]);
@@ -295,8 +301,8 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
   const travada=(await tx.query<{id:string}>("UPDATE atendimento_operacao.duvida_consultor d SET estado='equipe',atualizada_em=now() FROM atendimento_operacao.agente_tarefa a WHERE a.id=d.tarefa_id AND d.empresa_id=$1 AND d.estado='retomada' AND a.decisao->>'estado' IN ('aguardando_apoio','apoio_pendente') AND a.atualizada_em<now()-interval '1 minute' RETURNING d.id",[empresaId])).rows[0];
   if(travada)return {r:{estado:'sem_duvida'},continuar:true};
   // 5. Resposta recebida: grava no caso (fora daqui) e devolve a tarefa à fila.
-  const respondida=(await tx.query<LinhaDuvida>("SELECT * FROM atendimento_operacao.duvida_consultor WHERE empresa_id=$1 AND estado='respondida' ORDER BY respondida_em,id LIMIT 1",[empresaId])).rows[0];
-  if(respondida&&cfg.delegacao)return {r:{estado:'sem_duvida'} as ResultadoDuvidas,respondida,delegacao:cfg.delegacao};
+  const respondida=(await tx.query<LinhaDuvida>("SELECT d.* FROM atendimento_operacao.duvida_consultor d WHERE d.empresa_id=$1 AND d.estado='respondida' ORDER BY coalesce(d.respondida_em,d.atualizada_em),d.id LIMIT 1",[empresaId])).rows[0];
+  if(respondida)return {r:{estado:'sem_duvida'},respondida,...(cfg.delegacao?{delegacao:cfg.delegacao}:{})};
   // 6. Proposta decidida pelo consultor.
   const decidida=(await tx.query<LinhaDuvida>("SELECT * FROM atendimento_operacao.duvida_consultor WHERE empresa_id=$1 AND proposta->>'estado' IN ('guardar','corrigida','nao_guardar') ORDER BY atualizada_em,id LIMIT 1 FOR UPDATE",[empresaId])).rows[0];
   if(decidida?.proposta&&decidida.proposta.estado==='nao_guardar'){
@@ -308,10 +314,10 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
   return {r:{estado:'sem_duvida'}};
  });
  if(etapa1.continuar)return processarDuvidas(p);
- if(etapa1.respondida&&etapa1.delegacao){
-  const d=etapa1.respondida;
-  const delegacao=etapa1.delegacao;
-  await p.registrarResposta({delegacao,casoId:d.caso_id,mensagemId:d.resposta_mensagem_id!,texto:d.resposta_texto!}).catch(()=>undefined);
+ if(etapa1.respondida){
+  const d=etapa1.respondida,delegacao=etapa1.delegacao;
+  // A resposta pelo WhatsApp vai para o caso; a da aba Dúvidas do agente já está nele.
+  if(delegacao&&d.resposta_texto&&d.resposta_mensagem_id)await p.registrarResposta({delegacao,casoId:d.caso_id,mensagemId:d.resposta_mensagem_id,texto:d.resposta_texto}).catch(()=>undefined);
   return repo.transacao(async tx=>{
    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['duvidas-consultor:'+empresaId]);
    const atual=(await tx.query<{estado:string;conversa_estado:string;ultima_cliente_em:Date|null;nome:string}>("SELECT d.estado,v.estado conversa_estado,v.ultima_cliente_em,ct.nome FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.conversa v ON v.id=d.conversa_id JOIN atendimento_operacao.contato ct ON ct.id=v.contato_id WHERE d.id=$1 FOR UPDATE OF d",[d.id])).rows[0];
@@ -346,7 +352,8 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
 /** Fontes de apoio da conversa: as respostas do consultor das últimas 24 h. */
 export async function fontesApoioTx(tx:PoolClient,t:TarefaIA):Promise<FonteIA[]>{
  if(!await tabelasDuvidasTx(tx))return [];
- const r=await tx.query<{id:string;resposta_texto:string;respondida_em:Date;pergunta:string}>(`SELECT d.id,d.resposta_texto,d.respondida_em,a.tarefa->>'pergunta' pergunta FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.agente_tarefa a ON a.id=d.tarefa_id WHERE d.conversa_id=$1 AND d.empresa_id=$2 AND d.resposta_texto IS NOT NULL AND d.respondida_em>now()-interval '24 hours' AND d.estado IN ('respondida','retomada','concluida','equipe') ORDER BY d.respondida_em DESC LIMIT 5`,[t.conversaId,t.empresaId]);
+ // A resposta vem do WhatsApp do consultor ou da aba Dúvidas do agente (no caso de apoio).
+ const r=await tx.query<{id:string;resposta_texto:string;respondida_em:Date;pergunta:string}>(`SELECT * FROM (SELECT d.id,coalesce(d.resposta_texto,c.conteudo->'resposta'->>'texto') resposta_texto,coalesce(d.respondida_em,(c.conteudo->'resposta'->>'recebidaEm')::timestamptz) respondida_em,a.tarefa->>'pergunta' pergunta FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.agente_tarefa a ON a.id=d.tarefa_id JOIN atendimento_apoio.casos c ON c.empresa_id=d.empresa_id AND c.id=d.caso_id WHERE d.conversa_id=$1 AND d.empresa_id=$2 AND d.estado IN ('respondida','retomada','concluida','equipe')) x WHERE length(x.resposta_texto)>0 AND x.respondida_em>now()-interval '24 hours' ORDER BY x.respondida_em DESC LIMIT 5`,[t.conversaId,t.empresaId]);
  return r.rows.map(d=>({id:d.id,versao:1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'apoio' as const,estado:'aprovado' as const,inicio:new Date(d.respondida_em).getTime()-1000,fim:new Date(d.respondida_em).getTime()+VALIDADE_RESPOSTA_CONSULTOR_MS,conteudo:linhaTexto(`A Donatella perguntou à equipe da Grazing sobre esta mensagem do cliente: “${linhaVariavelChamado(d.pergunta??'',600)}”. Resposta da equipe, válida para esta conversa: ${d.resposta_texto}`,4000)}));
 }
 
@@ -357,9 +364,9 @@ export async function validarEnvioDuvidaTx(tx:PoolClient,p:IntencaoOperacao,empr
  if(!a)return null;
  if(a.empresa_id!==empresaId||a.estado!=='enfileirada')return false;
  const {configuracao:cfg}=await configuracaoDuvidasTx(tx);
- if(!configuracaoDuvidasPronta(cfg)||hashEnvio(cfg)!==a.config_hash||p.conteudo.telefone!==cfg.telefone)return false;
+ if(!configuracaoDuvidasPronta(cfg)||hashEnvio(cfg)!==a.config_hash||!mesmoTelefone(String(p.conteudo.telefone??''),cfg.telefone))return false;
  const c=(await tx.query<{telefone:string}>('SELECT c.telefone FROM atendimento_operacao.conversa v JOIN atendimento_operacao.contato c ON c.id=v.contato_id WHERE v.id=$1',[p.conversa_id])).rows[0];
- if(c?.telefone!==cfg.telefone)return false;
+ if(!c||!mesmoTelefone(c.telefone,cfg.telefone))return false;
  if(a.tipo==='pergunta'){
   if(a.duvida_estado!=='enviada'||a.conversa_estado!=='ia'||p.conteudo.tipo!=='template'||hash(p.conteudo.variaveis)!==hash(a.variaveis))return false;
   const m=await modeloAprovadoTx(tx,cfg.modeloNome);return !!m&&m.id===p.conteudo.modeloId&&hash(m)===a.modelo_hash;
