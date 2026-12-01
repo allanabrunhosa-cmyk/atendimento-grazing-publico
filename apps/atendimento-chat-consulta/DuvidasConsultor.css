@@ -1,0 +1,5 @@
+.duvidas-consultor .duvidas-consultor-dados{grid-template-columns:repeat(4,minmax(0,1fr))}
+.duvidas-consultor-direto{display:grid;gap:8px;margin:0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;min-width:0}
+.duvidas-consultor-direto legend{padding:0 4px;font-size:.85rem;color:var(--foreground)}
+.duvidas-consultor-direto .operacao-check{line-height:1.4}
+@media (max-width:640px){.duvidas-consultor .duvidas-consultor-dados{grid-template-columns:repeat(2,minmax(0,1fr))}}

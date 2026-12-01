@@ -44,6 +44,8 @@ Os avisos só saem com a Donatella ligada. Em homologação, só para conversas 
 
 A Donatella continua respondendo o cliente enquanto o chamado espera um humano. Isso não mudou.
 
+Com as dúvidas ao consultor ligadas (`docs/DUVIDAS-CONSULTOR.md`), o chamado só abre quando o consultor não responde no prazo, pede `equipe`, não pode ser avisado ou a retomada não consegue responder. Os casos marcados para ir direto à equipe continuam abrindo o chamado na hora.
+
 ## Validação
 
 - Testes de unidade: roteamento, etapas dos avisos, variáveis do template, configuração e telefones.

@@ -27,13 +27,13 @@ const NOMES_CONTATO_PLANTAO:Record<DestinoAvisoChamado,string>={comercial:'Plant
 export const CONFIGURACAO_CHAMADOS_PADRAO:ConfiguracaoChamados={habilitado:false,modeloNome:'',telefones:{comercial:'',suporte:'',gestor:''}};
 
 /** Só dígitos com DDI. Brasil: DDD + celular de 9 dígitos (começa com 9) ou fixo de 8 (começa de 2 a 5). */
-const telefoneValido=(s:string)=>s.startsWith('55')&&s.length<=13?/^55[1-9]{2}(?:9\d{8}|[2-5]\d{7})$/.test(s):/^\d{10,15}$/.test(s);
+export const telefoneChamadoValido=(s:string)=>s.startsWith('55')&&s.length<=13?/^55[1-9]{2}(?:9\d{8}|[2-5]\d{7})$/.test(s):/^\d{10,15}$/.test(s);
 const nomeModeloValido=(s:string)=>/^[a-z0-9_]{1,180}$/.test(s);
 /** Lê a configuração salva sem confiar no formato; o que faltar fica vazio. */
 export function lerConfiguracaoChamados(v:unknown):ConfiguracaoChamados{
  const o=v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
  const t=o.telefones&&typeof o.telefones==='object'&&!Array.isArray(o.telefones)?o.telefones as Record<string,unknown>:{};
- const tel=(x:unknown)=>typeof x==='string'&&telefoneValido(x)?x:'';
+ const tel=(x:unknown)=>typeof x==='string'&&telefoneChamadoValido(x)?x:'';
  return {habilitado:o.habilitado===true,modeloNome:typeof o.modeloNome==='string'&&nomeModeloValido(o.modeloNome)?o.modeloNome:'',telefones:{comercial:tel(t.comercial),suporte:tel(t.suporte),gestor:tel(t.gestor)}};
 }
 /** O painel envia exatamente estes campos. Ligar exige template e os dois plantões;
@@ -42,10 +42,10 @@ export function validarConfiguracaoChamados(v:unknown):asserts v is Configuracao
  const o=v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
  if(!o||Object.keys(o).sort().join()!=='habilitado,modeloNome,telefones'||typeof o.habilitado!=='boolean'||typeof o.modeloNome!=='string'||o.modeloNome&&!nomeModeloValido(o.modeloNome))throw Error('OPERACAO_CHAMADOS_INVALIDO');
  const t=o.telefones&&typeof o.telefones==='object'&&!Array.isArray(o.telefones)?o.telefones as Record<string,unknown>:null;
- if(!t||Object.keys(t).sort().join()!=='comercial,gestor,suporte'||Object.values(t).some(x=>typeof x!=='string'||x!==''&&!telefoneValido(x)))throw Error('OPERACAO_CHAMADOS_INVALIDO');
+ if(!t||Object.keys(t).sort().join()!=='comercial,gestor,suporte'||Object.values(t).some(x=>typeof x!=='string'||x!==''&&!telefoneChamadoValido(x)))throw Error('OPERACAO_CHAMADOS_INVALIDO');
  if(o.habilitado&&(!o.modeloNome||!t.comercial||!t.suporte))throw Error('OPERACAO_CHAMADOS_INCOMPLETO_INVALIDO');
 }
-const configuracaoAvisos=(c:ConfiguracaoChamados)=>c.habilitado&&nomeModeloValido(c.modeloNome)&&telefoneValido(c.telefones.comercial)&&telefoneValido(c.telefones.suporte);
+const configuracaoAvisos=(c:ConfiguracaoChamados)=>c.habilitado&&nomeModeloValido(c.modeloNome)&&telefoneChamadoValido(c.telefones.comercial)&&telefoneChamadoValido(c.telefones.suporte);
 
 /** Comercial: venda, orçamento e quem não consegue pedir pelo site. Suporte:
  * pedido, alergia, reclamação ou cliente com pedido em andamento. O resto,
@@ -92,7 +92,7 @@ export async function configuracaoChamadosTx(tx:PoolClient,lock=false){
  const r=(await tx.query<{conteudo:unknown;versao:string}>(`SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave=$1${lock?' FOR SHARE':''}`,[CHAVE_CONFIGURACAO_CHAMADOS])).rows[0];
  return {configuracao:lerConfiguracaoChamados(r?.conteudo),versao:Number(r?.versao??0)};
 }
-async function modeloTx(tx:PoolClient,nome:string){
+export async function modeloAprovadoTx(tx:PoolClient,nome:string){
  const r=await tx.query<{id:string;nome:string;idioma:string;estado:string;componentes:unknown}>("SELECT id,nome,idioma,estado,componentes FROM atendimento_operacao.modelo WHERE nome=$1 AND estado='APPROVED'",[nome]);
  return r.rows.length===1?r.rows[0]:null;
 }
@@ -117,6 +117,31 @@ export async function fecharChamadosTx(tx:PoolClient,empresaId:string){
  return (fechados.rowCount??0)+(expirados.rowCount??0);
 }
 
+const INTERNOS={chamado_humano:{prefixo:'chamado',tags:['interno','plantao'],notas:'Contato interno dos avisos de chamado da Donatella.',codigo:'PLANTAO'},duvida_consultor:{prefixo:'duvida',tags:['interno','consultor'],notas:'Contato interno das dúvidas da Donatella para o consultor.',codigo:'CONSULTOR'}} as const;
+/** Contato e conversa interna de um celular da equipe (plantão ou consultor). Usa o
+ * mesmo contato que o WhatsApp usaria para o número: a resposta no celular cai na
+ * mesma conversa, sem conflito de identidade na entrada. Um contato comum com esse
+ * telefone exato é reaproveitado. */
+export async function destinoInternoTx(repo:RepositorioOperacaoPg,tx:PoolClient,i:IdentidadeOperacao,p:{telefone:string;nome:string;destinatario:keyof typeof INTERNOS;ficticia:boolean;empresaId:string}):Promise<{conversaId:string;versao:number;ultimaClienteEm:Date|null}|{bloqueio:string}>{
+ const d=INTERNOS[p.destinatario],numero=repo.canalWhatsApp?.numeroId;
+ if(typeof numero!=='string'||!/^\d{5,25}$/.test(numero))return {bloqueio:'CANAL_WHATSAPP_INDISPONIVEL'};
+ if(!telefoneChamadoValido(p.telefone))return {bloqueio:`CONFIGURACAO_${d.codigo}_INCOMPLETA`};
+ const identidade=`whatsapp:${numero}:${p.telefone}`;
+ await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[identidade]);
+ let contatoId=(await tx.query<{id:string}>('SELECT id FROM atendimento_operacao.contato WHERE identidade_canal=$1',[identidade])).rows[0]?.id;
+ if(!contatoId){
+  const iguais=await repo.contatosTelefoneExatoTx(tx,p.telefone);
+  if(iguais.length>1||iguais.some(x=>x.identidade_canal!==null))return {bloqueio:`DESTINATARIO_${d.codigo}_CONFLITO`};
+  if(iguais.length){contatoId=iguais[0].id;await tx.query('UPDATE atendimento_operacao.contato SET identidade_canal=$2,versao=versao+1,atualizada_em=now() WHERE id=$1',[contatoId,identidade]);}
+  else{contatoId=idEstavel(`contato-${d.prefixo}:`+identidade);await tx.query("INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal,tags,notas,memoria) VALUES($1,$2,$3,$4,$5::text[],$6,$7::jsonb)",[contatoId,p.nome,p.telefone,identidade,d.tags,d.notas,JSON.stringify({destinatarioInterno:p.destinatario,empresaId:p.empresaId})]);}
+ }
+ let interno=(await tx.query<Record<string,unknown>>(`SELECT * FROM atendimento_operacao.conversa WHERE contato_id=$1 AND ficticia=$2 ORDER BY (estado<>'encerrada') DESC,ultima_mensagem_em DESC NULLS LAST,criada_em DESC,id DESC LIMIT 1 FOR UPDATE`,[contatoId,p.ficticia])).rows[0];
+ if(!interno)interno=(await tx.query<Record<string,unknown>>("INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,fila,ficticia) VALUES($1,$2,'ia','apoio_interno',$3) RETURNING *",[idEstavel(`conversa-${d.prefixo}:`+identidade+':'+p.ficticia),contatoId,p.ficticia])).rows[0];
+ else if(interno.estado==='encerrada')interno=await repo.reabrirRepresentanteTx(tx,interno,i,'ia',null);
+ else if(interno.estado!=='ia')return {bloqueio:`CONVERSA_${d.codigo}_COM_ATENDENTE`};
+ return {conversaId:String(interno.id),versao:Number(interno.versao),ultimaClienteEm:interno.ultima_cliente_em instanceof Date?interno.ultima_cliente_em:null};
+}
+
 export type ResultadoChamados={estado:'chamados_desarmados'}|{estado:'sem_chamado'}|{estado:'chamado_aviso_enfileirado';intencaoId:string;etapa:EtapaAvisoChamado}|{estado:'chamado_aviso_sem_destino';etapa:EtapaAvisoChamado}|{estado:'chamado_aviso_bloqueado';codigo:string};
 /** Uma etapa por rodada do worker. A intenção sai pela fila comum de envio e é
  * conferida de novo por validarEnvioChamadoTx imediatamente antes do POST. */
@@ -138,32 +163,16 @@ export async function processarChamados(repo:RepositorioOperacaoPg,i:IdentidadeO
   if(!c||c.estado!=='ia')return {estado:'sem_chamado'};
   if(repo.modo()!=='operacao'&&!c.ficticia)return {estado:'chamados_desarmados'};
   const destino:DestinoAvisoChamado=etapa==='escalada'?'gestor':h.equipe;
-  if(destino==='gestor'&&!telefoneValido(cfg.telefones.gestor)){
+  if(destino==='gestor'&&!telefoneChamadoValido(cfg.telefones.gestor)){
    await tx.query("INSERT INTO atendimento_operacao.chamado_aviso(id,chamado_id,etapa,destino,estado) VALUES($1,$2,$3,'gestor','sem_destino') ON CONFLICT(chamado_id,etapa) DO NOTHING",[idEstavel('chamado-aviso:'+h.id+':'+etapa),h.id,etapa]);
    return {estado:'chamado_aviso_sem_destino',etapa};
   }
   if(!configuracaoAvisos(cfg))return {estado:'chamado_aviso_bloqueado',codigo:'CONFIGURACAO_PLANTAO_INCOMPLETA'};
-  const modelo=await modeloTx(tx,cfg.modeloNome);if(!modelo)return {estado:'chamado_aviso_bloqueado',codigo:'MODELO_PLANTAO_NAO_APROVADO'};
+  const modelo=await modeloAprovadoTx(tx,cfg.modeloNome);if(!modelo)return {estado:'chamado_aviso_bloqueado',codigo:'MODELO_PLANTAO_NAO_APROVADO'};
   const variaveis=variaveisAvisoChamado(modelo.componentes,{etapa,equipe:h.equipe,cliente:c.nome,resumo:h.resumo});if(!variaveis)return {estado:'chamado_aviso_bloqueado',codigo:'MODELO_PLANTAO_INCOMPATIVEL'};
-  // O plantão usa o mesmo contato que o WhatsApp usaria para o número: a resposta
-  // dele no celular cai na mesma conversa, sem conflito de identidade na entrada.
-  const telefone=cfg.telefones[destino],numero=repo.canalWhatsApp?.numeroId;
-  if(typeof numero!=='string'||!/^\d{5,25}$/.test(numero))return {estado:'chamado_aviso_bloqueado',codigo:'CANAL_WHATSAPP_INDISPONIVEL'};
-  const identidade=`whatsapp:${numero}:${telefone}`;
-  await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[identidade]);
-  let contatoId=(await tx.query<{id:string}>('SELECT id FROM atendimento_operacao.contato WHERE identidade_canal=$1',[identidade])).rows[0]?.id;
-  if(!contatoId){
-   const iguais=await repo.contatosTelefoneExatoTx(tx,telefone);
-   if(iguais.length>1||iguais.some(x=>x.identidade_canal!==null))return {estado:'chamado_aviso_bloqueado',codigo:'DESTINATARIO_PLANTAO_CONFLITO'};
-   if(iguais.length){contatoId=iguais[0].id;await tx.query('UPDATE atendimento_operacao.contato SET identidade_canal=$2,versao=versao+1,atualizada_em=now() WHERE id=$1',[contatoId,identidade]);}
-   else{contatoId=idEstavel('contato-chamado:'+identidade);await tx.query("INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal,tags,notas,memoria) VALUES($1,$2,$3,$4,ARRAY['interno','plantao'],'Contato interno dos avisos de chamado da Donatella.',$5::jsonb)",[contatoId,NOMES_CONTATO_PLANTAO[destino],telefone,identidade,JSON.stringify({destinatarioInterno:'chamado_humano',empresaId})]);}
-  }
-  let interno=(await tx.query<Record<string,unknown>>(`SELECT * FROM atendimento_operacao.conversa WHERE contato_id=$1 AND ficticia=$2 ORDER BY (estado<>'encerrada') DESC,ultima_mensagem_em DESC NULLS LAST,criada_em DESC,id DESC LIMIT 1 FOR UPDATE`,[contatoId,c.ficticia])).rows[0];
-  if(!interno)interno=(await tx.query<Record<string,unknown>>("INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,fila,ficticia) VALUES($1,$2,'ia','apoio_interno',$3) RETURNING *",[idEstavel('conversa-chamado:'+identidade+':'+c.ficticia),contatoId,c.ficticia])).rows[0];
-  else if(interno.estado==='encerrada')interno=await repo.reabrirRepresentanteTx(tx,interno,i,'ia',null);
-  else if(interno.estado!=='ia')return {estado:'chamado_aviso_bloqueado',codigo:'CONVERSA_PLANTAO_COM_ATENDENTE'};
-  const conversa=String(interno.id);
-  const envio=await repo.enfileirarTx(tx,i,{conversaId:conversa,versao:Number(interno.versao),idempotencia:idEstavel('envio-chamado:'+h.id+':'+etapa),tipo:'template',modeloId:modelo.id,variaveis},'ia');
+  const alvoInterno=await destinoInternoTx(repo,tx,i,{telefone:cfg.telefones[destino],nome:NOMES_CONTATO_PLANTAO[destino],destinatario:'chamado_humano',ficticia:c.ficticia,empresaId});
+  if('bloqueio' in alvoInterno)return {estado:'chamado_aviso_bloqueado',codigo:alvoInterno.bloqueio};
+  const envio=await repo.enfileirarTx(tx,i,{conversaId:alvoInterno.conversaId,versao:alvoInterno.versao,idempotencia:idEstavel('envio-chamado:'+h.id+':'+etapa),tipo:'template',modeloId:modelo.id,variaveis},'ia');
   await tx.query("INSERT INTO atendimento_operacao.chamado_aviso(id,chamado_id,etapa,destino,estado,intencao_id,config_hash,modelo_hash,variaveis) VALUES($1,$2,$3,$4,'enfileirado',$5,$6,$7,$8::jsonb)",[idEstavel('chamado-aviso:'+h.id+':'+etapa),h.id,etapa,destino,envio.id,hash(cfg),hash(modelo),JSON.stringify(variaveis)]);
   await repo.auditar(tx,i,h.id,'chamado_'+etapa+'_enfileirar',1);
   return {estado:'chamado_aviso_enfileirado',intencaoId:envio.id,etapa};
@@ -179,7 +188,7 @@ export async function validarEnvioChamadoTx(tx:PoolClient,p:IntencaoOperacao,emp
  if(a.empresa_id!==empresaId||a.estado!=='aberto'||a.conversa_estado!=='ia')return false;
  const {configuracao:cfg}=await configuracaoChamadosTx(tx);
  if(!configuracaoAvisos(cfg)||hash(cfg)!==a.config_hash||p.conteudo.tipo!=='template'||p.conteudo.telefone!==cfg.telefones[a.destino]||hash(p.conteudo.variaveis)!==hash(a.variaveis))return false;
- const m=await modeloTx(tx,cfg.modeloNome);if(!m||m.id!==p.conteudo.modeloId||hash(m)!==a.modelo_hash)return false;
+ const m=await modeloAprovadoTx(tx,cfg.modeloNome);if(!m||m.id!==p.conteudo.modeloId||hash(m)!==a.modelo_hash)return false;
  const c=(await tx.query<{telefone:string}>('SELECT c.telefone FROM atendimento_operacao.conversa v JOIN atendimento_operacao.contato c ON c.id=v.contato_id WHERE v.id=$1',[p.conversa_id])).rows[0];
  return !!c&&c.telefone===cfg.telefones[a.destino];
 }
@@ -193,7 +202,7 @@ export async function listarChamadosAbertosTx(tx:PoolClient,empresaId:string):Pr
 }
 /** Estado do plantão para o cartão de configuração: o que falta e o último resultado. */
 export async function observarChamadosTx(tx:PoolClient,empresaId:string){
- const {configuracao:cfg,versao}=await configuracaoChamadosTx(tx),tabelas=await tabelasChamadosTx(tx),m=cfg.modeloNome?await modeloTx(tx,cfg.modeloNome):null;
+ const {configuracao:cfg,versao}=await configuracaoChamadosTx(tx),tabelas=await tabelasChamadosTx(tx),m=cfg.modeloNome?await modeloAprovadoTx(tx,cfg.modeloNome):null;
  const modelos=(await tx.query<{nome:string;categoria:string|null;componentes:unknown}>("SELECT nome,categoria,componentes FROM atendimento_operacao.modelo WHERE estado='APPROVED' ORDER BY nome")).rows.filter(x=>variaveisAvisoChamado(x.componentes,{etapa:'aviso',equipe:'comercial',cliente:'',resumo:''})!==null).map(x=>({nome:x.nome,categoria:x.categoria??null,variaveis:variaveisModeloOperacao(x.componentes).length}));
  const ultimos=tabelas?(await tx.query<{abertos:number;avisos_24h:number;ultimo_aviso_em:Date|null}>(`SELECT (SELECT count(*)::int FROM atendimento_operacao.chamado_humano WHERE empresa_id=$1 AND estado='aberto') abertos,(SELECT count(*)::int FROM atendimento_operacao.chamado_aviso a JOIN atendimento_operacao.chamado_humano h ON h.id=a.chamado_id WHERE h.empresa_id=$1 AND a.estado='enfileirado' AND a.criado_em>now()-interval '24 hours') avisos_24h,(SELECT max(a.criado_em) FROM atendimento_operacao.chamado_aviso a JOIN atendimento_operacao.chamado_humano h ON h.id=a.chamado_id WHERE h.empresa_id=$1 AND a.estado='enfileirado') ultimo_aviso_em`,[empresaId])).rows[0]:null;
  const pendencias:string[]=[];

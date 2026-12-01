@@ -201,7 +201,7 @@ export function validarConfiguracaoAgente(c: ConfiguracaoAgente) {
  * chamam. Releitura confirma autoria/ID/versão e flag de histórico, sem backfill. */
 export async function programarMensagemAgenteTx(tx: PoolClient, p: {empresaId:string;conversaId:string;mensagemId:string;versao:number;conteudo:string;tipo:string}) {
  if (!/^[A-Za-z0-9_-]{1,100}$/.test(p.empresaId)||!id.test(p.conversaId)||!id.test(p.mensagemId)||!Number.isSafeInteger(p.versao)||p.versao<1||typeof p.conteudo!=='string'||p.conteudo.length>65536)throw Error('AGENTE_MENSAGEM_INVALIDA');
- const r=await tx.query<{contato_id:string;estado:string;versao:string;importada:boolean;autor:string;conteudo:string;tipo:string;interno:boolean;elegivel:boolean}>(`SELECT c.contato_id,c.estado,c.versao,m.importada,m.autor,m.conteudo,m.tipo,(ct.memoria->>'destinatarioInterno' IN ('alerta_apoio','chamado_humano') OR f.conteudo->'alertaApoio'->>'habilitado'='true' AND f.conteudo->'alertaApoio'->>'telefone'=ct.telefone OR ct.telefone IN (h.conteudo->'telefones'->>'comercial',h.conteudo->'telefones'->>'suporte',h.conteudo->'telefones'->>'gestor')) interno,EXISTS(SELECT 1 FROM atendimento_operacao.agente_controle g JOIN atendimento_operacao.configuracao a ON a.chave='agente' WHERE g.empresa_id=$3 AND g.ativada_em IS NOT NULL AND m.criada_em>g.ativada_em AND a.conteudo->>'modo'='automatico' AND a.conteudo->>'autoridadeAutomatica'='true') elegivel FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato ct ON ct.id=c.contato_id JOIN atendimento_operacao.mensagem m ON m.conversa_id=c.id LEFT JOIN atendimento_operacao.configuracao f ON f.chave='agente_legado' LEFT JOIN atendimento_operacao.configuracao h ON h.chave='chamados_humano' WHERE c.id=$1 AND m.id=$2`,[p.conversaId,p.mensagemId,p.empresaId]);
+ const r=await tx.query<{contato_id:string;estado:string;versao:string;importada:boolean;autor:string;conteudo:string;tipo:string;interno:boolean;elegivel:boolean}>(`SELECT c.contato_id,c.estado,c.versao,m.importada,m.autor,m.conteudo,m.tipo,(ct.memoria->>'destinatarioInterno' IN ('alerta_apoio','chamado_humano','duvida_consultor') OR f.conteudo->'alertaApoio'->>'habilitado'='true' AND f.conteudo->'alertaApoio'->>'telefone'=ct.telefone OR ct.telefone IN (h.conteudo->'telefones'->>'comercial',h.conteudo->'telefones'->>'suporte',h.conteudo->'telefones'->>'gestor') OR ct.telefone=d.conteudo->>'telefone') interno,EXISTS(SELECT 1 FROM atendimento_operacao.agente_controle g JOIN atendimento_operacao.configuracao a ON a.chave='agente' WHERE g.empresa_id=$3 AND g.ativada_em IS NOT NULL AND m.criada_em>g.ativada_em AND a.conteudo->>'modo'='automatico' AND a.conteudo->>'autoridadeAutomatica'='true') elegivel FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato ct ON ct.id=c.contato_id JOIN atendimento_operacao.mensagem m ON m.conversa_id=c.id LEFT JOIN atendimento_operacao.configuracao f ON f.chave='agente_legado' LEFT JOIN atendimento_operacao.configuracao h ON h.chave='chamados_humano' LEFT JOIN atendimento_operacao.configuracao d ON d.chave='duvidas_consultor' WHERE c.id=$1 AND m.id=$2`,[p.conversaId,p.mensagemId,p.empresaId]);
  const v=r.rows[0]; if (!v||!v.elegivel||v.interno||v.importada||v.autor!=='cliente'||v.estado!=='ia'||Number(v.versao)!==p.versao||v.conteudo!==p.conteudo||v.tipo!==p.tipo)return {agendada:false} as const;
  await tx.query("UPDATE atendimento_operacao.timer SET estado='cancelado' WHERE conversa_id=$1 AND estado='pendente' AND versao_conversa IS DISTINCT FROM $2",[p.conversaId,p.versao]);
  // O histórico mantém o conteúdo integral. Texto além do limite do modelo
@@ -210,6 +210,21 @@ export async function programarMensagemAgenteTx(tx: PoolClient, p: {empresaId:st
  const tarefa:TarefaIA={id:hashId(`agente:${p.empresaId}:${p.mensagemId}`),atorId:'service:donatella-ia',empresaId:p.empresaId,conversaId:p.conversaId,clienteId:v.contato_id,versao:p.versao,mensagemOrigemId:p.mensagemId,pergunta:p.conteudo.trim().slice(0,4000)||'O cliente enviou uma mídia. Confira o conteúdo preservado.',...(extensa?{tema:'excecao' as const}:await classificarMensagemTx(tx,p.conteudo,p.conversaId)),...(['image','audio'].includes(p.tipo)?{midia:{tipo:p.tipo==='image'?'imagem' as const:'audio' as const,preservada:false}}:{})};
  await tx.query(`INSERT INTO atendimento_operacao.agente_tarefa(id,empresa_id,conversa_id,mensagem_id,versao_conversa,tarefa,hash,configuracao_versao) SELECT $1,$2,$3,$4,$5,$6::jsonb,$7,versao FROM atendimento_operacao.configuracao WHERE chave='agente' ON CONFLICT(mensagem_id) DO NOTHING`,[tarefa.id,p.empresaId,p.conversaId,p.mensagemId,p.versao,JSON.stringify(tarefa),hashTarefa(tarefa)]);
  return {agendada:true,tarefaId:tarefa.id} as const;
+}
+
+/** O consultor respondeu a dúvida desta tarefa: ela volta à fila, marcada como
+ * retomada, na versão atual da conversa. A decisão anterior fica preservada em
+ * decisao_invalidada; as chamadas e o custo da primeira rodada viram a base. */
+export async function retomarTarefaTx(tx:PoolClient,p:{empresaId:string;tarefaId:string;duvidaId:string;casoId:string}):Promise<TarefaIA|null>{
+ if(!id.test(p.tarefaId)||!id.test(p.duvidaId)||!id.test(p.casoId))throw Error('AGENTE_RETOMADA_INVALIDA');
+ const cfg=await travarConfiguracaoTx(tx);
+ const a=(await tx.query<{tarefa:TarefaIA;decisao:DecisaoIA|null;intencao_id:string|null;chamadas:number;custo_reservado_centavos:string;lease_ate:Date|null}>('SELECT tarefa,decisao,intencao_id,chamadas,custo_reservado_centavos,lease_ate FROM atendimento_operacao.agente_tarefa WHERE id=$1 AND empresa_id=$2 FOR UPDATE',[p.tarefaId,p.empresaId])).rows[0];
+ if(!a||a.intencao_id||a.tarefa.retomada||!a.decisao||!['aguardando_apoio','apoio_pendente'].includes(a.decisao.estado)||a.lease_ate&&a.lease_ate.getTime()>Date.now())return null;
+ const c=(await tx.query<{estado:string;versao:string}>('SELECT estado,versao FROM atendimento_operacao.conversa WHERE id=$1 FOR SHARE',[a.tarefa.conversaId])).rows[0];if(c?.estado!=='ia')return null;
+ const nova:TarefaIA={...a.tarefa,versao:Number(c.versao),retomada:{duvidaId:p.duvidaId,casoId:p.casoId,chamadasBase:a.chamadas,custoBase:Number(a.custo_reservado_centavos)}};
+ await tx.query('UPDATE atendimento_operacao.agente_tarefa SET tarefa=$2::jsonb,hash=$3,versao_conversa=$4,configuracao_versao=$5,decisao_invalidada=coalesce(decisao_invalidada,decisao),decisao=NULL,automatico_preparado=false,lease=NULL,lease_ate=NULL,atualizada_em=now() WHERE id=$1',[p.tarefaId,JSON.stringify(nova),hashTarefa(nova),nova.versao,cfg.versao]);
+ await tx.query('INSERT INTO atendimento_operacao.agente_evento(id,tarefa_id,codigo) VALUES($1,$2,$3)',[randomUUID(),p.tarefaId,'RETOMADA_APOS_RESPOSTA']);
+ return nova;
 }
 
 export class RepositorioAgentePg implements RepositorioIA {
@@ -244,7 +259,9 @@ export class RepositorioAgentePg implements RepositorioIA {
   return this.tx(async tx=>{
    const cfg=await travarConfiguracaoTx(tx);
    const a=(await tx.query<{tarefa:TarefaIA;lease:string;lease_ate:Date;decisao:DecisaoIA|null;chamadas:number;custo_reservado_centavos:string;configuracao_versao:string}>('SELECT * FROM atendimento_operacao.agente_tarefa WHERE id=$1 AND empresa_id=$2 FOR UPDATE',[tarefaId,this.empresaId])).rows[0];
-   if(!a||a.configuracao_versao!==cfg.versao||a.lease!==lease||!a.lease_ate||a.lease_ate.getTime()<=agora||a.decisao||a.chamadas>=limites.maxChamadas||!semCustoApi&&Number(a.custo_reservado_centavos)+limites.custoPorChamadaCentavos>limites.maxCustoCentavos)return false;
+   // Na retomada, os limites da tarefa contam a partir do que a primeira rodada já usou.
+   const base=a?.tarefa.retomada,chamadas=a?a.chamadas-(base?.chamadasBase??0):0,custo=a?Number(a.custo_reservado_centavos)-(base?.custoBase??0):0;
+   if(!a||a.configuracao_versao!==cfg.versao||a.lease!==lease||!a.lease_ate||a.lease_ate.getTime()<=agora||a.decisao||chamadas>=limites.maxChamadas||!semCustoApi&&custo+limites.custoPorChamadaCentavos>limites.maxCustoCentavos)return false;
    const c=(await tx.query<{estado:string;versao:string}>('SELECT estado,versao FROM atendimento_operacao.conversa WHERE id=$1 FOR SHARE',[a.tarefa.conversaId])).rows[0];if(c?.estado!=='ia'||Number(c.versao)!==a.tarefa.versao)return false;
    const config=cfg.conteudo;
    if(!config||config.modo==='desligado'||config.custoCentavosDia<limites.custoPorChamadaCentavos)return false;

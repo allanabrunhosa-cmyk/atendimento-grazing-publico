@@ -135,9 +135,10 @@ describe('API fictícia do painel', () => {
   });
 
   it('passagem para humano: chamados abertos e configuração dos plantões, com as regras reais', async () => {
-    const abertos = await cliente.chamados();
+    const { chamados: abertos, duvidas } = await cliente.chamados();
     expect(abertos.length).toBeGreaterThan(0);
     expect(['comercial', 'suporte']).toContain(abertos[0].equipe);
+    expect(duvidas.every(d => d.estado === 'enviada' && Date.parse(d.equipeEm) > Date.parse(d.criadaEm))).toBe(true);
     const c = await cliente.chamadosConfig();
     expect(c.pronto).toBe(false);
     expect(c.modelos.map(m => m.nome)).toContain('chamado_donatella');
@@ -146,6 +147,19 @@ describe('API fictícia do painel', () => {
     const depois = await cliente.chamadosConfig();
     expect(depois.pronto).toBe(true);
     expect(depois.configuracao.telefones.comercial).toBe('5511900000001');
+  });
+  it('dúvidas ao consultor: configuração com as regras reais e quem responde', async () => {
+    const d = await cliente.duvidasConsultor();
+    expect(d.pronto).toBe(false);
+    expect(d.configuracao.diretoEquipe).toEqual(['revisao']);
+    expect(d.modelos.map(m => m.nome)).toContain('duvida_donatella');
+    await expect(cliente.configurarDuvidasConsultor({ conteudo: { habilitado: true, telefone: '', modeloNome: 'duvida_donatella', esperaMin: 10, diretoEquipe: ['revisao'] }, versao: d.versao, idempotencia: crypto.randomUUID() })).rejects.toBeInstanceOf(Error);
+    await expect(cliente.configurarDuvidasConsultor({ conteudo: { habilitado: false, telefone: '', modeloNome: '', esperaMin: 3, diretoEquipe: [] }, versao: d.versao, idempotencia: crypto.randomUUID() })).rejects.toBeInstanceOf(Error);
+    await cliente.configurarDuvidasConsultor({ conteudo: { habilitado: true, telefone: '5511900000009', modeloNome: 'duvida_donatella', esperaMin: 10, diretoEquipe: ['revisao'] }, versao: d.versao, idempotencia: crypto.randomUUID() });
+    const depois = await cliente.duvidasConsultor();
+    expect(depois.pronto).toBe(true);
+    expect(depois.configuracao.telefone).toBe('5511900000009');
+    expect(depois.respondeEmNomeDe).toBeTruthy();
   });
   it('não faz nenhuma chamada de rede fora do servidor local', () => {
     expect(chamadas.length).toBeGreaterThan(0);

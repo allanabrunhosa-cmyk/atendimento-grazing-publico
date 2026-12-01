@@ -6,8 +6,9 @@ import { pessoasInformadas } from './pessoas-informadas';
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
 export type ModoIA = "simulacao" | "rascunho" | "automatico";
 export type ContextoIA = { empresaId: string; conversaId: string; clienteId: string; versao: number; estado: "ia" | "humano" | "encerrada"; modo: ModoIA };
-export type TarefaIA = { id: string; atorId: string; empresaId: string; conversaId: string; clienteId: string; versao: number; mensagemOrigemId: string; pergunta: string; tema: TemaIA; /** Por que a venda foi para a equipe, quando o tema é excecao por causa dela. */ motivoEquipe?: MotivoVendaEquipe; /** Primeiro contato de pedido corporativo: ela pede os dados do evento antes da equipe. */ coletaCorporativa?: true; pedidoId?: string; midia?: { tipo: "imagem" | "audio"; preservada: boolean; transcricaoConfiavel?: boolean } };
-export type FonteIA = { id: string; versao: number; empresaId: string; clienteId?: string; tema: TemaIA; origem: "conhecimento" | "ferramenta"; estado: "aprovado" | "pendente" | "rejeitado" | "substituido"; inicio: number; fim: number; conteudo: string; chave?: string; valor?: string; /** Produto com anúncio conferido: o link que o cliente usa para pedir. */ compra?: { nome: string; url: string; preco?: string; quantidade?: number; referencia?: number; /** O cliente já disse o bastante para receber a sugestão. */ sugerir?: true } };
+export type TarefaIA = { id: string; atorId: string; empresaId: string; conversaId: string; clienteId: string; versao: number; mensagemOrigemId: string; pergunta: string; tema: TemaIA; /** Por que a venda foi para a equipe, quando o tema é excecao por causa dela. */ motivoEquipe?: MotivoVendaEquipe; /** Primeiro contato de pedido corporativo: ela pede os dados do evento antes da equipe. */ coletaCorporativa?: true; pedidoId?: string; midia?: { tipo: "imagem" | "audio"; preservada: boolean; transcricaoConfiavel?: boolean }; /** O consultor respondeu a dúvida desta tarefa: ela volta à fila para a Donatella responder ao cliente. As bases separam as chamadas e o custo da retomada dos da primeira rodada. */ retomada?: RetomadaIA };
+export type RetomadaIA = { duvidaId: string; casoId: string; chamadasBase: number; custoBase: number };
+export type FonteIA = { id: string; versao: number; empresaId: string; clienteId?: string; tema: TemaIA; /** `apoio`: resposta do consultor a uma dúvida desta conversa. Vale só nela e por pouco tempo. */ origem: "conhecimento" | "ferramenta" | "apoio"; estado: "aprovado" | "pendente" | "rejeitado" | "substituido"; inicio: number; fim: number; conteudo: string; chave?: string; valor?: string; /** Produto com anúncio conferido: o link que o cliente usa para pedir. */ compra?: { nome: string; url: string; preco?: string; quantidade?: number; referencia?: number; /** O cliente já disse o bastante para receber a sugestão. */ sugerir?: true } };
 export type FerramentaIA = "search_products" | "get_order" | "delivery_conditions" | "available_slots";
 export type ReferenciaFonteIA = { id: string; versao: number };
 export type PendenciaApoioIA = { estado: "apoio_pendente"; motivo: string; fontes: ReferenciaFonteIA[]; falha?: "APOIO_INDISPONIVEL"; motivoOriginalNaoPreservado?: true; casoId?: never; texto?: never; enviosReais: false };
@@ -27,6 +28,8 @@ export type PortasIA = {
   autorizar: (atorId: string, acao: "ia.processar", escopo: ContextoIA) => Promise<boolean>;
   conhecimento: (tarefa: TarefaIA) => Promise<FonteIA[]>;
   ferramenta: (nome: FerramentaIA, tarefa: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
+  /** Respostas do consultor às dúvidas desta conversa. Entram em qualquer tema. */
+  apoio?: (tarefa: TarefaIA) => Promise<FonteIA[]>;
   provedor: (pedido: { sistema: string; perguntaNaoConfiavel: string; fontes: FonteIA[]; contextoRecente?: {autor:'cliente'|'humano'|'ia';texto:string}[]; imagem?: import('./ia-direta').ImagemIA; referenciaOperacional?:string }, signal: AbortSignal) => Promise<{ selecoes: { id: string; versao: number }[]; truncada?: boolean; pedirApoio?: boolean; texto?: string }>;
   /** A integração nativa deve habilitar explicitamente o contrato de redação.
    * Transportes antigos continuam restritos à seleção literal de evidências. */
@@ -52,8 +55,9 @@ export const MAX_FONTES_RESPOSTA = 10;
 const leituraPorTema: Partial<Record<TemaIA, FerramentaIA>> = { produto: "search_products", preco: "search_products", estoque: "search_products", frete: "delivery_conditions", agenda: "available_slots", pedido: "get_order" };
 const temas = new Set<TemaIA>(["produto", "preco", "estoque", "frete", "agenda", "pedido", "procedimento", "alergia", "excecao"]);
 const identidade = /^[A-Za-z0-9_-]{1,100}$/;
+const retomadaValida = (r: RetomadaIA) => !!r && typeof r === "object" && [r.duvidaId, r.casoId].every(v => typeof v === "string" && identidade.test(v)) && [r.chamadasBase, r.custoBase].every(v => Number.isSafeInteger(v) && v >= 0) && r.chamadasBase <= 15;
 function validar(t: TarefaIA, l: LimitesIA) {
-  if (![t.id, t.empresaId, t.conversaId, t.clienteId, t.mensagemOrigemId].every(v => typeof v === "string" && identidade.test(v)) || typeof t.atorId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$/.test(t.atorId) || !Number.isSafeInteger(t.versao) || t.versao < 1 || !temas.has(t.tema) || typeof t.pergunta !== "string" || !t.pergunta.trim() || t.pergunta.length > 4000 || /\x00/.test(t.pergunta) || (t.pedidoId && !identidade.test(t.pedidoId))) throw Error("IA_TAREFA_INVALIDA");
+  if (![t.id, t.empresaId, t.conversaId, t.clienteId, t.mensagemOrigemId].every(v => typeof v === "string" && identidade.test(v)) || typeof t.atorId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$/.test(t.atorId) || !Number.isSafeInteger(t.versao) || t.versao < 1 || !temas.has(t.tema) || typeof t.pergunta !== "string" || !t.pergunta.trim() || t.pergunta.length > 4000 || /\x00/.test(t.pergunta) || (t.pedidoId && !identidade.test(t.pedidoId)) || (t.retomada !== undefined && !retomadaValida(t.retomada))) throw Error("IA_TAREFA_INVALIDA");
   if (!Object.values(l).every(v => Number.isSafeInteger(v) && v >= 0) || l.maxChamadas > 20 || l.maxDuracaoMs < 1 || l.maxDuracaoMs > 120000 || l.timeoutChamadaMs < 1 || l.timeoutChamadaMs > l.maxDuracaoMs) throw Error("IA_LIMITES_INVALIDOS");
 }
 export function contextoAtualIA(t: TarefaIA, c: ContextoIA | null): c is ContextoIA {
@@ -108,7 +112,10 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     try { return await Promise.race([executar(controller.signal), timeout]); } finally { clearTimeout(timer!);p.cancelamento?.removeEventListener('abort',abortar); }
   }
   if (contexto.modo === "automatico" && !p.automaticoAutorizado) return apoio("AUTORIDADE_AUTOMATICA_NAO_LIBERADA");
-  if (/\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO");
+  // Na retomada o consultor já respondeu: as checagens que mandaram a conversa
+  // para apoio (pedido de atendente, revisão, venda e mídia) não se repetem.
+  const retomada = t.retomada !== undefined;
+  if (!retomada && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO");
   if(p.politicaHorario?.foraHorario){
     const texto=p.politicaHorario.resposta;
     if(typeof texto!=='string'||!texto.trim()||texto.length>4000||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(texto))return apoio('FORA_HORARIO');
@@ -119,8 +126,8 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   // No primeiro contato corporativo ela responde pedindo os dados; não chama a equipe ainda.
   const propria = motivoVendaEquipe(t.pergunta), coleta = propria === "PEDIDO_CORPORATIVO" && t.coletaCorporativa === true && t.tema === "procedimento";
   const venda = revisao ? null : (coleta ? null : propria) ?? (t.tema === "excecao" ? t.motivoEquipe : null);
-  if (revisao || venda || t.tema === "excecao") return apoio(venda ?? "REVISAO_HUMANA_OBRIGATORIA");
-  if (t.midia && (!t.midia.preservada || t.midia.tipo === "audio" && !t.midia.transcricaoConfiavel)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
+  if (!retomada && (revisao || venda || t.tema === "excecao")) return apoio(venda ?? "REVISAO_HUMANA_OBRIGATORIA");
+  if (!retomada && t.midia && (!t.midia.preservada || t.midia.tipo === "audio" && !t.midia.transcricaoConfiavel)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
   let fontes: FonteIA[];
   try {
     const ferramenta = leituraPorTema[t.tema];
@@ -128,15 +135,20 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     // Em produto, catálogo e conhecimento saem numa só chamada reservada: a
     // venda precisa das opções e das orientações (presente, personalização).
     // Consultas não chamam a API do modelo: contam na tarefa, sem gastar o limite diário.
-    const lidas = ferramenta ? await chamar(async signal => {
+    const ler = async () => ferramenta ? await chamar(async signal => {
       const atuais = await p.ferramenta(ferramenta, t, signal);
       return { atuais, conhecimento: t.tema === 'produto' ? await p.conhecimento(t) : [] };
     }, true) : { atuais: [] as FonteIA[], conhecimento: await chamar(() => p.conhecimento(t), true) };
-    if (!Array.isArray(lidas.atuais) || !Array.isArray(lidas.conhecimento) || lidas.atuais.length + lidas.conhecimento.length > 50) return apoio("FONTE_INVALIDA");
+    // Na retomada a resposta do consultor basta: uma consulta fora do ar não barra a resposta.
+    const lidas = retomada ? await ler().catch(() => ({ atuais: [] as FonteIA[], conhecimento: [] as FonteIA[] })) : await ler();
+    const deApoio = p.apoio ? await p.apoio(t) : [];
+    if (!Array.isArray(lidas.atuais) || !Array.isArray(lidas.conhecimento) || !Array.isArray(deApoio) || lidas.atuais.length + lidas.conhecimento.length + deApoio.length > 50) return apoio("FONTE_INVALIDA");
     // Composição e orientação estáticas podem vir do conhecimento aprovado.
     // Preço, estoque, frete, agenda e pedido exigem a fonte atual da ferramenta.
+    // A resposta do consultor a esta conversa é a exceção: foi dada para ela, há pouco.
     fontes = [...lidas.atuais.filter(f => fonteVigente(f, t, agora()) && f.origem === "ferramenta"),
-      ...lidas.conhecimento.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento" && (!ferramenta || !CONTEUDO_COMERCIAL_MUTAVEL.test(f.conteudo)))];
+      ...lidas.conhecimento.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento" && (!ferramenta || !CONTEUDO_COMERCIAL_MUTAVEL.test(f.conteudo))),
+      ...deApoio.filter(f => fonteVigente(f, t, agora()) && f.origem === "apoio")];
     if (!fontes.length) return apoio("SEM_FONTE_VIGENTE");
     const identidades = new Set(fontes.map(f => f.id));
     if (identidades.size !== fontes.length || fontes.some(f => f.chave && fontes.some(g => g !== f && g.chave === f.chave && g.valor !== f.valor))) return apoio("FONTES_CONFLITANTES", fontes);

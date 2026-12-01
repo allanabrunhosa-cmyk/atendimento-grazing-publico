@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { ServicoDuvidas, type AtorDuvidas } from '../../../src/lib/atendimento/duvidas-aprendizagem';
 import { validarConfiguracaoChamados, type ConfiguracaoChamados } from '../../../src/lib/atendimento/operacao-chamado-humano';
+import { validarEntradaDuvidas, type EntradaDuvidas } from '../../../src/lib/atendimento/operacao-duvida-consultor';
 import { criarExtensaoAgenteOperacional } from '../../../src/lib/atendimento/operacao-agente-http';
 import { validarCondicoesEntrega, type ServicoAgenteOperacional } from '../../../src/lib/atendimento/operacao-agente';
 import { estadoVenda, ORIENTACAO_COLETA_CORPORATIVA, pedidoOrcamento, type MotivoVendaEquipe } from '../../../src/lib/atendimento/encaminhamento-venda';
@@ -193,6 +194,12 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   // Dois chamados fictícios nas primeiras conversas com a Donatella; somem quando alguém assume.
   const inicioChamados = agora().getTime();
   const chamadosAbertos = () => conversas.filter(c => c.estado === 'ia').slice(0, 2).map((c, i) => ({ id: '00000000-0000-4000-a000-00000000000' + (i + 1), conversaId: c.id, nome: c.nome, equipe: i === 0 ? 'comercial' as const : 'suporte' as const, motivo: i === 0 ? 'PEDIDO_CORPORATIVO' : 'SEM_FONTE_VIGENTE', resumo: i === 0 ? 'Pedido corporativo: “Preciso de um café da manhã para 40 pessoas na empresa dia 12”' : 'Dúvida sem resposta: “O pedido que chegou hoje veio sem os talheres, como resolvo?”', abertoEm: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString(), avisos: [{ etapa: 'aviso' as const, destino: i === 0 ? 'comercial' as const : 'suporte' as const, estado: 'enfileirado' as const, em: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString() }] }));
+  // Dúvidas ao consultor: celular e template fictícios; uma dúvida de exemplo espera a resposta.
+  let duvidasCfg: EntradaDuvidas = { habilitado: false, telefone: '', modeloNome: '', esperaMin: 10, diretoEquipe: ['revisao'] }, versaoDuvidas = 0, nomeDelegado: string | null = null;
+  const modelosDuvida = [{ nome: 'chamado_donatella', categoria: 'UTILITY', variaveis: 3 }, { nome: 'duvida_donatella', categoria: 'UTILITY', variaveis: 3 }];
+  // Os dados fictícios têm uma conversa só com a Donatella (já com o chamado de exemplo):
+  // a dúvida de exemplo usa outra conversa aberta, só para mostrar a faixa.
+  const duvidasAbertas = () => conversas.filter(c => c.estado !== 'encerrada' && c.estado !== 'ia').slice(0, 1).map(c => ({ id: '00000000-0000-4000-a000-0000000000d1', conversaId: c.id, nome: c.nome, resumo: 'Não achei essa informação na base: “Vocês fazem tábua sem lactose?”', criadaEm: new Date(inicioChamados - 3 * 60000).toISOString(), equipeEm: new Date(inicioChamados + duvidasCfg.esperaMin * 60000 - 3 * 60000).toISOString(), estado: 'enviada' as const }));
   const agente = {
     duvidas: () => duvidas,
     async estado() { return estadoAgente(); },
@@ -231,7 +238,12 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       return { configuracao: structuredClone(chamadosCfg), versao: versaoChamados, pronto: !pendencias.length, pendencias, modelos: modelosChamado, abertos: chamadosAbertos().length, avisos24h: 0, ultimoAvisoEm: null, ativo: true };
     },
     async configurarChamados(_i: IdentidadeOperacao, p: { conteudo: ConfiguracaoChamados; versao: number }) { conferir(versaoChamados, p.versao); validarConfiguracaoChamados(p.conteudo); if (p.conteudo.modeloNome && !modelosChamado.some(m => m.nome === p.conteudo.modeloNome)) falha('OPERACAO_CHAMADOS_MODELO_INVALIDO'); chamadosCfg = structuredClone(p.conteudo); return { versao: ++versaoChamados }; },
-    async chamadosAbertos() { return { chamados: chamadosAbertos() }; },
+    async chamadosAbertos() { return { chamados: chamadosAbertos(), duvidas: duvidasAbertas() }; },
+    async duvidasConsultor() {
+      const pendencias = [...(!duvidasCfg.telefone ? ['Informe o seu celular.'] : []), ...(!duvidasCfg.modeloNome ? ['Escolha o template da pergunta.'] : [])];
+      return { configuracao: structuredClone(duvidasCfg), respondeEmNomeDe: nomeDelegado, versao: versaoDuvidas, pronto: !pendencias.length, pendencias, modelos: modelosDuvida, abertas: duvidasAbertas().length, respondidas7d: 0, guardadas7d: 0, equipe7d: 0, ativo: true };
+    },
+    async configurarDuvidasConsultor(i: IdentidadeOperacao, p: { conteudo: EntradaDuvidas; versao: number }) { conferir(versaoDuvidas, p.versao); validarEntradaDuvidas(p.conteudo); if (p.conteudo.modeloNome && !modelosDuvida.some(m => m.nome === p.conteudo.modeloNome)) falha('OPERACAO_DUVIDAS_MODELO_INVALIDO'); duvidasCfg = structuredClone(p.conteudo); nomeDelegado = i.nome; return { versao: ++versaoDuvidas }; },
     async configurarEntrega(_i: IdentidadeOperacao, p: { texto: string; aprovada: boolean; versao: number }) { validarCondicoesEntrega(p); conferir(versaoEntrega, p.versao); entrega = { texto: p.texto.trim(), aprovada: p.aprovada }; return { versao: ++versaoEntrega }; },
   };
   const extensao = criarExtensaoAgenteOperacional(agente as unknown as ServicoAgenteOperacional, EMPRESA_FICTICIA);

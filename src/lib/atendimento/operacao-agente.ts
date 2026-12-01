@@ -7,7 +7,7 @@ import { criarRepositorioDuvidasPg } from './repositorio-duvidas-pg';
 import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA } from './ia-orquestrador';
 import { criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
-import { RepositorioAgentePg, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
+import { RepositorioAgentePg, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
 import { criarFerramentasWoo, criarLeituraFerramentas, criarVozDireta, type CredenciaisVoz, type CredenciaisWoo } from './operacao-ferramentas';
 import type { RepositorioOperacaoPg } from './operacao-repositorio-pg';
 import type { IdentidadeOperacao,AcaoOperacao } from './operacao-tipos';
@@ -19,6 +19,7 @@ import {configuracaoAgenteParaCorte} from './operacao-agente-corte';
 import {processarAlertaApoio,registrarAlertaApoioTx,validarEnvioAlertaApoioTx,observarAlertaApoioTx} from './operacao-alerta-apoio';
 import {abrirChamadoTx,configuracaoChamadosTx,listarChamadosAbertosTx,observarChamadosTx,processarChamados,validarConfiguracaoChamados,validarEnvioChamadoTx,variaveisAvisoChamado,CHAVE_CONFIGURACAO_CHAMADOS,type ConfiguracaoChamados} from './operacao-chamado-humano';
 import {estadoPainel,controlarAgente,testarAgente,reconciliarAgente,type PedidoReconciliacaoAgente} from './operacao-agente-painel';
+import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidadeDelegada,listarDuvidasAbertasTx,observarDuvidasTx,processarDuvidas,registrarDuvidaTx,retomadaSemRespostaTx,validarEntradaDuvidas,validarEnvioDuvidaTx,variaveisPerguntaDuvida,VALIDADE_CONHECIMENTO_CONSULTOR_MS,type EntradaDuvidas} from './operacao-duvida-consultor';
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
 import type {ServicoComercialOperacao} from './operacao-comercial';
@@ -134,7 +135,42 @@ export class ServicoAgenteOperacional {
    });
   });
  }
- async chamadosAbertos(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'consultar');return {chamados:await listarChamadosAbertosTx(tx,this.d.configuracao.empresaId)};});}
+ async chamadosAbertos(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'consultar');return {chamados:await listarChamadosAbertosTx(tx,this.d.configuracao.empresaId),duvidas:await listarDuvidasAbertasTx(tx,this.d.configuracao.empresaId)};});}
+ /** Cartão "Perguntar a mim antes da equipe": estado, templates compatíveis e o que falta. */
+ async duvidasConsultor(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'ia.visualizar');return {...await observarDuvidasTx(tx,this.d.configuracao.empresaId),ativo:this.d.configuracao.chamadosHumanoHabilitados===true};});}
+ /** Salva a configuração e registra quem salvou: o celular passa a responder em nome
+  * dessa pessoa, com a permissão conferida no HUB a cada ação. */
+ async configurarDuvidasConsultor(i:IdentidadeOperacao,p:{conteudo:EntradaDuvidas;versao:number;idempotencia:string}){
+  validarEntradaDuvidas(p.conteudo);
+  return this.d.operacao.transacao(async tx=>{
+   await this.d.operacao.exigir(tx,i,'ia.editar');return this.d.operacao.comando(tx,i,p.idempotencia,p,async()=>{
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('config:duvidas_consultor',0))");
+    const atual=await configuracaoDuvidasTx(tx);if(atual.versao!==p.versao)throw Error('OPERACAO_CONFLITO');
+    if(p.conteudo.modeloNome){const m=(await tx.query<{componentes:unknown}>("SELECT componentes FROM atendimento_operacao.modelo WHERE nome=$1 AND estado='APPROVED'",[p.conteudo.modeloNome])).rows;if(m.length!==1||variaveisPerguntaDuvida(m[0].componentes,{cliente:'',pergunta:'',motivo:''})===null)throw Error('OPERACAO_DUVIDAS_MODELO_INVALIDO');}
+    if(p.conteudo.habilitado&&(i.tipo==='ia'||i.tipo==='automacao'||!await this.d.operacao.autorizar(i,'duvidas.adicionar',tx)))throw Error('OPERACAO_DUVIDAS_SEM_PERMISSAO');
+    const conteudo={...p.conteudo,delegacao:{usuarioId:i.id,nome:i.nome.slice(0,200),perfilId:i.perfilId,sessaoVersao:i.sessaoVersao}};
+    const r=await tx.query("INSERT INTO atendimento_operacao.configuracao(chave,conteudo) VALUES($1,$2::jsonb) ON CONFLICT(chave) DO UPDATE SET conteudo=excluded.conteudo,versao=atendimento_operacao.configuracao.versao+1,atualizada_em=now() RETURNING versao",[CHAVE_CONFIGURACAO_DUVIDAS,JSON.stringify(conteudo)]);
+    await this.d.operacao.auditar(tx,i,CHAVE_CONFIGURACAO_DUVIDAS,'configurar_duvidas_consultor',Number(r.rows[0].versao));return {versao:Number(r.rows[0].versao)};
+   });
+  });
+ }
+ /** Uma ação por rodada nas dúvidas ao consultor. Gravar a resposta no caso e o
+  * conhecimento usa a identidade de quem delegou; a retomada usa a da Donatella. */
+ private processarDuvidas(){
+  const empresaId=this.d.configuracao.empresaId;
+  return processarDuvidas({repo:this.d.operacao,i:IDENTIDADE_AGENTE,empresaId,
+   registrarResposta:async d=>{const pessoa=identidadeDelegada(d.delegacao);await this.duvidas(pessoa).receberRespostaConsultor(atorDuvidas(pessoa,empresaId),{casoId:d.casoId,mensagemId:d.mensagemId,texto:d.texto});},
+   guardarConhecimento:async d=>{
+    const pessoa=identidadeDelegada(d.delegacao),servico=this.duvidas(pessoa),ator=atorDuvidas(pessoa,empresaId),agora=Date.now();
+    try{
+     const c=await servico.sugerirConhecimento(ator,{casoId:d.casoId,pergunta:d.pergunta,resposta:d.resposta,categoria:d.categoria,escopo:'oficial',condicoes:'',vigenteDe:new Date(agora).toISOString(),vigenteAte:new Date(agora+VALIDADE_CONHECIMENTO_CONSULTOR_MS).toISOString(),conflitos:[],responsavelId:pessoa.id});
+     if(c.versoes.at(-1)?.estado==='pendente')await servico.revisarConhecimento(ator,{id:c.id,revisao:c.revisao,decisao:'aprovar',motivo:'Aprovado pelo consultor pelo WhatsApp.',minimizacaoRevisada:true,conflitosResolvidos:true});
+     return {ok:true,candidatoId:c.id};
+    }catch(e){const m=e instanceof Error?e.message:'';return {ok:false,motivo:m==='DUVIDAS_ACESSO_NEGADO'?'seu usuário não tem permissão para guardar conhecimento no painel':m==='CONHECIMENTO_DADOS_PESSOAIS'?'o texto tem dados pessoais':m==='CONHECIMENTO_GENERALIZACAO_RECUSADA'?'esse tipo de informação não pode virar regra geral':'não deu para gravar agora; tente pela tela Conhecimento'};}
+   },
+   retomar:(tx,d)=>retomarTarefaTx(tx,d)});
+ }
+ private async apoio(t:TarefaIA):Promise<FonteIA[]>{return this.d.operacao.transacao(tx=>fontesApoioTx(tx,t)).catch(()=>[]);}
  /** Condições de entrega que a ferramenta delivery_conditions entrega à agente.
   * Só valem com entregaAprovada; a habilidade Entrega é ligada à parte. */
  async entrega(i:IdentidadeOperacao){
@@ -374,6 +410,7 @@ export class ServicoAgenteOperacional {
    const origemAlerta=(await this.d.operacao.pool.query<{tarefa:TarefaIA}>('SELECT t.tarefa FROM atendimento_operacao.alerta_apoio a JOIN atendimento_operacao.agente_tarefa t ON t.id=a.tarefa_id WHERE a.intencao_id=$1 AND a.empresa_id=$2',[p.id,this.d.configuracao.empresaId])).rows[0];
    if(origemAlerta&&!await this.repositorio.configuracaoVigente(origemAlerta.tarefa,atual.versao))return false;
    const alerta=await this.d.operacao.transacao(tx=>validarEnvioAlertaApoioTx(tx,p,this.d.configuracao.empresaId));if(alerta!==null)return alerta;
+   const duvida=await this.d.operacao.transacao(tx=>validarEnvioDuvidaTx(tx,p,this.d.configuracao.empresaId));if(duvida!==null)return duvida&&this.d.configuracao.chamadosHumanoHabilitados===true;
    const chamado=await this.d.operacao.transacao(tx=>validarEnvioChamadoTx(tx,p,this.d.configuracao.empresaId));if(chamado!==null)return chamado&&this.d.configuracao.chamadosHumanoHabilitados===true;
    const followup=await this.d.operacao.transacao(tx=>validarEnvioFollowupTx(tx,p));
    if(followup!==null){if(!followup)return false;const fonte=(await this.d.operacao.pool.query<{tarefa:TarefaIA;hash:string}>("SELECT a.tarefa,a.hash FROM atendimento_operacao.timer t JOIN atendimento_operacao.agente_tarefa a ON a.id=(t.conteudo->>'tarefaId')::uuid WHERE t.intencao_id=$1",[p.id])).rows[0];return !!fonte&&hashTarefaAgente(fonte.tarefa)===fonte.hash&&await this.autorizado(fonte.tarefa)&&contextoAtualIA(fonte.tarefa,await this.repositorio.contexto(fonte.tarefa))&&!(await this.horario(fonte.tarefa)).politica;}
@@ -383,9 +420,13 @@ export class ServicoAgenteOperacional {
    if(a.decisao.motivo==='FORA_HORARIO')return horario.politica?.resposta===a.decisao.texto;
    if(horario.politica)return false;
    const porTema:Partial<Record<TarefaIA['tema'],FerramentaIA>>={produto:'search_products',preco:'search_products',estoque:'search_products',pedido:'get_order',frete:'delivery_conditions',agenda:'available_slots'};
-   const tool=porTema[a.tarefa.tema];if(!skillPermiteAgente(atual.skills,a.tarefa.tema,tool??'consultar_conhecimento')&&!(a.tarefa.tema==='produto'&&skillPermiteAgente(atual.skills,'produto','consultar_conhecimento')))return false;
-   const fontes=tool?await this.ferramentas()(tool,a.tarefa,AbortSignal.timeout(10000)):await this.conhecimento(a.tarefa);
-   if(a.tarefa.tema==='produto')fontes.push(...await this.conhecimento(a.tarefa));
+   // A resposta do consultor a esta conversa vale mesmo com a habilidade do tema desligada.
+   const apoio=await this.apoio(a.tarefa),usaApoio=a.decisao.fontes.some(r=>apoio.some(f=>f.id===r.id&&f.versao===r.versao));
+   const tool=porTema[a.tarefa.tema];if(!usaApoio&&!skillPermiteAgente(atual.skills,a.tarefa.tema,tool??'consultar_conhecimento')&&!(a.tarefa.tema==='produto'&&skillPermiteAgente(atual.skills,'produto','consultar_conhecimento')))return false;
+   // Com a resposta do consultor, uma ferramenta fora do ar não barra a resposta: ela se apoia nele.
+   const ler=async()=>{const f=tool?await this.ferramentas()(tool,a.tarefa,AbortSignal.timeout(10000)):await this.conhecimento(a.tarefa);if(a.tarefa.tema==='produto')f.push(...await this.conhecimento(a.tarefa));return f;};
+   const fontes=usaApoio?await ler().catch(()=>[] as FonteIA[]):await ler();
+   fontes.push(...apoio);
    const escolhidas=a.decisao.fontes.map(r=>fontes.find(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));
    const confirmadas=escolhidas.filter((f):f is FonteIA=>!!f);
    const textoValido=a.decisao.motivo===MOTIVO_RESPOSTA_REDIGIDA?validarTextoRedigidoIA(a.decisao.texto,confirmadas,pessoasInformadas([...(await this.repositorio.contextoRecente(a.tarefa)).filter(m=>m.autor==='cliente').map(m=>m.texto),a.tarefa.pergunta])):comporTextoAgente([confirmadas.map(f=>f.conteudo).join('\n')],atual.tom)===a.decisao.texto;
@@ -398,7 +439,9 @@ export class ServicoAgenteOperacional {
   if(cfg.configuracao.modo==='automatico'&&!this.d.configuracao.autoridadeAutomatica)return {estado:'autoridade_automatica_desarmada'} as const;
   let bloqueioAlerta:{estado:'alerta_bloqueado';codigo:string}|undefined;
   if(this.d.configuracao.chamadosHumanoHabilitados===true&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica&&this.configuracaoAutorizada(cfg.configuracao)){
-   // Um aviso de plantão por rodada. Falha aqui não pode parar o atendimento da Donatella.
+   // Uma ação por rodada nas dúvidas ao consultor e um aviso de plantão. Falha aqui não pode parar o atendimento da Donatella.
+   try{const duvida=await this.processarDuvidas();if(duvida.estado!=='sem_duvida'&&duvida.estado!=='duvidas_desarmadas')return duvida;}
+   catch{await this.repositorio.evento(null,'DUVIDA_CONSULTOR_FALHOU').catch(()=>undefined);}
    try{const chamado=await processarChamados(this.d.operacao,IDENTIDADE_AGENTE,this.d.configuracao.empresaId);if(chamado.estado==='chamado_aviso_enfileirado'||chamado.estado==='chamado_aviso_sem_destino')return chamado;}
    catch{await this.repositorio.evento(null,'CHAMADO_AVISO_FALHOU').catch(()=>undefined);}
   }
@@ -434,11 +477,12 @@ export class ServicoAgenteOperacional {
    const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{repositorio:this.repositorio,respostaRedigida:true,cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),
+    apoio:p=>this.apoio(p),
     contextoRecente:p=>this.repositorio.contextoRecente(p),imagem:async()=>preparado.imagem,
     ferramenta:async(n,p,s)=>{if(!skillPermiteAgente(cfg.skills,p.tema,n))return [];const f=await leitura(n,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     provedor:async(p,s)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return provedor(p,s);},
     revalidarFontes:async(p,refs)=>{
-     const fontes=(['procedimento','produto'].includes(p.tema)?[...await this.conhecimento(p),...fontesFerramenta.values()]:[...fontesFerramenta.values()]);return refs.every(r=>fontes.some(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));
+     const fontes=[...(['procedimento','produto'].includes(p.tema)?[...await this.conhecimento(p),...fontesFerramenta.values()]:[...fontesFerramenta.values()]),...await this.apoio(p)];return refs.every(r=>fontes.some(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));
     },
     solicitarApoio:async(p,motivo,fontes)=>{const caso=await this.duvidas(IDENTIDADE_AGENTE).solicitarApoio(atorDuvidas(IDENTIDADE_AGENTE,p.empresaId),{
      empresaId:p.empresaId,conversaId:p.conversaId,versaoConversa:p.versao,mensagemOrigemId:p.mensagemOrigemId,pergunta:p.pergunta.slice(0,2000),contextoFactual:`Tema: ${p.tema}. Motivo: ${motivo}. Contexto disponível no histórico da conversa.`,dadosNecessarios:'Resposta humana conferida para este atendimento.',fontes,motivo:siglaMotivo(motivo),equipeId:cfg.configuracao.equipeApoio,prioridade:financeiro.test(p.pergunta)?'alta':'normal',expiraEm:new Date(Date.now()+86400000).toISOString(),exigirRevisao:true,
@@ -447,11 +491,16 @@ export class ServicoAgenteOperacional {
       const atual=(await tx.query("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];
       if(Number(atual?.versao)===cfg.versao&&atual.conteudo?.modo==='automatico'&&atual.conteudo.autoridadeAutomatica)await registrarAlertaApoioTx(tx,p,caso.id);
      });
-     // O chamado acompanha o caso, mas uma falha ao abri-lo não desfaz o caso nem a espera pela equipe.
-     if(this.d.configuracao.chamadosHumanoHabilitados===true&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica)await this.d.operacao.transacao(async tx=>{
-      const atual=(await tx.query("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];
-      if(Number(atual?.versao)===cfg.versao&&atual.conteudo?.modo==='automatico'&&atual.conteudo.autoridadeAutomatica&&await abrirChamadoTx(tx,p,caso.id,motivo))await this.d.operacao.notificarChat(tx);
-     }).catch(()=>this.repositorio.evento(p.id,'CHAMADO_NAO_ABERTO').catch(()=>undefined));
+     // Primeiro a dúvida ao consultor, quando ligada e o motivo não vai direto à equipe;
+     // senão, o chamado. Uma falha ao abrir não desfaz o caso nem a espera pela equipe.
+     if(this.d.configuracao.chamadosHumanoHabilitados===true&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica){
+      const vigente=async(tx:PoolClient)=>{const atual=(await tx.query("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];return Number(atual?.versao)===cfg.versao&&atual.conteudo?.modo==='automatico'&&atual.conteudo.autoridadeAutomatica===true;};
+      const comDuvida=p.retomada?false:await this.d.operacao.transacao(async tx=>{if(!await vigente(tx))return false;const d=await registrarDuvidaTx(tx,p,caso.id,motivo);if(d?.nova)await this.d.operacao.notificarChat(tx);return !!d;}).catch(async()=>{await this.repositorio.evento(p.id,'DUVIDA_NAO_REGISTRADA').catch(()=>undefined);return false;});
+      if(!comDuvida)await this.d.operacao.transacao(async tx=>{
+       // Na retomada, o consultor já respondeu: sem nova pergunta, o chamado abre direto.
+       if(await vigente(tx)&&await(p.retomada?retomadaSemRespostaTx(tx,p,caso.id,motivo):abrirChamadoTx(tx,p,caso.id,motivo)))await this.d.operacao.notificarChat(tx);
+      }).catch(()=>this.repositorio.evento(p.id,'CHAMADO_NAO_ABERTO').catch(()=>undefined));
+     }
      return caso;},
    });
    if(decisao.estado==='rascunho'&&decisao.texto&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica) {
