@@ -3,6 +3,7 @@ vi.mock('server-only', () => ({}));
 import { configuracaoDuvidasPronta, identidadeDelegada, interpretarRespostaConsultor, lerConfiguracaoDuvidas, propostaConhecimento, rotuloFaltouDuvida, TEXTOS_CONSULTOR, vaiDiretoEquipe, validarEntradaDuvidas, variaveisPerguntaDuvida, CONFIGURACAO_DUVIDAS_PADRAO } from '../../src/lib/atendimento/operacao-duvida-consultor';
 import { orquestrarIA, type DecisaoIA, type FonteIA, type LimitesIA, type PortasIA, type TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
 import { problemasDuvidasConsultor } from '../../apps/atendimento-chat-consulta/DuvidasConsultor';
+import { mesmoTelefone, telefoneCanonico, variantesTelefone } from '../../src/lib/atendimento/operacao-chamado-humano';
 import { situacaoDuvida } from '../../apps/atendimento-chat-consulta/ChamadosDonatella';
 
 const corpo = (texto: string, exemplo?: string[]) => [{ type: 'BODY', text: texto, ...(exemplo ? { example: { body_text: [exemplo] } } : {}) }];
@@ -42,6 +43,27 @@ describe('configuração das dúvidas ao consultor', () => {
     expect(problemasDuvidasConsultor({ ...entrada, telefone: '(11) 90000-000' })[0]).toContain('número incompleto');
     expect(problemasDuvidasConsultor({ ...entrada, telefone: '', modeloNome: '' })).toEqual(['Seu celular: obrigatório para ligar as perguntas.', 'Escolha o template da pergunta para ligar.']);
     expect(problemasDuvidasConsultor({ ...entrada, habilitado: false, telefone: '', modeloNome: '' })).toEqual([]);
+  });
+});
+
+describe('celular com e sem o nono dígito', () => {
+  it('o WhatsApp manda o celular antigo sem o 9: os dois números são o mesmo', () => {
+    expect(telefoneCanonico('5551980000301')).toBe('555180000301');
+    expect(telefoneCanonico('555180000301')).toBe('555180000301');
+    expect(mesmoTelefone('5551980000301', '555180000301')).toBe(true);
+    expect(mesmoTelefone('555180000301', '5551980000301')).toBe(true);
+    expect(mesmoTelefone('5551980000301', '5551980000302')).toBe(false);
+    expect(mesmoTelefone('', '')).toBe(false);
+  });
+  it('fixo e número estrangeiro ficam como estão', () => {
+    expect(telefoneCanonico('551132000000')).toBe('551132000000');
+    expect(variantesTelefone('551132000000')).toEqual(['551132000000']);
+    expect(variantesTelefone('14155550123')).toEqual(['14155550123']);
+    expect(mesmoTelefone('551132000000', '5511932000000')).toBe(false);
+  });
+  it('as grafias de um celular são as duas, de qualquer lado que se comece', () => {
+    expect(variantesTelefone('5551980000301')).toEqual(['5551980000301', '555180000301']);
+    expect(variantesTelefone('555180000301')).toEqual(['555180000301', '5551980000301']);
   });
 });
 
