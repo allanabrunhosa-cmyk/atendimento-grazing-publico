@@ -21,7 +21,7 @@ export type CampoVariavelWoo='billing.first_name'|'id';
  * `headerCompartilhado`: nas importadas (true), o {{1}} do cabeçalho repete o {{1}}
  * do texto. Nas do painel (false), cada variável tem o seu campo, na ordem do
  * template: cabeçalho primeiro, depois o texto. */
-export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:boolean;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje_ou_futura'|'hoje';estadosMantidos?:string[]};
+export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:boolean;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje';pagamentoRecente?:true;estadosMantidos?:string[]};
 export type PedidoWoo={id:string;status:string;primeiroNome:string;telefone:string|null;modificadoEm:string|null;original:Objeto};
 /** `apenasRegrasPainel` ignora regras importadas e `crmHabilitado:false` não agenda
  * mudanças de etapa. O escopo de chat humano liga só as notificações do painel. */
@@ -39,20 +39,21 @@ export function normalizarRegraWoo(v:unknown,modeloId:string):RegraAutomacaoWoo{
  if(!paga&&!retirada)throw Error('WOO_REGRA_FORA_ESCOPO');
  return {id:v.id,ativa:v.active,modeloId,modeloOrigemId:cfg.template_id,topic:'order.updated',logica:filters.logic as 'AND'|'OR',estados,delayMinutos:v.delay_minutes as 0|1440,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:campos,headerCompartilhado:true};
 }
-/** Pago Online (processing) ou Pago Manual (completed) avisa o recebimento.
+/** Pago Online (processing) ou Pago Manual (completed) avisa o recebimento, para
+ * qualquer data de entrega. `pagamentoRecente`: ver bloqueioPagamentoWoo.
  * Retirado (retirado-entrega) avisa a saída só de pedido com entrega no dia.
  * `estadosMantidos`: o aviso de pago segue válido quando o pedido avança para
  * Impresso, Pronto ou Retirado; cancelado, estornado ou negado cancelam o envio. */
-type DefinicaoRegraPedidoWoo={id:string;estados:readonly string[];logica:'AND'|'OR';metodoEntrega?:'delivery';janelaEntrega:'hoje_ou_futura'|'hoje';estadosMantidos?:readonly string[]};
+type DefinicaoRegraPedidoWoo={id:string;estados:readonly string[];logica:'AND'|'OR';metodoEntrega?:'delivery';janelaEntrega?:'hoje';pagamentoRecente?:true;estadosMantidos?:readonly string[]};
 export const REGRAS_PEDIDO_WOO={
- pedido_pago:{id:'7a1c0001-5e2b-4c10-9a00-000000000001',estados:['processing','completed'],logica:'OR',janelaEntrega:'hoje_ou_futura',estadosMantidos:['processing','completed','em-producao','pedido-pronto','retirado-entrega']},
+ pedido_pago:{id:'7a1c0001-5e2b-4c10-9a00-000000000001',estados:['processing','completed'],logica:'OR',pagamentoRecente:true,estadosMantidos:['processing','completed','em-producao','pedido-pronto','retirado-entrega']},
  saiu_entrega:{id:'7a1c0002-5e2b-4c10-9a00-000000000002',estados:['retirado-entrega'],logica:'AND',metodoEntrega:'delivery',janelaEntrega:'hoje'},
 } as const satisfies Record<TipoRegraPedidoWoo,DefinicaoRegraPedidoWoo>;
 export const TIPOS_REGRA_PEDIDO_WOO=Object.keys(REGRAS_PEDIDO_WOO) as TipoRegraPedidoWoo[];
 export const CAMPOS_VARIAVEL_WOO:readonly CampoVariavelWoo[]=['billing.first_name','id'];
 export function montarRegraPedidoWoo(tipo:TipoRegraPedidoWoo,p:{ativa:boolean;modeloId:string;camposVariaveis:CampoVariavelWoo[]}):RegraAutomacaoWoo{
  const d:DefinicaoRegraPedidoWoo=REGRAS_PEDIDO_WOO[tipo];
- return {id:d.id,ativa:p.ativa,modeloId:p.modeloId,modeloOrigemId:p.modeloId,topic:'order.updated',logica:d.logica,estados:[...d.estados],delayMinutos:0,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:[...p.camposVariaveis],headerCompartilhado:false,tipo,...d.metodoEntrega?{metodoEntrega:d.metodoEntrega}:{},janelaEntrega:d.janelaEntrega,...d.estadosMantidos?{estadosMantidos:[...d.estadosMantidos]}:{}};
+ return {id:d.id,ativa:p.ativa,modeloId:p.modeloId,modeloOrigemId:p.modeloId,topic:'order.updated',logica:d.logica,estados:[...d.estados],delayMinutos:0,cooldownHoras:0,cancelIfChanged:true,phoneField:'billing.phone',camposVariaveis:[...p.camposVariaveis],headerCompartilhado:false,tipo,...d.metodoEntrega?{metodoEntrega:d.metodoEntrega}:{},...d.janelaEntrega?{janelaEntrega:d.janelaEntrega}:{},...d.pagamentoRecente?{pagamentoRecente:true as const}:{},...d.estadosMantidos?{estadosMantidos:[...d.estadosMantidos]}:{}};
 }
 /** Só aceita a regra do painel que bate exatamente com a definição do tipo. */
 export function tipoRegraPainelWoo(r:RegraAutomacaoWoo):TipoRegraPedidoWoo|null{
@@ -73,11 +74,18 @@ export function bloqueioEntregaWoo(r:RegraAutomacaoWoo,o:unknown,agora:Date):str
  if(!objeto(o))return 'PEDIDO_SEM_DADOS';
  const {dia,metodo}=entregaPedidoWoo(o),hoje=diaSaoPauloWoo(agora);
  if(r.metodoEntrega&&metodo!==r.metodoEntrega)return metodo==='takeaway'?'RETIRADA_NA_LOJA':metodo===null?'METODO_ENTREGA_AUSENTE':'METODO_ENTREGA_DIFERENTE';
- if(r.janelaEntrega==='hoje')return dia===null?'DATA_ENTREGA_AUSENTE':dia===hoje?null:'FORA_DO_DIA_DA_ENTREGA';
- if(dia!==null)return dia>=hoje?null:'ENTREGA_NO_PASSADO';
- // Sem data agendada, aceita só pedido criado hoje ou ontem (horário da loja).
- const criado=typeof o.date_created==='string'&&/^\d{4}-\d\d-\d\dT/.test(o.date_created)?o.date_created.slice(0,10):null;
- return criado!==null&&criado>=diaSaoPauloWoo(new Date(agora.getTime()-86400000))?null:'PEDIDO_ANTIGO';
+ return r.janelaEntrega!=='hoje'?null:dia===null?'DATA_ENTREGA_AUSENTE':dia===hoje?null:'FORA_DO_DIA_DA_ENTREGA';
+}
+/** Pedido recebido vale para qualquer data de entrega. Quando o atendimento ainda não
+ * conhecia o pedido, não viu a entrada no status pago: só avisa se o pagamento
+ * (date_paid, senão date_created) é de hoje ou ontem no horário da loja. Assim um
+ * pedido pago há dias, editado agora, não recebe aviso atrasado. */
+export function bloqueioPagamentoWoo(r:RegraAutomacaoWoo,o:unknown,agora:Date,statusAnteriorConhecido:boolean):string|null{
+ if(r.pagamentoRecente!==true||statusAnteriorConhecido)return null;
+ if(!objeto(o))return 'PEDIDO_SEM_DADOS';
+ const dia=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)?v.slice(0,10):null;
+ const pago=dia(o.date_paid)??dia(o.date_created);
+ return pago!==null&&pago>=diaSaoPauloWoo(new Date(agora.getTime()-86400000))?null:'PAGAMENTO_ANTIGO';
 }
 export function assinaturaAlvoWoo(r:RegraAutomacaoWoo){return r.estados.map(s=>'status='+s).sort().join('&');}
 export function correspondeTransicaoWoo(r:RegraAutomacaoWoo,atual:string,anterior:string|null){const resultados=r.estados.map(s=>atual===s&&anterior!==s);return r.logica==='OR'?resultados.some(Boolean):resultados.every(Boolean);}
@@ -139,9 +147,9 @@ export class ServicoAutomacoesWoo{
    for(const linha of regras){const r=linha.conteudo;if(linha.hash!==hashWoo(r))throw Error('WOO_REGRA_DIVERGENTE');
     if(!estadoAlvoAindaValidoWoo(r,p.status))await this.cancelarPedidoTx(tx,p.id,r.id,'STATUS_ALTERADO');
     if(!r.ativa||!correspondeTransicaoWoo(r,p.status,anterior?.ultimo_status_processado??null))continue;
-    // Pedido fora da janela ou de retirada fica registrado como cancelado, com o motivo.
-    const bloqueio=bloqueioEntregaWoo(r,p.original,this.agora());
-    const ins=await tx.query('INSERT INTO atendimento_operacao.woo_execucao(id,empresa_id,regra_id,external_id,event_id,target_signature,regra_hash,payload,status_agendado,executar_em,estado,codigo) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12) ON CONFLICT(empresa_id,regra_id,external_id,target_signature) DO NOTHING',[randomUUID(),this.op.empresaId,r.id,p.id,eventId,assinaturaAlvoWoo(r),linha.hash,JSON.stringify(p.original),p.status,new Date(this.agora().getTime()+r.delayMinutos*60000).toISOString(),bloqueio?'cancelada':'pendente',bloqueio]);if(!bloqueio)agendadas+=ins.rowCount??0;
+    // Pedido fora da janela, de retirada ou pago há dias fica registrado como cancelado, com o motivo.
+    const bloqueio=bloqueioEntregaWoo(r,p.original,this.agora())??bloqueioPagamentoWoo(r,p.original,this.agora(),!!anterior?.ultimo_status_processado);
+    const ins=await tx.query('INSERT INTO atendimento_operacao.woo_execucao(id,empresa_id,regra_id,external_id,event_id,target_signature,regra_hash,payload,status_agendado,executar_em,proxima_tentativa,estado,codigo) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$10,$11,$12) ON CONFLICT(empresa_id,regra_id,external_id,target_signature) DO NOTHING',[randomUUID(),this.op.empresaId,r.id,p.id,eventId,assinaturaAlvoWoo(r),linha.hash,JSON.stringify(p.original),p.status,new Date(this.agora().getTime()+r.delayMinutos*60000).toISOString(),bloqueio?'cancelada':'pendente',bloqueio]);if(!bloqueio)agendadas+=ins.rowCount??0;
    }
    const agendadasCrm=cfg.crmHabilitado===false?0:await programarCrmWooTx(tx,{empresaId:this.op.empresaId,externalId:p.id,eventId,topic:h.topic,status:p.status,anterior:anterior?.ultimo_status_processado??null,payload:p.original,agora:this.agora()});
    return {estado:'preservado',agendadas,agendadasCrm} as const;

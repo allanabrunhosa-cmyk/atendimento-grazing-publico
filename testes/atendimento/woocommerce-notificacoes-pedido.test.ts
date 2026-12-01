@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
-import {montarRegraPedidoWoo,tipoRegraPainelWoo,estadoAlvoAindaValidoWoo,parametrosRegraWoo,analisarPedidoWoo,bloqueioEntregaWoo,entregaPedidoWoo,diaSaoPauloWoo,normalizarRegraWoo,hashWoo,REGRAS_PEDIDO_WOO,ServicoAutomacoesWoo,type ConfiguracaoAutomacoesWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
+import {montarRegraPedidoWoo,tipoRegraPainelWoo,estadoAlvoAindaValidoWoo,parametrosRegraWoo,analisarPedidoWoo,bloqueioEntregaWoo,bloqueioPagamentoWoo,entregaPedidoWoo,diaSaoPauloWoo,normalizarRegraWoo,hashWoo,REGRAS_PEDIDO_WOO,ServicoAutomacoesWoo,type ConfiguracaoAutomacoesWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
 import {ServicoPainelPedidosWoo,resumoModeloPedidoWoo} from '../../src/lib/atendimento/operacao-woocommerce-painel';
 import {validarEscopoChat,conferirEnvioChat,escritaChatPermitida,type CorteMinimoChat} from '../../src/lib/atendimento/operacao-chat-minimo';
 import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
@@ -8,19 +8,19 @@ import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-rep
 // 12h em São Paulo. A entrega do plugin é meia-noite UTC do dia agendado.
 const agora=new Date('2026-11-30T15:00:00Z');
 const dia=(iso:string)=>String(Date.parse(iso+'T00:00:00Z')/1000);
-const pedido=(p:{entrega?:string;metodo?:string;criado?:string}={})=>({id:4401,status:'retirado-entrega',billing:{first_name:'Pessoa fictícia',phone:'11999999001'},date_created:p.criado??'2026-11-30T09:00:00',meta_data:[...p.entrega?[{id:1,key:'exwfood_date_deli_unix',value:dia(p.entrega)}]:[],...p.metodo?[{id:2,key:'exwfood_order_method',value:p.metodo}]:[]]});
+const pedido=(p:{entrega?:string;metodo?:string;criado?:string;pago?:string}={})=>({id:4401,status:'retirado-entrega',billing:{first_name:'Pessoa fictícia',phone:'11999999001'},date_created:p.criado??'2026-11-30T09:00:00',...p.pago?{date_paid:p.pago}:{},meta_data:[...p.entrega?[{id:1,key:'exwfood_date_deli_unix',value:dia(p.entrega)}]:[],...p.metodo?[{id:2,key:'exwfood_order_method',value:p.metodo}]:[]]});
 const pago=montarRegraPedidoWoo('pedido_pago',{ativa:true,modeloId:'modelo-ficticio',camposVariaveis:['billing.first_name','id']});
 const saiu=montarRegraPedidoWoo('saiu_entrega',{ativa:true,modeloId:'modelo-ficticio',camposVariaveis:['id']});
 
 describe('regras de pedido montadas pelo painel',()=>{
  it('fixa estados, lógica, método e janela por tipo',()=>{
-  expect(pago).toMatchObject({id:REGRAS_PEDIDO_WOO.pedido_pago.id,estados:['processing','completed'],logica:'OR',delayMinutos:0,janelaEntrega:'hoje_ou_futura'});
-  expect(pago.metodoEntrega).toBeUndefined();
+  expect(pago).toMatchObject({id:REGRAS_PEDIDO_WOO.pedido_pago.id,estados:['processing','completed'],logica:'OR',delayMinutos:0,pagamentoRecente:true});
+  expect(pago.metodoEntrega).toBeUndefined();expect(pago.janelaEntrega).toBeUndefined();
   expect(saiu).toMatchObject({id:REGRAS_PEDIDO_WOO.saiu_entrega.id,estados:['retirado-entrega'],logica:'AND',metodoEntrega:'delivery',janelaEntrega:'hoje'});
  });
  it('aceita só a regra do painel idêntica à definição do tipo',()=>{
   expect(tipoRegraPainelWoo(pago)).toBe('pedido_pago');expect(tipoRegraPainelWoo(saiu)).toBe('saiu_entrega');
-  for(const alterada of [{...saiu,metodoEntrega:undefined},{...saiu,janelaEntrega:'hoje_ou_futura' as const},{...pago,estados:['processing']},{...pago,delayMinutos:1440 as const},{...pago,id:REGRAS_PEDIDO_WOO.saiu_entrega.id},{...saiu,tipo:'pedido_pago' as const}])expect(tipoRegraPainelWoo(alterada)).toBeNull();
+  for(const alterada of [{...saiu,metodoEntrega:undefined},{...saiu,janelaEntrega:undefined},{...pago,pagamentoRecente:undefined},{...pago,janelaEntrega:'hoje' as const},{...pago,estados:['processing']},{...pago,delayMinutos:1440 as const},{...pago,id:REGRAS_PEDIDO_WOO.saiu_entrega.id},{...saiu,tipo:'pedido_pago' as const}])expect(tipoRegraPainelWoo(alterada)).toBeNull();
  });
  it('aviso de pago segue válido enquanto o pedido avança e cai se for cancelado',()=>{
   for(const s of ['processing','completed','em-producao','pedido-pronto','retirado-entrega'])expect(estadoAlvoAindaValidoWoo(pago,s)).toBe(true);
@@ -59,10 +59,18 @@ describe('travas de data e método de entrega',()=>{
   expect(bloqueioEntregaWoo(saiu,pedido({metodo:'delivery'}),agora)).toBe('DATA_ENTREGA_AUSENTE');
   expect(bloqueioEntregaWoo(saiu,null,agora)).toBe('PEDIDO_SEM_DADOS');
  });
- it('pedido recebido aceita entrega e retirada de hoje em diante e recusa pedido antigo',()=>{
-  for(const p of [pedido({entrega:'2026-11-30',metodo:'delivery'}),pedido({entrega:'2026-12-20',metodo:'takeaway'}),pedido({criado:'2026-11-29T22:00:00'})])expect(bloqueioEntregaWoo(pago,p,agora)).toBeNull();
-  expect(bloqueioEntregaWoo(pago,pedido({entrega:'2026-11-29',metodo:'delivery'}),agora)).toBe('ENTREGA_NO_PASSADO');
-  expect(bloqueioEntregaWoo(pago,pedido({criado:'2026-11-20T10:00:00'}),agora)).toBe('PEDIDO_ANTIGO');
+ it('pedido recebido não olha a data da entrega',()=>{
+  for(const p of [pedido({entrega:'2026-11-30',metodo:'delivery'}),pedido({entrega:'2026-12-20',metodo:'takeaway'}),pedido({entrega:'2026-11-20',metodo:'delivery'}),pedido({criado:'2026-11-20T10:00:00'}),pedido()])expect(bloqueioEntregaWoo(pago,p,agora)).toBeNull();
+ });
+ it('com o status anterior conhecido, pedido recebido dispara qualquer que seja a data',()=>{
+  expect(bloqueioPagamentoWoo(pago,pedido({criado:'2026-11-01T10:00:00',pago:'2026-11-02T10:00:00',entrega:'2026-11-03'}),agora,true)).toBeNull();
+  expect(bloqueioPagamentoWoo(saiu,pedido({criado:'2026-11-01T10:00:00'}),agora,false)).toBeNull();
+ });
+ it('pedido visto pela primeira vez já pago só dispara com pagamento de hoje ou ontem',()=>{
+  for(const p of [pedido({pago:'2026-11-30T11:00:00',criado:'2026-11-10T10:00:00'}),pedido({pago:'2026-11-29T23:30:00'}),pedido({criado:'2026-11-29T08:00:00'})])expect(bloqueioPagamentoWoo(pago,p,agora,false)).toBeNull();
+  expect(bloqueioPagamentoWoo(pago,pedido({pago:'2026-11-28T10:00:00',criado:'2026-11-30T09:00:00'}),agora,false)).toBe('PAGAMENTO_ANTIGO');
+  expect(bloqueioPagamentoWoo(pago,pedido({criado:'2026-11-20T10:00:00'}),agora,false)).toBe('PAGAMENTO_ANTIGO');
+  expect(bloqueioPagamentoWoo(pago,null,agora,false)).toBe('PEDIDO_SEM_DADOS');
  });
 });
 

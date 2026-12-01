@@ -7,11 +7,17 @@ Cada uma usa um template aprovado na Meta, escolhido em Automações.
 
 | Notificação | Dispara quando o pedido fica | Trava |
 | --- | --- | --- |
-| Pedido recebido | Pago Online (`processing`) ou Pago Manual / Confirmado (`completed`) | Entrega marcada para hoje ou depois. Sem data de entrega, só pedido criado hoje ou ontem. |
+| Pedido recebido | Pago Online (`processing`) ou Pago Manual / Confirmado (`completed`) | Nenhuma de data: vale para qualquer data de entrega e para retirada na loja. Se o atendimento ainda não conhecia o pedido, só avisa pagamento de hoje ou ontem. |
 | Saiu para entrega | Retirado (`retirado-entrega`) | Só pedido com entrega (`delivery`), nunca retirada na loja (`takeaway`), e com entrega marcada para hoje. |
 
 - A data e o método de entrega vêm do plugin de entrega (`exwfood_date_deli_unix` e
   `exwfood_order_method`). O dia é comparado no horário de São Paulo.
+- "Pedido recebido" dispara quando o pedido entra em Pago Online ou Pago Manual /
+  Confirmado. Quando o atendimento vê o pedido pela primeira vez já pago (sem status
+  anterior registrado), não dá para saber se o pagamento acabou de acontecer. Nesse
+  caso, só avisa se `date_paid` (ou, sem ele, `date_created`) é de hoje ou ontem.
+  Assim, um pedido pago há dias e editado agora não recebe aviso atrasado ("Não
+  enviada: pago antes de ontem").
 - Cada pedido recebe cada notificação no máximo uma vez.
 - O aviso de pago continua válido se o pedido avança para Impresso, Pronto ou
   Retirado antes do envio. Cancelado, estornado ou negado cancelam o envio pendente.
@@ -85,7 +91,8 @@ Ver continua em "Notificações de pedidos › Visualizar" (`automacoes.visualiz
   `operacao-interface.test.tsx`: tela, permissão, gravação explícita e falhas.
 - `testes/atendimento/woocommerce-notificacoes-pedido-banco.ts` (fora do vitest,
   PostgreSQL local fictício): painel → webhook assinado → execução → fila →
-  validação final → worker com transporte simulado. 48 verificações, nenhum envio
-  externo. Inclui regra antiga ativa ignorada, retirada na loja, pedidos antigos,
+  validação final → worker com transporte simulado. 53 verificações, nenhum envio
+  externo. Inclui regra antiga ativa ignorada, retirada na loja, pedido recebido com entrega
+  passada, pedido pago há dias visto pela primeira vez,
   regra alterada, pedido cancelado antes do envio e template com cabeçalho e texto
   em campos diferentes.

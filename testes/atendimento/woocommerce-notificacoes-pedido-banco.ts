@@ -26,7 +26,7 @@ const repo=new RepositorioOperacaoPg(pool,autorizar as never,()=>cfg.modo,'/tmp/
 const woo=new ServicoAutomacoesWoo({repo,empresaId,canalNumeroId:canal,configuracao:()=>cfg,agora:()=>new Date(agora)});
 const painel=new ServicoPainelPedidosWoo({repo,empresaId});
 const dia=(iso:string)=>String(Date.parse(iso+'T00:00:00Z')/1000);
-function pedido(id:number,status:string,p:{entrega?:string;metodo?:string;telefone?:string}={}){return {id,status,billing:{first_name:'Pessoa',phone:p.telefone??'+55 (11) 99999-9'+String(id).slice(-3),country:'BR'},date_created:'2026-11-30T09:00:00',date_modified_gmt:new Date(agora+ ++sequencia*1000).toISOString().replace(/Z$/,''),meta_data:[...p.entrega?[{id:1,key:'exwfood_date_deli_unix',value:dia(p.entrega)}]:[],...p.metodo?[{id:2,key:'exwfood_order_method',value:p.metodo}]:[]]};}
+function pedido(id:number,status:string,p:{entrega?:string;metodo?:string;telefone?:string;criado?:string;pago?:string}={}){return {id,status,billing:{first_name:'Pessoa',phone:p.telefone??'+55 (11) 99999-9'+String(id).slice(-3),country:'BR'},date_created:p.criado??'2026-11-30T09:00:00',...p.pago?{date_paid:p.pago}:{},date_modified_gmt:new Date(agora+ ++sequencia*1000).toISOString().replace(/Z$/,''),meta_data:[...p.entrega?[{id:1,key:'exwfood_date_deli_unix',value:dia(p.entrega)}]:[],...p.metodo?[{id:2,key:'exwfood_order_method',value:p.metodo}]:[]]};}
 async function receber(p:unknown,topic='order.updated'){const raw=Buffer.from(JSON.stringify(p));return woo.receber(raw,{'x-wc-webhook-signature':createHmac('sha256',cfg.segredo).update(raw).digest('base64'),'x-wc-webhook-id':topic==='order.created'?'4401':'4402','x-wc-webhook-delivery-id':randomUUID(),'x-wc-webhook-topic':topic,'x-wc-webhook-source':cfg.site});}
 const execucoes=async(pedidoId:number)=>(await pool.query('SELECT regra_id,estado,codigo,intencao_id FROM atendimento_operacao.woo_execucao WHERE empresa_id=$1 AND external_id=$2 ORDER BY criada_em,id',[empresaId,String(pedidoId)])).rows;
 const intencao=async(id:string)=>(await pool.query<IntencaoOperacao>('SELECT * FROM atendimento_operacao.intencao WHERE id=$1',[id])).rows[0];
@@ -82,11 +82,19 @@ try{
  ok((await receber(pedido(5002,'retirado-entrega',{entrega:'2026-11-30',metodo:'takeaway'}))).agendadas===0,'retirada_nao_agenda_saida');
  ok((await execucoes(5002)).some(e=>e.estado==='cancelada'&&e.codigo==='RETIRADA_NA_LOJA'),'retirada_registra_motivo');
 
- // 5003 e 5004: pedidos antigos vistos pela primeira vez não disparam.
+ // 5003: retirado de ontem visto pela primeira vez não dispara.
  ok((await receber(pedido(5003,'retirado-entrega',{entrega:'2026-11-29',metodo:'delivery'}))).agendadas===0,'retirado_de_ontem_nao_dispara');
  ok((await execucoes(5003))[0]?.codigo==='FORA_DO_DIA_DA_ENTREGA','retirado_de_ontem_motivo');
- ok((await receber(pedido(5004,'processing',{entrega:'2026-11-20',metodo:'delivery'}))).agendadas===0,'pago_antigo_nao_dispara');
- ok((await execucoes(5004))[0]?.codigo==='ENTREGA_NO_PASSADO','pago_antigo_motivo');
+ // 5004: pedido recebido não olha a data da entrega. Com o status anterior conhecido, dispara.
+ ok((await receber(pedido(5004,'pending',{entrega:'2026-11-20',metodo:'delivery',criado:'2026-11-10T10:00:00'}),'order.created')).agendadas===0,'pendente_nao_dispara');
+ ok((await receber(pedido(5004,'processing',{entrega:'2026-11-20',metodo:'delivery',criado:'2026-11-10T10:00:00'}))).agendadas===1,'pago_com_entrega_passada_dispara');
+ ok((await woo.processarProxima()).estado==='enfileirada','pago_com_entrega_passada_enfileirado');
+ // 5008: visto pela primeira vez já pago há dias (editado agora) não dispara.
+ ok((await receber(pedido(5008,'processing',{entrega:'2026-12-05',metodo:'delivery',criado:'2026-11-20T10:00:00',pago:'2026-11-20T10:05:00'}))).agendadas===0,'pago_ha_dias_nao_dispara');
+ ok((await execucoes(5008))[0]?.codigo==='PAGAMENTO_ANTIGO','pago_ha_dias_motivo');
+ // 5009: visto pela primeira vez, criado há dias mas pago hoje (orçamento confirmado), dispara.
+ ok((await receber(pedido(5009,'completed',{criado:'2026-11-20T10:00:00',pago:'2026-11-30T11:00:00'}))).agendadas===1,'orcamento_pago_hoje_dispara');
+ ok((await woo.processarProxima()).estado==='enfileirada','orcamento_pago_hoje_enfileirado');
 
  // 5005: regra alterada entre o agendamento e a execução cancela o envio pendente.
  ok((await receber(pedido(5005,'processing',{entrega:'2026-12-02',metodo:'delivery'}))).agendadas===1,'pago_futuro_agenda');
