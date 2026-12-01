@@ -163,6 +163,12 @@ export class ServicoDuvidas {
       return this.reservar(tx, ator, c, correlacao?.resposta || e.texto, [e.provedor, e.contaId, e.grupoId, e.mensagemId], undefined);
     });
   }
+  /** Resposta do consultor pelo celular cadastrado no painel. Quem salvou a
+   * configuração responde em nome próprio; a permissão é conferida a cada resposta. */
+  async receberRespostaConsultor(ator: AtorDuvidas, p: { casoId: string; mensagemId: string; texto: string }): Promise<{ caso: CasoDuvida; resultado: EventoResposta['resultado'] | 'duplicada' }> {
+    texto(p.texto, 4000); idMensagem(p.mensagemId);
+    return this.d.repositorio.transacao(ator.empresaId, async tx => { const c = await this.caso(tx, ator, p.casoId, 'duvidas.responder'); return this.reservar(tx, ator, c, p.texto, ['whatsapp-consultor', p.mensagemId], undefined); });
+  }
   private async reservar(tx: TransacaoDuvidas, ator: AtorDuvidas, c: CasoDuvida, resposta: string, correlacao: string[], revisao?: number) {
     texto(resposta, 4000); const dedupe = hash([c.empresaId, ...correlacao]); const fingerprint = hash([c.id, resposta]); const anterior = await tx.buscar<EventoResposta>('respostas', 'dedupe', dedupe);
     if (anterior) { if (anterior.casoId !== c.id || anterior.hash !== fingerprint) falha('DUVIDAS_MENSAGEM_REUTILIZADA'); return { caso: c, resultado: 'duplicada' as const }; }

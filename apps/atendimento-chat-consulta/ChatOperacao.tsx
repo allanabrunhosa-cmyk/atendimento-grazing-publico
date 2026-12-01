@@ -184,7 +184,7 @@ export default function ChatOperacao({cliente=clientePadrao,telaInicial='chat'}:
  function limparConversa(){setLembreteEdicao(null);geracao.current++;pedidoHistorico.current?.abort();atualRef.current=null;setConversa(null);setHistorico(vazioHistorico());setCitada(null);setAnexo(null);setPainel(false);}
  /** Abre a conversa de um chamado da Donatella. Se ela não estiver na página
   * carregada da lista, busca pelo nome entre as conversas com a Donatella. */
- async function abrirChamado(ch:ChamadoAbertoOperacao){setErro('');try{
+ async function abrirChamado(ch:Pick<ChamadoAbertoOperacao,'conversaId'|'nome'>){setErro('');try{
   const v=lista?.registros.find(r=>r.id===ch.conversaId)??(await cliente.conversas(ch.nome.slice(0,120),'ia','',1)).registros.find(r=>r.id===ch.conversaId);
   if(v){setAbaChat('conversas');await abrir(v);}else setErro('Não encontrei a conversa deste chamado na lista. Atualize a página e tente de novo.');
  }catch(e){setErro(mensagemErroOperacao(e));falhar(e);}}
