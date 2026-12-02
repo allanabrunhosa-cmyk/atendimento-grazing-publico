@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import {type Permissoes,type Excecoes} from '../permissoes/catalogo';
 import {resolverPermissoesAtendimento as permitidas} from '../permissoes/atendimento-resolucao';
 import type {IdentidadeOperacao} from './operacao-tipos';
+import {tokenDelegado} from './operacao-acesso-delegado';
 
 export type IdentidadeOperacaoHub={id:string;nome:string;perfilId:string;sessaoVersao:number;permissoes:string[];tipo:'usuario'};
 type Usuario={id:string;nome:string;email:string;senhaHash:string;senhaDefinida:boolean;ativo:boolean;excluido:boolean;sessaoVersao:number;perfilId:string;perfilSistema:string|null;permissoes:Permissoes;excecoes:Excecoes;permissoesGranulares?:boolean;permissoesHierarquia?:boolean};
@@ -26,6 +27,19 @@ export function criarAutenticacaoHub(c:{central:Pool;local:Pool;origem:string;cs
  async function vinculo(id:string,tx:Pool|PoolClient=c.local){return (await tx.query('SELECT 1 FROM atendimento_acesso.vinculo WHERE hub_usuario_id=$1 AND ativo',[id])).rowCount===1;}
  const identidade=(u:Usuario):IdentidadeOperacaoHub=>({id:u.id,nome:u.nome,perfilId:u.perfilId??'',sessaoVersao:u.sessaoVersao,permissoes:permitidas(u),tipo:'usuario'});
  async function autenticar(req:IncomingMessage){const token=cookie(req);if(!token)return null;const s=await c.local.query<{hub_usuario_id:string;versao:number}>('SELECT hub_usuario_id,versao FROM atendimento_acesso.sessao WHERE token_hash=$1 AND revogada_em IS NULL AND expira_em>now()',[hash(token)]);if(s.rows.length!==1)return null;const u=await central(s.rows[0].hub_usuario_id);if(!u||!u.ativo||u.senhaDefinida===false||u.excluido||u.sessaoVersao!==s.rows[0].versao||!await vinculo(u.id))return null;return identidade(u);}
+ // Leitura delegada pelo HUB (MCP). Sem cookie: o token vem no Authorization e só o
+ // hash existe no banco central, com validade curta filtrada pela própria view.
+ // Antes da migration do HUB a view não existe (42P01): tratar como token ausente.
+ async function autenticarDelegado(req:IncomingMessage):Promise<(IdentidadeOperacaoHub&{delegada:true})|null>{
+  const token=tokenDelegado(req.headers.authorization);if(!token||req.headers.cookie)return null;
+  let linhas:{usuario_id:string}[];
+  try{linhas=(await c.central.query<{usuario_id:string}>('SELECT usuario_id FROM atendimento_integracao.acesso_delegado WHERE token_hash=$1',[hash(token)])).rows;}
+  catch(e){if((e as {code?:unknown}|null)?.code==='42P01')return null;throw e;}
+  if(linhas.length!==1)return null;
+  const u=await central(linhas[0].usuario_id,true);
+  if(!u||!u.ativo||u.senhaDefinida===false||u.excluido||!await vinculo(u.id))return null;
+  return {...identidade(u),delegada:true};
+ }
  async function autorizar(i:IdentidadeOperacao,acao:string,tx?:PoolClient){const u=await central(i.id);return !!u&&u.ativo&&u.senhaDefinida!==false&&!u.excluido&&u.sessaoVersao===i.sessaoVersao&&u.perfilId===i.perfilId&&permitidas(u).some(a=>a===acao)&&await vinculo(i.id,tx);}
  const conferirCsrf=(req:IncomingMessage)=>{const t=cookie(req),v=req.headers['x-csrf-token'];return !!t&&req.headers.origin===c.origem&&typeof v==='string'&&iguais(csrf(t),v);};
  async function listarEquipe(){const r=await c.local.query<{hub_usuario_id:string}>('SELECT hub_usuario_id FROM atendimento_acesso.vinculo WHERE ativo ORDER BY hub_usuario_id LIMIT 100');const equipe=[];for(const l of r.rows){const u=await central(l.hub_usuario_id);if(u?.ativo&&!u.excluido&&permitidas(u).includes('consultar'))equipe.push({id:u.id,nome:u.nome,perfilId:u.perfilId});}return equipe;}
@@ -48,5 +62,5 @@ export function criarAutenticacaoHub(c:{central:Pool;local:Pool;origem:string;cs
  }
  async function logout(req:IncomingMessage,res:ServerResponse){if(!conferirCsrf(req))return false;const t=cookie(req);if(t)await c.local.query('UPDATE atendimento_acesso.sessao SET revogada_em=now() WHERE token_hash=$1',[hash(t)]);emitir(res,'',0);return true;}
  function tokenCsrf(req:IncomingMessage){const t=cookie(req);return t?csrf(t):null;}
- return {autenticar,autorizar,conferirCsrf,listarEquipe,login,logout,tokenCsrf};
+ return {autenticar,autenticarDelegado,autorizar,conferirCsrf,listarEquipe,login,logout,tokenCsrf};
 }
