@@ -101,7 +101,10 @@ export class ServicoDuvidas {
       await tx.salvar('casos', c); await this.auditoria(tx, ator, c.id, 'caso_criado', c.revisao); return c;
     });
   }
-  async listarCasos(ator: AtorDuvidas): Promise<CasoDuvida[]> { return this.d.repositorio.transacao(ator.empresaId, async tx => { await this.autorizado(tx, ator, 'duvidas.visualizar', ator); const todos = await tx.listar<CasoDuvida>('casos'); const visiveis: CasoDuvida[] = []; for (const c of todos) if (await this.d.autorizar(tx, ator, 'duvidas.visualizar', c)) visiveis.push(c); return visiveis; }); }
+  /** No máximo LIMITE_LISTA_CASOS: primeiro os que ainda dá para responder (abertos e no
+   * prazo), do mais novo ao mais antigo; depois os demais, também do mais novo. Os casos
+   * antigos não somem do banco; só deixam de ocupar a lista. */
+  async listarCasos(ator: AtorDuvidas): Promise<CasoDuvida[]> { return this.d.repositorio.transacao(ator.empresaId, async tx => { await this.autorizado(tx, ator, 'duvidas.visualizar', ator); const em = this.agora(); const visiveis: CasoDuvida[] = []; for (const c of ordenarCasosParaLista(await tx.listar<CasoDuvida>('casos'), em)) { if (visiveis.length >= LIMITE_LISTA_CASOS) break; if (await this.d.autorizar(tx, ator, 'duvidas.visualizar', c)) visiveis.push(c); } return visiveis; }); }
   /** Revisores autorizados podem comparar candidatos e versões retiradas.
    * Recuperação para a IA usa consultarConhecimento(), nunca esta listagem. */
   async listarConhecimentos(ator: AtorDuvidas): Promise<CandidatoConhecimento[]> {
@@ -292,6 +295,13 @@ export class ServicoDuvidas {
 }
 
 export const LIMITE_IMPORTACAO_CONHECIMENTO = 25;
+/** O painel recebe no máximo esta quantidade de casos. */
+export const LIMITE_LISTA_CASOS = 100;
+/** Respondíveis (abertos e no prazo) primeiro; dentro de cada grupo, do mais novo ao mais antigo. */
+export function ordenarCasosParaLista(casos: CasoDuvida[], agora: string): CasoDuvida[] {
+  const respondivel = (c: CasoDuvida) => !estadosFinais.includes(c.estado) && c.expiraEm > agora ? 0 : 1;
+  return [...casos].sort((a, b) => respondivel(a) - respondivel(b) || (b.criadaEm > a.criadaEm ? 1 : b.criadaEm < a.criadaEm ? -1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 export type EntradaConhecimentoOficial = { pergunta: string; resposta: string; categoria: 'produto' | 'procedimento' | 'politica' | 'seguranca_alimentar'; condicoes: string; vigenteDe: string; vigenteAte: string; responsavelId: string };
 export type ResultadoImportacaoConhecimento = { indice: number; estado: 'criado' | 'existente' | 'recusado'; id?: string; codigo?: string };
 function validarConhecimentoOficial(p: EntradaConhecimentoOficial): EntradaConhecimentoOficial {
