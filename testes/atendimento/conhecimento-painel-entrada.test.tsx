@@ -2,7 +2,7 @@
 import React from 'react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
-import ConhecimentoOperacional from '../../apps/atendimento-chat-consulta/ConhecimentoOperacional';
+import ConhecimentoArea from '../../apps/atendimento-chat-consulta/ConhecimentoArea';
 import CondicoesEntregaDonatella from '../../apps/atendimento-chat-consulta/CondicoesEntrega';
 import {criarClienteOperacao,type PermissaoOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 const json=(d:unknown,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json'}});
@@ -22,17 +22,17 @@ function fixture(permissoes:PermissaoOperacao[]){
  });
  const cliente=criarClienteOperacao(buscar,'ensaio'),falhar=vi.fn(),avisar=vi.fn();
  return {enviados,falhar,avisar,
-  async conhecimento(){const sessao=await cliente.sessao() as SessaoOperacao;render(<ConhecimentoOperacional cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar}/>);await screen.findByText('Nenhuma fonte ou proposta disponível.');},
+  async conhecimento(){const sessao=await cliente.sessao() as SessaoOperacao;render(<ConhecimentoArea cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} skills={null} aoMudar={()=>undefined}/>);await screen.findByText(/A Donatella ainda não tem conhecimento cadastrado/);const adicionar=screen.queryByRole('button',{name:'Adicionar conhecimento'});if(adicionar)fireEvent.click(adicionar);},
   async entrega(){const sessao=await cliente.sessao() as SessaoOperacao;render(<CondicoesEntregaDonatella cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar}/>);return screen.findByLabelText('Texto das condições');}};
 }
 
-it('registra uma fonte nova como pendente, com responsável da sessão',async()=>{
+it('registra uma pergunta nova para revisar, com responsável da sessão',async()=>{
  const f=fixture(['consultar','conhecimento.visualizar','conhecimento.adicionar']);await f.conhecimento();
- const registrar=screen.getByRole('button',{name:'Registrar como pendente'});expect((registrar as HTMLButtonElement).disabled).toBe(true);
+ const registrar=screen.getByRole('button',{name:'Salvar para revisar'});expect((registrar as HTMLButtonElement).disabled).toBe(true);
  fireEvent.change(screen.getByLabelText('Pergunta do cliente'),{target:{value:'Vocês aceitam Pix?'}});
- fireEvent.change(screen.getByLabelText('Resposta aprovada'),{target:{value:'Aceitamos Pix na loja fictícia.'}});
+ fireEvent.change(screen.getByLabelText('Resposta'),{target:{value:'Aceitamos Pix na loja fictícia.'}});
  fireEvent.click(registrar);
- await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Fonte registrada como pendente. Ela só orienta a Donatella depois de aprovada.'));
+ await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Salvo em “Para revisar”. Só orienta a Donatella depois de aprovado.'));
  expect(f.enviados).toHaveLength(1);
  expect(f.enviados[0]).toMatchObject({caminho:'/conhecimento/cadastrar',corpo:{pergunta:'Vocês aceitam Pix?',resposta:'Aceitamos Pix na loja fictícia.',categoria:'procedimento',condicoes:'',responsavelId:'ficticio'}});
  expect(Object.keys(f.enviados[0].corpo).sort()).toEqual(['categoria','condicoes','pergunta','responsavelId','resposta','vigenteAte','vigenteDe']);
@@ -44,7 +44,7 @@ it('importa em lotes e mostra quais fontes foram recusadas e por quê',async()=>
  const fontes=Array.from({length:30},(_,n)=>({pergunta:'Pergunta fictícia '+(n+1),resposta:'Resposta fictícia '+(n+1),categoria:'procedimento',rascunho:true}));
  fireEvent.change(screen.getByLabelText('Conteúdo'),{target:{value:JSON.stringify(fontes)}});
  expect(await screen.findByText('30 fontes prontas para importar.')).toBeTruthy();
- fireEvent.click(screen.getByRole('button',{name:'Importar como pendentes'}));
+ fireEvent.click(screen.getByRole('button',{name:'Importar para revisar'}));
  expect(await screen.findByText('Importação concluída: 28 novas, 0 já existiam e 2 recusadas.')).toBeTruthy();
  expect(f.enviados.map(e=>(e.corpo.itens as unknown[]).length)).toEqual([25,5]);
  expect(f.enviados.every(e=>(e.corpo.itens as Record<string,unknown>[]).every(i=>!('rascunho' in i)))).toBe(true);
@@ -54,7 +54,7 @@ it('importa em lotes e mostra quais fontes foram recusadas e por quê',async()=>
 
 it('sem permissão de adicionar, o painel não oferece cadastro nem importação',async()=>{
  const f=fixture(['consultar','conhecimento.visualizar']);await f.conhecimento();
- expect(screen.queryByText('Nova fonte')).toBeNull();expect(screen.queryByText('Importar várias fontes')).toBeNull();
+ expect(screen.queryByRole('button',{name:'Adicionar conhecimento'})).toBeNull();expect(screen.queryByText('Escrever pergunta e resposta')).toBeNull();expect(screen.queryByText('Importar vários de um arquivo')).toBeNull();
 });
 
 it('aprova as condições de entrega com a versão lida',async()=>{

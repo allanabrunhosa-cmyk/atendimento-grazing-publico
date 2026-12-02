@@ -1,0 +1,143 @@
+.area-donatella{display:grid;gap:16px;min-width:0;align-content:start}
+.area-donatella h2,.area-donatella h3{margin:0}
+.area-donatella .toolbar>.btn{margin-left:0}
+
+.donatella-cabecalho{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.donatella-identidade{display:flex;align-items:center;gap:14px;min-width:0}
+.donatella-identidade>div{display:grid;gap:4px;min-width:0}
+.donatella-avatar{flex:none;width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-weight:700;font-size:19px;background:color-mix(in srgb,var(--primary) 16%,var(--card));color:var(--primary)}
+.donatella-nome{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.donatella-nome h2{font-size:19px}
+.chip.donatella-ligada{color:var(--success);background:var(--success-bg);border-color:transparent;font-weight:600}
+.chip.donatella-bloqueada{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--card));border-color:transparent;font-weight:600}
+.donatella-acoes{flex-wrap:wrap;gap:8px}
+
+.donatella-abas{display:flex;gap:2px;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none}
+.donatella-aba{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted-foreground);font:inherit;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}
+.donatella-aba:hover{color:var(--foreground)}
+.donatella-aba.ativa{color:var(--primary);border-bottom-color:var(--operacao-acao)}
+.donatella-aba:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;border-radius:8px 8px 0 0}
+.donatella-contador{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--warning-bg);color:var(--warning);font-size:12px}
+
+.donatella-faixa{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:var(--warning-bg);color:var(--foreground);font-size:13px;line-height:1.5}
+.donatella-faixa>svg{flex:none;margin-top:2px;color:var(--warning)}
+.donatella-link{padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.donatella-painel{min-width:0}.donatella-painel[hidden]{display:none}
+
+.donatella-visao{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.donatella-bloco{gap:12px}.donatella-bloco h2{font-size:15px}.donatella-bloco>p{margin:0}
+.donatella-pendencias{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.donatella-pendencias li{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:13px;line-height:1.45}
+.donatella-pendencias li>svg{flex:none;color:var(--warning)}.donatella-pendencias li>span{flex:1}
+.donatella-tudo-certo{display:flex;align-items:center;gap:8px;margin:0;color:var(--success)}
+.donatella-numeros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.donatella-numeros>div{display:grid;gap:2px;padding:12px 14px;border-radius:12px;background:var(--surface)}
+.donatella-numeros span,.donatella-numeros small{font-size:12px;color:var(--muted-foreground)}
+.donatella-numeros strong{font-size:22px;font-variant-numeric:tabular-nums}
+.donatella-montagem{grid-column:1/-1}
+.donatella-montagem ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.donatella-montagem li button{display:grid;align-content:start;gap:4px;width:100%;height:100%;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--foreground);font:inherit;text-align:left;cursor:pointer}
+.donatella-montagem li button:hover{border-color:color-mix(in srgb,var(--primary) 45%,var(--border))}
+.donatella-montagem small{font-size:12px;line-height:1.4;color:var(--muted-foreground)}
+.donatella-passo{display:grid;place-items:center;width:24px;height:24px;border-radius:999px;background:color-mix(in srgb,var(--primary) 14%,var(--card));color:var(--primary);font-size:12px;font-weight:700}
+.donatella-motivos{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.donatella-motivos li{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 32px;align-items:center;gap:10px;font-size:13px}
+.donatella-motivos strong{text-align:right;font-variant-numeric:tabular-nums}
+.donatella-barra{height:8px;border-radius:999px;background:var(--surface);overflow:hidden}.donatella-barra span{display:block;height:100%;border-radius:inherit;background:var(--operacao-acao)}
+
+.donatella-skills,.donatella-conhecimento{display:grid;gap:20px;min-width:0;align-content:start}
+.donatella-intro{margin:0;max-width:760px}
+.donatella-grupo{display:grid;gap:10px}
+.donatella-grupo-titulo{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.donatella-grupo-titulo h2{font-size:15px}
+.donatella-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.donatella-cartao{--tom:var(--primary);position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px;border:1px solid var(--border);border-radius:16px;background:var(--card);color:var(--foreground);transition:border-color .15s,box-shadow .15s}
+[data-tom=skill]{--tom:#0d9488}[data-tom=escalacao]{--tom:#ea580c}[data-tom=regra]{--tom:var(--muted-foreground)}
+.donatella-cartao:hover{border-color:color-mix(in srgb,var(--tom) 50%,var(--border));box-shadow:0 8px 22px -16px color-mix(in srgb,var(--tom) 70%,transparent)}
+.donatella-cartao.desligado{background:var(--surface)}
+.donatella-cartao.desligado .donatella-cartao-abrir strong{color:var(--muted-foreground)}
+.donatella-cartao-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px}
+.donatella-etiqueta{padding:3px 9px;border-radius:999px;background:color-mix(in srgb,var(--tom,var(--primary)) 14%,var(--card));color:color-mix(in srgb,var(--tom,var(--primary)) 78%,var(--foreground));font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.donatella-estado{font-size:12px;color:var(--muted-foreground)}
+.donatella-cartao-abrir{display:grid;align-content:start;gap:4px;flex:1;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.donatella-cartao-abrir::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.donatella-cartao-abrir:focus-visible{outline:none}.donatella-cartao-abrir:focus-visible::after{outline:2px solid var(--primary);outline-offset:2px}
+.donatella-cartao-abrir strong{font-size:15px}
+.donatella-cartao-abrir span{font-size:13px;line-height:1.45;color:var(--muted-foreground)}
+.donatella-cartao-abrir small{margin-top:4px;font-size:12px;line-height:1.4;color:var(--muted-foreground)}
+.area-donatella .donatella-aviso{display:flex;align-items:center;gap:6px;color:var(--warning);font-size:12px;line-height:1.4}
+.donatella-cartao-novo{align-items:flex-start;justify-content:center;border-style:dashed;background:transparent;color:var(--muted-foreground);font:inherit;text-align:left;cursor:pointer}
+.donatella-cartao-novo strong{font-size:14px;color:var(--foreground)}.donatella-cartao-novo small{font-size:12px;line-height:1.4}
+.donatella-cartao-novo:hover{border-color:var(--primary);color:var(--primary)}
+
+.donatella-interruptor{position:relative;z-index:1;display:inline-flex;flex:none;cursor:pointer}
+.donatella-interruptor input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.donatella-interruptor span{position:relative;width:38px;height:22px;border-radius:999px;background:color-mix(in srgb,var(--muted-foreground) 35%,var(--card));transition:background .15s}
+.donatella-interruptor span::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0004;transition:transform .15s}
+.donatella-interruptor input:checked+span{background:var(--success)}
+.donatella-interruptor input:checked+span::after{transform:translateX(16px)}
+.donatella-interruptor input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+.donatella-interruptor input:disabled{cursor:not-allowed}.donatella-interruptor input:disabled+span{opacity:.55}
+
+.donatella-detalhe{--tom:var(--primary);display:grid;gap:16px;min-width:0}
+.donatella-detalhe-topo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.donatella-detalhe-topo h2{font-size:19px}
+.area-donatella .donatella-voltar{margin-left:0}
+.donatella-detalhe-grade{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;align-items:start}
+.donatella-detalhe-lado{display:grid;gap:12px;min-width:0}
+.donatella-detalhe-acoes{align-items:center}
+.donatella-escolhas{display:grid;gap:10px;min-width:0;margin:0}
+.donatella-escolhas legend{float:left;width:100%;margin-bottom:4px;padding:0;font-size:14px;font-weight:600}
+.donatella-escolhas>div{display:flex;flex-wrap:wrap;gap:6px}
+.donatella-escolha{padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:var(--card);color:var(--muted-foreground);font:inherit;font-size:13px;cursor:pointer}
+.donatella-escolha:hover:not(:disabled){border-color:color-mix(in srgb,var(--tom) 50%,var(--border))}
+.donatella-escolha[aria-pressed=true]{border-color:color-mix(in srgb,var(--tom) 50%,var(--border));background:color-mix(in srgb,var(--tom) 14%,var(--card));color:color-mix(in srgb,var(--tom) 80%,var(--foreground));font-weight:600}
+.donatella-escolha:disabled{cursor:default}
+.donatella-conhecimento-skill{gap:10px}.donatella-conhecimento-skill h3{font-size:14px}
+.donatella-conhecimento-skill p{margin:0;font-size:13px;line-height:1.5}
+.donatella-conhecimento-skill ul{margin:0;padding-left:18px;color:var(--muted-foreground);font-size:13px;line-height:1.6}
+.area-donatella .donatella-conhecimento-skill .btn{justify-self:start}
+.donatella-texto-fixo p,.donatella-texto-fixo ul{margin:0;line-height:1.6}.donatella-texto-fixo ul{padding-left:20px}
+.area-donatella .donatella-texto-fixo .btn{justify-self:start}
+
+.donatella-barra-salvar{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border:1px solid color-mix(in srgb,var(--primary) 35%,var(--border));border-radius:14px;background:var(--card);box-shadow:0 12px 30px -14px #0006}
+.donatella-barra-salvar>span{flex:1;min-width:220px;font-size:13px;line-height:1.5}
+.area-donatella .donatella-barra-salvar .btn{margin-left:0}
+
+.donatella-conhecimento-topo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.donatella-conhecimento-topo [data-slot=campo-busca]{flex:1;min-width:220px}
+.area-donatella .donatella-conhecimento-topo .btn{margin-left:0}
+.donatella-adicionar h2,.donatella-lista h2{font-size:15px}.donatella-adicionar>p{margin:0}
+.donatella-secao-titulo{display:flex;align-items:center;gap:8px;color:var(--warning)}.donatella-secao-titulo h2{font-size:15px;color:var(--foreground)}
+.donatella-revisar{border-color:color-mix(in srgb,var(--warning) 45%,var(--border))}.donatella-revisar>p{margin:0}
+.donatella-revisar ul,.donatella-lista ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.donatella-revisar-item{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:14px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.donatella-revisar-item>div:first-child{display:grid;gap:4px;flex:1 1 320px;min-width:0}
+.donatella-revisar-item strong{font-size:14px}
+.donatella-revisar-item p{display:-webkit-box;margin:0;overflow:hidden;font-size:13px;line-height:1.5;white-space:pre-wrap;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.donatella-acoes-item{flex-wrap:wrap;align-items:center;gap:8px}
+.donatella-assunto{align-items:flex-start;font:inherit;text-align:left;cursor:pointer}
+.donatella-assunto>svg{color:var(--primary)}.donatella-assunto strong{font-size:15px}
+.donatella-assunto span{font-size:13px;line-height:1.45;color:var(--muted-foreground)}.donatella-assunto small{font-size:12px;color:var(--muted-foreground)}
+.donatella-assunto.selecionado{border-color:var(--operacao-acao);background:color-mix(in srgb,var(--primary) 6%,var(--card))}
+.donatella-lista .toolbar{flex-wrap:wrap;gap:10px}.donatella-lista .operacao-check{font-size:13px}
+.donatella-item{overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--card)}
+.donatella-item-cabeca{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.donatella-item-cabeca:hover{background:var(--surface)}
+.donatella-item-cabeca>span:first-child{display:grid;gap:2px;flex:1;min-width:0}
+.donatella-item-cabeca strong{font-size:14px}
+.donatella-item-cabeca small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.donatella-item-cabeca>svg{flex:none;color:var(--muted-foreground);transition:transform .15s}
+.donatella-item.aberto .donatella-item-cabeca>svg{transform:rotate(180deg)}
+.donatella-situacao{flex:none;padding:3px 10px;border-radius:999px;background:var(--surface);color:var(--muted-foreground);font-size:12px;font-weight:600}
+.donatella-situacao[data-situacao=em_uso]{background:var(--success-bg);color:var(--success)}
+.donatella-situacao[data-situacao=revisar]{background:var(--warning-bg);color:var(--warning)}
+.donatella-situacao[data-situacao=vencido]{background:color-mix(in srgb,var(--danger) 10%,var(--card));color:var(--danger)}
+.donatella-item-corpo{display:grid;gap:12px;padding:12px 14px 14px;border-top:1px solid var(--border)}
+.donatella-item-corpo .conhecimento-texto{margin:0;line-height:1.6;white-space:pre-wrap}
+.donatella-item-dados{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0}
+.donatella-item-dados>div{display:grid;gap:2px;min-width:0}.donatella-item-dados .largo{grid-column:1/-1}
+.donatella-item-dados dt{font-size:12px;color:var(--muted-foreground)}.donatella-item-dados dd{margin:0;font-size:13px;overflow-wrap:anywhere}
+
+@media(max-width:1000px){.donatella-visao{grid-template-columns:1fr}.donatella-montagem ol{grid-template-columns:repeat(2,minmax(0,1fr))}.donatella-detalhe-grade{grid-template-columns:1fr}}
+@media(max-width:650px){.donatella-item-dados,.donatella-numeros{grid-template-columns:1fr 1fr}.donatella-montagem ol{grid-template-columns:1fr}.donatella-grade{grid-template-columns:1fr}}
+.donatella-dialogo{display:grid;gap:14px;background:var(--card);color:var(--foreground)}.donatella-dialogo p{margin:0;line-height:1.6}
+.donatella-dialogo-topo{display:flex;align-items:center;justify-content:space-between;gap:16px}.donatella-dialogo-topo [data-slot=dialog-title]{margin:0}.donatella-dialogo-topo .close-icon{flex:none}
+.donatella-dialogo label{display:grid;gap:6px}.donatella-dialogo>.toolbar{justify-content:flex-end;flex-wrap:wrap}.donatella-dialogo>.toolbar .btn{margin-left:0}
