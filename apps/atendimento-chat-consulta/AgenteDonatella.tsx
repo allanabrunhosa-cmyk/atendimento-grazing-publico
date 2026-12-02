@@ -11,7 +11,9 @@ import type {ComandoAgenteOperacao} from './operacao-api';
 import {HORARIO_INTEGRAL_AGENTE,horarioIntegralAgente} from '../../src/lib/atendimento/operacao-horarios';
 import {aceitaEsforcoIA} from '../../src/lib/atendimento/ia-modelos';
 
-type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void};
+type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;
+ /** Na área Donatella, os cartões de dúvidas e de passagem ficam em Skills. */
+ semEscalacao?:boolean};
 const iguais=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const usd=(centavos:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'USD'}).format(centavos/100);
 /** Limite diário em dólares inteiros: no mínimo o bastante para uma resposta, no máximo
@@ -30,7 +32,7 @@ const HORARIO_COMERCIAL_PADRAO={inicio:'08:00',fim:'18:00',dias:[1,2,3,4,5]};
 const horarioEfetivo=(base:EstadoAgenteOperacao)=>base.horario&&horarioIntegralAgente(base.horario)?`Todos os dias · 24 horas · ${base.horario.timezone}`:base.horario?`${base.horario.dias.map(d=>dias[d]).join(', ')} ·${base.horario.inicio} às ${base.horario.fim} · ${base.horario.timezone}`:'Horário ainda não conferido';
 const nomeEstadoEfetivo=(base:EstadoAgenteOperacao)=>base.estadoEfetivo==='ligada'?'Ligada':base.estadoEfetivo==='bloqueada'?'Bloqueada':'Desligada';
 
-export default function PainelAgenteDonatella({cliente,sessao,falhar,avisar,alteracoes}:Props){
+export default function PainelAgenteDonatella({cliente,sessao,falhar,avisar,alteracoes,semEscalacao=false}:Props){
  const podeEditar=sessao.usuario.permissoes.includes('ia.editar');
  const [base,setBase]=useState<EstadoAgenteOperacao|null>(null),[draft,setDraft]=useState<AgenteOperacao|null>(null),[opcoes,setOpcoes]=useState<OpcoesAgenteOperacao|null>(null),[ocupado,setOcupado]=useState(false),[confirmar,setConfirmar]=useState(false),[erro,setErro]=useState(''),[erroOpcoes,setErroOpcoes]=useState('');
  const [pergunta,setPergunta]=useState('Quais dados devo informar para pedir um orçamento fictício de tábua para presente?'),[resultado,setResultado]=useState<ResultadoTesteAgenteOperacao|null>(null),[testando,setTestando]=useState(false);
@@ -73,8 +75,8 @@ export default function PainelAgenteDonatella({cliente,sessao,falhar,avisar,alte
   </>}
   <section className="panel operacao-form"><h2>Conexões disponíveis</h2>{opcoes?.provedores.map(p=><article className="conexao-agente" key={p.id}><strong>{p.nome}{opcoes.principal===p.id?' · principal':''}</strong><span className={'chip '+(p.configurado&&p.disponivel?'pedido':'')}>{!p.configurado?'Não configurado':!p.disponivel?'Indisponível':p.testado?'Testado':'Disponível, sem teste de inferência'}</span><p className="muted">{p.modelos.length} modelo(s) registrado(s). Credenciais ficam somente no servidor.</p></article>)}<p className="muted">Provedores opcionais não são contratados por esta tela.</p></section>
   {sessao.usuario.permissoes.includes('configuracao.visualizar')&&<HorarioDonatella cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} alteracoes={alteracoes} bloqueado={bloqueado}/>}
-  <DuvidasConsultor cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} alteracoes={alteracoes} bloqueado={bloqueado}/>
-  <PassagemHumano cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} alteracoes={alteracoes} bloqueado={bloqueado}/>
+  {!semEscalacao&&<DuvidasConsultor cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} alteracoes={alteracoes} bloqueado={bloqueado}/>}
+  {!semEscalacao&&<PassagemHumano cliente={cliente} sessao={sessao} falhar={falhar} avisar={avisar} alteracoes={alteracoes} bloqueado={bloqueado}/>}
   {confirmar&&base&&<Dialog open protegerAlteracoes={false} onOpenChange={v=>!v&&!ocupado&&setConfirmar(false)}><DialogContent className="modal agente-confirmacao" showCloseButton={false}><DialogHeader className="agente-confirmacao-cabecalho"><DialogTitle>Ligar Donatella?</DialogTitle><DialogClose className="close-icon" aria-label="Fechar confirmação de ativação" disabled={ocupado}><X size={18}/></DialogClose></DialogHeader><DialogDescription>A agente atenderá novas mensagens elegíveis. Conversas assumidas pela equipe permanecem com atendimento humano.</DialogDescription><dl className="agente-dados"><div><dt>Provedor e modelo</dt><dd>{base.provedor} · {base.modelo}</dd></div><div><dt>Limite diário de API</dt><dd>{usd(base.consumo?.limiteDiaCentavos??base.custoCentavosDia)}</dd></div><div><dt>Horário efetivo</dt><dd>{horarioEfetivo(base)}</dd></div></dl><p>O consumo da API é separado do Claude Pro. O horário salvo será respeitado. Pausar bloqueia novas inferências e respostas automáticas pendentes.</p>{erro&&<p className="agente-erro" role="alert">{erro}</p>}<div className="toolbar"><DialogClose data-acao="cancelar" className="btn" disabled={ocupado}>Cancelar</DialogClose><button className="btn primary" disabled={bloqueado||!base.prontoParaLigar} onClick={()=>void controlar('ligar')}><Power size={16}/>Confirmar e ligar Donatella</button></div></DialogContent></Dialog>}
  </>;
 }
