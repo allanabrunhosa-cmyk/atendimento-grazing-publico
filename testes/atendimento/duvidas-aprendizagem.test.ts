@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 vi.mock('server-only', () => ({}));
-import { ServicoDuvidas, extrairCorrelacaoDuvida, type AtorDuvidas, type ContextoConversa, type PedidoApoio, type PermissaoDuvidas, type RespostaGrupo } from '../../src/lib/atendimento/duvidas-aprendizagem';
+import { ServicoDuvidas, extrairCorrelacaoDuvida, ordenarCasosParaLista, LIMITE_LISTA_CASOS, type CasoDuvida, type AtorDuvidas, type ContextoConversa, type PedidoApoio, type PermissaoDuvidas, type RespostaGrupo } from '../../src/lib/atendimento/duvidas-aprendizagem';
 import { repositorioDuvidasFicticio } from './duvidas-fixture';
 
 const ator: AtorDuvidas = { id: 'hub-ficticio', empresaId: 'empresa-ficticia', versaoSessao: 1 };
@@ -16,6 +16,26 @@ beforeEach(() => {
 });
 async function casoRespondido() { const c = await s.solicitarApoio(ator, p); return (await s.responder(ator, { casoId: c.id, revisao: c.revisao, mensagemId: 'resposta-painel', texto: 'O cartão pode acompanhar este presente.' })).caso; }
 async function candidatoAprovado() { const c = await casoRespondido(), k = await s.sugerirConhecimento(ator, sugestao(c.id)); return s.revisarConhecimento(ator, { id: k.id, revisao: k.revisao, decisao: 'aprovar', motivo: 'Procedimento fictício conferido', minimizacaoRevisada: true, conflitosResolvidos: true }); }
+describe('lista de casos do painel', () => {
+  it('manda no máximo o limite, do mais novo ao mais antigo', async () => {
+    for (let i = 0; i < LIMITE_LISTA_CASOS + 5; i++) { horario = new Date(Date.parse('2026-10-09T12:00:00.000Z') + i * 1000); await s.solicitarApoio(ator, { ...p, pergunta: `Pergunta fictícia número ${i}?`, mensagemOrigemId: `msg-lista-${i}` }); }
+    const lista = await s.listarCasos(ator);
+    expect(lista).toHaveLength(LIMITE_LISTA_CASOS);
+    expect(lista[0].pergunta).toBe(`Pergunta fictícia número ${LIMITE_LISTA_CASOS + 4}?`);
+    expect(lista.some(c => c.pergunta === 'Pergunta fictícia número 0?')).toBe(false);
+  });
+  it('os que ainda dá para responder vêm antes dos vencidos e encerrados', () => {
+    const caso = (id: string, estado: CasoDuvida['estado'], criadaEm: string, expiraEm: string) => ({ id, estado, criadaEm, expiraEm } as CasoDuvida);
+    const agora = '2026-12-02T12:00:00.000Z';
+    const ordem = ordenarCasosParaLista([
+      caso('vencido-novo', 'aguardando', '2026-12-02T11:00:00.000Z', '2026-12-02T11:30:00.000Z'),
+      caso('aberto-antigo', 'aguardando', '2026-12-01T13:00:00.000Z', '2026-12-02T13:00:00.000Z'),
+      caso('encerrado-novo', 'encerrada', '2026-12-02T11:59:00.000Z', '2026-12-03T11:59:00.000Z'),
+      caso('aberto-novo', 'revisao', '2026-12-02T10:00:00.000Z', '2026-12-03T10:00:00.000Z'),
+    ], agora).map(c => c.id);
+    expect(ordem).toEqual(['aberto-novo', 'aberto-antigo', 'encerrado-novo', 'vencido-novo']);
+  });
+});
 describe('dúvidas: escopo, deduplicação e primeira resposta', () => {
   it('código é exclusivo também entre empresas; correlação continua escopada', async () => { const c = await s.solicitarApoio(ator, p), a = { ...ator, empresaId: 'outra-empresa-ficticia' }; const outro = new ServicoDuvidas({ repositorio: banco.repositorio, autorizar: async () => true, contextoConversa: async () => ({ ...atual, empresaId: a.empresaId }), agora: () => horario, gerarCodigo: () => c.codigo }); await expect(outro.solicitarApoio(a, { ...p, empresaId: a.empresaId })).rejects.toThrow('COLISAO_CODIGO'); expect(await outro.listarCasos(a)).toEqual([]); });
   it('preserva IDs de mensagem do provedor com base64 e limites próprios', async () => { const c = await s.solicitarApoio(ator, { ...p, mensagemOrigemId: 'wamid.FICTICIO+/=' }); const r = await s.receberRespostaGrupo(ator, mensagem(c.codigo, { mensagemId: 'wamid.RESPOSTA_FICTICIA+/=' })); expect(r.resultado).toBe('reservada'); await expect(s.receberRespostaGrupo(ator, mensagem(c.codigo, { mensagemId: 'x'.repeat(513) }))).rejects.toThrow('MENSAGEM_ID_INVALIDO'); });
