@@ -148,6 +148,16 @@ describe('API fictícia do painel', () => {
     expect(depois.pronto).toBe(true);
     expect(depois.configuracao.telefones.comercial).toBe('5511900000001');
   });
+  it('limite diário: o painel recebe o teto e não salva acima dele', async () => {
+    const a = await cliente.agente();
+    expect(a.consumo?.tetoDiaCentavos).toBe(1000);
+    const pedido = (custoCentavosDia: number, versao: number) => ({ conteudo: { provedor: a.provedor, modelo: a.modelo, modo: a.modo, maxTokens: a.maxTokens, equipeApoio: a.equipeApoio, limites: a.limites, custoCentavosDia, autoridadeAutomatica: a.autoridadeAutomatica, grupoExterno: a.grupoExterno, moedaOrcamento: 'USD' as const }, versao, idempotencia: crypto.randomUUID() });
+    await expect(cliente.configurarAgente(pedido(1100, a.versao))).rejects.toBeInstanceOf(Error);
+    await cliente.configurarAgente(pedido(1000, a.versao));
+    const depois = await cliente.agente();
+    expect(depois.custoCentavosDia).toBe(1000);
+    expect(depois.consumo?.limiteDiaCentavos).toBe(1000);
+  });
   it('dúvidas ao consultor: configuração com as regras reais e quem responde', async () => {
     const d = await cliente.duvidasConsultor();
     expect(d.pronto).toBe(false);

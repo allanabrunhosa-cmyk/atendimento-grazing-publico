@@ -103,7 +103,10 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   // Passagem para humano: telefones e template fictícios; os chamados abertos acompanham o estado das conversas.
   let chamadosCfg: ConfiguracaoChamados = { habilitado: false, modeloNome: '', telefones: { comercial: '', suporte: '', gestor: '' } }, versaoChamados = 0;
   const modelosChamado = [{ nome: 'chamado_donatella', categoria: 'UTILITY', variaveis: 3 }, { nome: 'ola', categoria: 'MARKETING', variaveis: 2 }].filter(m => m.variaveis === 0 || m.variaveis === 3);
-  const estadoAgente = () => ({ ...configuracaoAgente, provedor: configuracaoAgente.provedor ?? 'anthropic', versao: versaoAgente, moedaOrcamento: 'USD', inferenciaHabilitada: false, credenciais: { anthropic: false, woo: false, voz: false }, enviosReais: false, prontoParaLigar: false, pendencias: ['Ambiente fictício: a Donatella não chama a IA, não consulta o site e não envia mensagens.'], estadoEfetivo: 'desligada', enviosHumanosHabilitados: false, idioma: 'pt-BR', fusoHorario: 'America/Sao_Paulo', horario: null, controle: { habilitada: false, ativadaEm: null }, teste: { disponivel: true, pendencias: [], limiteTotalCentavos: 0, reservadoCentavos: 0 } });
+  // Teto fictício do limite diário (o real vem da configuração privada do servidor).
+  const TETO_DIA_FICTICIO = 1000;
+  const reiniciaDiaUTC = () => { const d = agora(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString(); };
+  const estadoAgente = () => ({ ...configuracaoAgente, provedor: configuracaoAgente.provedor ?? 'anthropic', versao: versaoAgente, moedaOrcamento: 'USD', consumo: { moeda: 'USD' as const, reservaDiaCentavos: 0, totalReservadoCentavos: 0, limiteDiaCentavos: configuracaoAgente.custoCentavosDia, tetoDiaCentavos: TETO_DIA_FICTICIO, reiniciaDiaEm: reiniciaDiaUTC(), cobrancaConciliada: false as const }, inferenciaHabilitada: false, credenciais: { anthropic: false, woo: false, voz: false }, enviosReais: false, prontoParaLigar: false, pendencias: ['Ambiente fictício: a Donatella não chama a IA, não consulta o site e não envia mensagens.'], estadoEfetivo: 'desligada', enviosHumanosHabilitados: false, idioma: 'pt-BR', fusoHorario: 'America/Sao_Paulo', horario: null, controle: { habilitada: false, ativadaEm: null }, teste: { disponivel: true, pendencias: [], limiteTotalCentavos: 0, reservadoCentavos: 0 } });
 
   /** "Testar pergunta" sem IA: mostra o assunto e as fontes que a Donatella
    * receberia, seguindo a mesma escolha de fonte por assunto. */
@@ -213,6 +216,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     },
     async configurar(_i: IdentidadeOperacao, p: { conteudo: ConfiguracaoAgente; versao: number }) {
       conferir(versaoAgente, p.versao); validarConfiguracaoAgente(p.conteudo);
+      if (p.conteudo.custoCentavosDia > TETO_DIA_FICTICIO) falha('AGENTE_CONFIGURACAO_NAO_AUTORIZADA');
       if ((p.conteudo.modo === 'automatico') !== (configuracaoAgente.modo === 'automatico')) falha('AGENTE_USE_CONTROLE_LIGAR_PAUSAR');
       configuracaoAgente = structuredClone(p.conteudo); return { versao: ++versaoAgente };
     },
