@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import type {CapacidadeAtendimento,CapacidadeLegadaAtendimento} from '../permissoes/atendimento';
-export type IdentidadeOperacao={id:string;nome:string;perfilId:string;sessaoVersao:number;permissoes:string[];tipo?:'usuario'|'ia'|'automacao'};
+export type IdentidadeOperacao={id:string;nome:string;perfilId:string;sessaoVersao:number;permissoes:string[];tipo?:'usuario'|'ia'|'automacao';/** Consulta do HUB em nome do usuário: somente as leituras de operacao-acesso-delegado. */delegada?:true};
 export type AcaoOperacao=CapacidadeAtendimento|CapacidadeLegadaAtendimento;
 export type AutorizarOperacao=(identidade:IdentidadeOperacao,acao:AcaoOperacao,tx?:PoolClient)=>Promise<boolean>;
 export type ModoOperacao='homologacao'|'receber'|'operacao';
