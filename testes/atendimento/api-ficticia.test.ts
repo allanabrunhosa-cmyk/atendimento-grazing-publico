@@ -28,9 +28,9 @@ describe('API fictícia do painel', () => {
     expect(sessao.escritasReais).toBe(false);
     expect(sessao.usuario.permissoes).toContain('conhecimento.adicionar');
     const abertas = await cliente.conversas('', '', '', 0);
-    expect(abertas.registros.map(c => c.nome)).toEqual(['Marina Exemplo', 'Rafael Exemplo', 'Bruno Exemplo']);
-    expect(abertas.contagens).toMatchObject({ total: 3, ia: 1, humano: 1, pausado: 1, encerrada: 1 });
-    expect((await cliente.conversas('', 'ia', '', 0)).registros.map(c => c.nome)).toEqual(['Rafael Exemplo']);
+    expect(abertas.registros.map(c => c.nome)).toEqual(['Marina Exemplo', 'Carla Exemplo', 'Rafael Exemplo', 'Bruno Exemplo']);
+    expect(abertas.contagens).toMatchObject({ total: 4, ia: 2, humano: 1, pausado: 1, encerrada: 1 });
+    expect((await cliente.conversas('', 'ia', '', 0)).registros.map(c => c.nome)).toEqual(['Carla Exemplo', 'Rafael Exemplo']);
     expect((await cliente.conversas('', 'encerrada', '', 0)).registros.map(c => c.nome)).toEqual(['Joana Exemplo']);
   });
 

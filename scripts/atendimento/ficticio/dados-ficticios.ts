@@ -20,6 +20,8 @@ export function conversasFicticias(agora: Date): { conversas: ConversaFicticia[]
     conversas: [
       conversa('marina', 'Marina Exemplo', 'whatsapp', 'humano', { telefone: '+55 00 00000-0001', classificacao: 'cliente', responsavelId: USUARIO_FICTICIO.id, tags: ['entrega'], naoLidas: 1, pendentesResposta: 1 }),
       conversa('rafael', 'Rafael Exemplo', 'instagram', 'ia', { naoLidas: 1, pendentesResposta: 1 }),
+      // A Donatella está segurando esta conversa à espera da resposta de uma dúvida.
+      conversa('carla', 'Carla Exemplo', 'whatsapp', 'ia', { naoLidas: 1, pendentesResposta: 1 }),
       conversa('bruno', 'Bruno Exemplo', 'whatsapp', 'pausado', { telefone: '+55 00 00000-0002' }),
       conversa('joana', 'Joana Exemplo', 'whatsapp', 'encerrada', { telefone: '+55 00 00000-0003', classificacao: 'cliente' }),
     ],
@@ -30,6 +32,7 @@ export function conversasFicticias(agora: Date): { conversas: ConversaFicticia[]
       cliente('rafael', 1, 'Quanto custa a tábua para 10 pessoas?', 180),
       equipe('rafael', 2, 'Para 10 pessoas, o catálogo de exemplo tem a Tábua Exemplo G. O preço atualizado aparece no site.', 179, 'ia'),
       cliente('rafael', 3, 'Vocês fazem versão sem lactose?', 170),
+      cliente('carla', 1, 'Olá bom dia Tem encomenda para o dia 31/12', 8),
       cliente('bruno', 1, 'Vou ver com a minha esposa e te falo.', 60 * 26),
       equipe('bruno', 2, 'Combinado, Bruno! Fico no aguardo.', 60 * 26 - 3),
       cliente('joana', 1, 'Chegou tudo certinho, obrigada!', 60 * 48),

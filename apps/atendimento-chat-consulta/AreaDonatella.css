@@ -141,3 +141,55 @@
 .donatella-dialogo{display:grid;gap:14px;background:var(--card);color:var(--foreground)}.donatella-dialogo p{margin:0;line-height:1.6}
 .donatella-dialogo-topo{display:flex;align-items:center;justify-content:space-between;gap:16px}.donatella-dialogo-topo [data-slot=dialog-title]{margin:0}.donatella-dialogo-topo .close-icon{flex:none}
 .donatella-dialogo label{display:grid;gap:6px}.donatella-dialogo>.toolbar{justify-content:flex-end;flex-wrap:wrap}.donatella-dialogo>.toolbar .btn{margin-left:0}
+
+/* Aba Dúvidas */
+.donatella-duvidas{display:grid;gap:16px;min-width:0;align-content:start}
+.donatella-duvidas-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.donatella-duvidas-topo .donatella-intro{color:var(--muted-foreground);line-height:1.5}
+.donatella-duvidas-esperando .donatella-secao-titulo{color:var(--primary)}
+.donatella-duvidas-lista{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.donatella-duvida .donatella-item-cabeca strong{overflow-wrap:anywhere}
+.donatella-situacao[data-situacao=espera]{background:color-mix(in srgb,var(--primary) 12%,var(--card));color:var(--primary)}
+.donatella-situacao[data-situacao=nao_guardado]{background:var(--warning-bg);color:var(--warning)}
+.donatella-duvidas-grupo{gap:12px}
+.donatella-duvidas-grupo>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer}
+.donatella-duvidas-grupo>summary::-webkit-details-marker{display:none}
+.donatella-duvidas-grupo>summary>span{display:grid;gap:2px}.donatella-duvidas-grupo>summary strong{font-size:15px}.donatella-duvidas-grupo>summary small{font-size:13px}
+.donatella-duvidas-grupo>summary>svg{flex:none;color:var(--muted-foreground);transition:transform .15s}
+.donatella-duvidas-grupo[open]>summary>svg{transform:rotate(180deg)}
+.donatella-duvidas-grupo>summary:focus-visible{outline:2px solid var(--primary);outline-offset:4px;border-radius:8px}
+
+.donatella-responder{display:grid;gap:14px;min-width:0}
+.donatella-duvida-contexto{display:grid;gap:8px;padding:10px 12px;border-radius:12px;background:var(--surface)}
+.donatella-duvida-cliente{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px}
+.area-donatella .donatella-duvida-cliente .btn{margin-left:0}
+.donatella-duvida-mensagens{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.donatella-duvida-mensagens li{display:grid;gap:1px;max-width:min(560px,92%);padding:6px 10px;border-radius:10px;background:var(--card);font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.donatella-duvida-mensagens li[data-autor=atendimento]{justify-self:end;background:color-mix(in srgb,var(--primary) 8%,var(--card))}
+.donatella-duvida-mensagens small{font-size:11px;font-weight:600;color:var(--muted-foreground)}
+.donatella-duvida-aviso{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:13px;line-height:1.5;color:var(--muted-foreground)}
+.donatella-duvida-aviso>svg{flex:none;margin-top:2px;color:var(--primary)}
+.donatella-campo{display:grid;gap:6px;font-size:14px;font-weight:600}
+.donatella-campo .field{font-weight:400}
+.donatella-resposta-dada{display:grid;gap:4px;padding:10px 12px;border-left:3px solid var(--operacao-acao);border-radius:0 10px 10px 0;background:var(--surface)}
+.donatella-resposta-dada small{font-size:12px;color:var(--muted-foreground)}.donatella-resposta-dada p{margin:0;line-height:1.55;white-space:pre-wrap}
+
+.donatella-campo-grupo{display:grid;gap:6px}.donatella-campo-grupo>small{font-size:12px;line-height:1.45}
+.donatella-feito{padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--success) 10%,var(--card));font-size:14px;line-height:1.5;scroll-margin-top:96px}
+.donatella-ensinar{--tom:#0d9488;display:grid;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:var(--card)}
+.donatella-ensinar[data-ligado=true]{border-color:color-mix(in srgb,var(--tom) 40%,var(--border));background:color-mix(in srgb,var(--tom) 4%,var(--card))}
+.donatella-ensinar-chave{display:flex;align-items:flex-start;gap:12px;cursor:pointer}
+.donatella-ensinar-chave>span:last-child{display:grid;gap:2px}
+.donatella-ensinar-chave strong{font-size:14px}.donatella-ensinar-chave small{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
+.donatella-ensinar-chave .donatella-interruptor{margin-top:1px}
+.donatella-ensinar-campos{display:grid;gap:12px}
+.donatella-ensinar-campos>small{font-size:12px;line-height:1.45}
+.donatella-ensinar .donatella-escolhas{padding:0;border:0}
+.donatella-ensinar .donatella-escolhas>div{align-items:center}
+.donatella-dia{width:auto;min-width:160px;padding-block:5px}
+.donatella-parecido{display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:var(--warning-bg);font-size:13px;line-height:1.5}
+.donatella-parecido .operacao-check{font-size:13px}
+.donatella-responder-acoes{flex-wrap:wrap;align-items:center;gap:8px}
+.area-donatella .donatella-responder-acoes .btn{margin-left:0}
+.donatella-confirmar{flex:1;min-width:220px;font-size:13px}
+@media(max-width:650px){.donatella-duvidas-topo{flex-direction:column}}
