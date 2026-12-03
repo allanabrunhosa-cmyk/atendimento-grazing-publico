@@ -5,9 +5,9 @@ import {CampoBusca} from '../../src/components/campo-busca';
 import type {CandidatoConhecimento,VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
 import {limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao,type SessaoOperacao,type SkillOperacao} from './operacao-api';
 import {ImportarFontesConhecimento,NovaFonteConhecimento} from './EntradaConhecimento';
-import {ASSUNTOS_CONHECIMENTO,ROTULO_ESCOPO,ROTULO_SITUACAO,bloqueioAprovacao,nomeAssunto,preferidoPelaSkill,situacaoConhecimento,versaoAtual,type SituacaoConhecimento} from './area-donatella-dados';
+import {ASSUNTOS_CONHECIMENTO,ROTULO_ESCOPO,ROTULO_SITUACAO,bloqueioAprovacao,nomeAssunto,preferidoPelaSkill,primeiraMaiuscula,situacaoConhecimento,versaoAtual,type SituacaoConhecimento} from './area-donatella-dados';
 
-type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;skills:SkillOperacao[]|null;aoMudar:()=>void};
+type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;skills:SkillOperacao[]|null;aoMudar:()=>void;revisao?:number};
 type Item={c:CandidatoConhecimento;v:VersaoConhecimento;situacao:SituacaoConhecimento};
 const dia=(s:string)=>new Date(s).toLocaleDateString('pt-BR');
 const paraLocal=(s:string)=>{const d=new Date(s);return Number.isFinite(d.getTime())?new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16):'';};
@@ -17,13 +17,13 @@ const ORDEM:Record<SituacaoConhecimento,number>={revisar:0,em_uso:1,futuro:2,ven
 /** De onde veio a versão, pelo registro de origem gravado no servidor. */
 const origem=(v:VersaoConhecimento)=>v.fonteCasoId.startsWith('painel:')?'Escrito no painel':v.fonteCasoId.startsWith('documento:')?'Preparação inicial':'Veio de uma dúvida respondida';
 
-export default function ConhecimentoArea({cliente,sessao,falhar,avisar,alteracoes,skills,aoMudar}:Props){
+export default function ConhecimentoArea({cliente,sessao,falhar,avisar,alteracoes,skills,aoMudar,revisao=0}:Props){
  const permissoes=sessao.usuario.permissoes,pode=permissoes.includes('conhecimento.editar'),podeExcluir=permissoes.includes('conhecimento.excluir'),podeAdicionar=permissoes.includes('conhecimento.adicionar');
  const [candidatos,setCandidatos]=useState<CandidatoConhecimento[]|null>(null),[ocupado,setOcupado]=useState(false),[busca,setBusca]=useState(''),[assunto,setAssunto]=useState<string|null>(null),[aberto,setAberto]=useState<string|null>(null),[adicionar,setAdicionar]=useState(false),[antigos,setAntigos]=useState(false);
  const [edicao,setEdicao]=useState<{id:string;resposta:string;vigenteAte:string}|null>(null),[arquivar,setArquivar]=useState<Item|null>(null),[motivo,setMotivo]=useState(''),[erroDialogo,setErroDialogo]=useState('');
  const [agora,setAgora]=useState(()=>Date.now());
  const atualizar=useCallback(async()=>{setOcupado(true);try{const lidos=await cliente.conhecimento();setAgora(Date.now());setCandidatos(lidos);}catch(e){falhar(e);}finally{setOcupado(false);}},[cliente,falhar]);
- useEffect(()=>{let vivo=true;queueMicrotask(()=>{if(vivo)void atualizar();});return()=>{vivo=false;};},[atualizar]);
+ useEffect(()=>{let vivo=true;queueMicrotask(()=>{if(vivo)void atualizar();});return()=>{vivo=false;};},[atualizar,revisao]);
  const editando=!!edicao&&(()=>{const c=candidatos?.find(x=>x.id===edicao.id),v=c&&versaoAtual(c);return !!v&&(edicao.resposta!==v.resposta||edicao.vigenteAte!==paraLocal(v.vigenteAte));})();
  useEffect(()=>{alteracoes?.('conhecimento',editando);return()=>alteracoes?.('conhecimento',false);},[alteracoes,editando]);
  const itens=useMemo(()=>(candidatos??[]).flatMap(c=>{const v=versaoAtual(c);return v?[{c,v,situacao:situacaoConhecimento(v,agora)}]:[];}),[candidatos,agora]);
@@ -53,7 +53,7 @@ export default function ConhecimentoArea({cliente,sessao,falhar,avisar,alteracoe
   {revisar.length>0&&!termo&&<section className="panel donatella-revisar" aria-label="Para revisar">
    <div className="donatella-secao-titulo"><Inbox size={18} aria-hidden="true"/><h2>Para revisar · {revisar.length}</h2></div>
    <p className="muted">Respostas que você deu nas dúvidas dela, ou que alguém escreveu aqui. Ao aprovar, você confirma que a resposta não tem dado pessoal e não contradiz o que já está em uso.</p>
-   <ul>{revisar.map(i=><li key={i.c.id} className="donatella-revisar-item"><div><strong>{i.v.pergunta}</strong><p>{i.v.resposta}</p><small className="muted">{origem(i.v)} · {nomeAssunto(i.v.categoria)} · {ROTULO_ESCOPO[i.v.escopo]??i.v.escopo}</small>{i.v.conflitos.length>0&&<small className="donatella-aviso"><TriangleAlert size={14} aria-hidden="true"/>Pode contradizer: {i.v.conflitos.join('; ')}</small>}</div>{acoesRevisao(i)}</li>)}</ul>
+   <ul>{revisar.map(i=><li key={i.c.id} className="donatella-revisar-item"><div><strong>{primeiraMaiuscula(i.v.pergunta)}</strong><p>{i.v.resposta}</p><small className="muted">{origem(i.v)} · {nomeAssunto(i.v.categoria)} · {ROTULO_ESCOPO[i.v.escopo]??i.v.escopo}</small>{i.v.conflitos.length>0&&<small className="donatella-aviso"><TriangleAlert size={14} aria-hidden="true"/>Pode contradizer: {i.v.conflitos.join('; ')}</small>}</div>{acoesRevisao(i)}</li>)}</ul>
   </section>}
 
   {!termo&&<section className="donatella-grupo" aria-label="Assuntos">
@@ -65,7 +65,7 @@ export default function ConhecimentoArea({cliente,sessao,falhar,avisar,alteracoe
    <div className="toolbar"><h2>{termo?`Resultado da busca · ${visiveis.length}`:assunto?nomeAssunto(assunto):'Todo o conhecimento'}</h2><span className="flex-spacer"/>{assunto&&!termo&&<button type="button" className="btn" onClick={()=>setAssunto(null)}>Ver todos os assuntos</button>}<label className="operacao-check"><input type="checkbox" checked={antigos} onChange={e=>setAntigos(e.target.checked)}/>Mostrar arquivados e descartados</label></div>
    {!visiveis.length?<p className="empty-state">{termo?'Nada encontrado com essa busca.':itens.length?'Nenhum item neste assunto ainda.':'A Donatella ainda não tem conhecimento cadastrado. Adicione o primeiro, ou responda às dúvidas dela: as respostas chegam aqui para revisar.'}</p>:
    <ul>{visiveis.map(i=>{const abertoAgora=aberto===i.c.id,quem=ativas.filter(s=>preferidoPelaSkill(s,i.v)).map(s=>s.nome);return <li key={i.c.id} className={'donatella-item'+(abertoAgora?' aberto':'')}>
-    <button type="button" className="donatella-item-cabeca" aria-expanded={abertoAgora} onClick={()=>{setAberto(abertoAgora?null:i.c.id);setEdicao(null);}}><span><strong>{i.v.pergunta}</strong>{!abertoAgora&&<small className="muted">{i.v.resposta}</small>}</span><span className="donatella-situacao" data-situacao={i.situacao}>{ROTULO_SITUACAO[i.situacao]}</span><ChevronDown size={17} aria-hidden="true"/></button>
+    <button type="button" className="donatella-item-cabeca" aria-expanded={abertoAgora} onClick={()=>{setAberto(abertoAgora?null:i.c.id);setEdicao(null);}}><span><strong>{primeiraMaiuscula(i.v.pergunta)}</strong>{!abertoAgora&&<small className="muted">{i.v.resposta}</small>}</span><span className="donatella-situacao" data-situacao={i.situacao}>{ROTULO_SITUACAO[i.situacao]}</span><ChevronDown size={17} aria-hidden="true"/></button>
     {abertoAgora&&<div className="donatella-item-corpo">
      {edicao?.id===i.c.id?<div className="operacao-form"><label>Nova resposta<textarea className="field" rows={6} maxLength={6000} value={edicao.resposta} onChange={e=>setEdicao({...edicao,resposta:limparTextoOperacao(e.target.value,6000)})}/></label><label>Vale até<input className="field" type="datetime-local" value={edicao.vigenteAte} onChange={e=>setEdicao({...edicao,vigenteAte:e.target.value})}/></label><p className="muted">Ao salvar, a resposta atual sai de uso e a nova vai para “Para revisar”. A Donatella volta a usar quando você aprovar.</p><div className="toolbar"><button type="button" className="btn" onClick={()=>setEdicao(null)}>Cancelar</button><button type="button" className="btn primary" disabled={ocupado||!edicao.resposta.trim()||edicao.resposta===i.v.resposta&&edicao.vigenteAte===paraLocal(i.v.vigenteAte)} onClick={()=>void salvarEdicao(i)}>Salvar nova versão</button></div></div>:<>
       <p className="conhecimento-texto">{i.v.resposta}</p>

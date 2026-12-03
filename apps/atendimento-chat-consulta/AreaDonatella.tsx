@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState,type KeyboardEvent} from 'react';
-import {ArrowRight,BookOpen,CircleCheck,FlaskConical,Lock,RefreshCw,SlidersHorizontal,Sparkles,TriangleAlert,LayoutDashboard} from 'lucide-react';
-import type {CandidatoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
+import {ArrowRight,BookOpen,CircleCheck,FlaskConical,Lock,MessageCircleQuestion,RefreshCw,SlidersHorizontal,Sparkles,TriangleAlert,LayoutDashboard} from 'lucide-react';
+import type {CandidatoConhecimento,CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
 import {NOME_ESFORCO,perfilModeloIA} from '../../src/lib/atendimento/ia-modelos';
 import type {ChamadosOperacao,ClienteOperacao,DuvidasConsultorOperacao,EntregaOperacao,EstadoAgenteOperacao,SessaoOperacao,SkillsOperacao} from './operacao-api';
 import PainelAgenteDonatella from './AgenteDonatella';
@@ -8,16 +8,17 @@ import {StatusComercialOperacao} from './ComercialConversa';
 import {nomeModelo} from './SeletorModeloAgente';
 import SkillsArea from './SkillsArea';
 import ConhecimentoArea from './ConhecimentoArea';
-import {ABAS_DONATELLA,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
+import DuvidasArea from './DuvidasArea';
+import {ABAS_DONATELLA,grupoDuvida,numerosDuvidas7d,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
 import './AreaDonatella.css';
 
-type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;aba:AbaDonatella;mudarAba:(a:AbaDonatella)=>void;detalhe:string|null;abrirDetalhe:(d:string|null)=>void};
+type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;aba:AbaDonatella;mudarAba:(a:AbaDonatella)=>void;detalhe:string|null;abrirDetalhe:(d:string|null)=>void;abrirConversa?:(conversaId:string)=>void};
 /** `lidoEm` é o instante da última leitura: vigência e contagens usam esse relógio. */
-export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null};
-const VAZIO:ResumoDonatella={lidoEm:0,agente:null,skills:null,conhecimento:null,duvidas:null,chamados:null,entrega:null};
+export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null;casos:CasoDuvida[]|null};
+const VAZIO:ResumoDonatella={lidoEm:0,agente:null,skills:null,conhecimento:null,duvidas:null,chamados:null,entrega:null,casos:null};
 const usd=(centavos:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'USD'}).format(centavos/100);
 const plural=(n:number,um:string,varios:string)=>`${n} ${n===1?um:varios}`;
-const ICONES={visao:LayoutDashboard,skills:Sparkles,conhecimento:BookOpen,ajustes:SlidersHorizontal};
+const ICONES={visao:LayoutDashboard,duvidas:MessageCircleQuestion,skills:Sparkles,conhecimento:BookOpen,ajustes:SlidersHorizontal};
 
 /** Leitura única que alimenta o cabeçalho, a Visão geral e os contadores das
  * abas. Cada parte só é consultada com a permissão de visualizar dela; uma
@@ -31,6 +32,7 @@ function useResumoDonatella(cliente:ClienteOperacao,sessao:SessaoOperacao,falhar
   if(pode('ia.visualizar'))partes.push(['agente',()=>cliente.agente()],['entrega',()=>cliente.entrega()],['duvidas',()=>cliente.duvidasConsultor()],['chamados',()=>cliente.chamadosConfig()]);
   if(pode('skills.visualizar'))partes.push(['skills',()=>cliente.skills()]);
   if(pode('conhecimento.visualizar'))partes.push(['conhecimento',()=>cliente.conhecimento()]);
+  if(pode('duvidas.visualizar'))partes.push(['casos',()=>cliente.duvidas()]);
   setCarregando(true);
   await Promise.all(partes.map(async([chave,ler])=>{try{const valor=await ler();setResumo(r=>({...r,lidoEm:Date.now(),[chave]:valor}));}catch(e){if(e instanceof Error&&e.message==='LOGIN')falhar(e);}}));
   setCarregando(false);
@@ -39,12 +41,16 @@ function useResumoDonatella(cliente:ClienteOperacao,sessao:SessaoOperacao,falhar
  return {resumo,carregando,carregar};
 }
 
+/** Dúvidas que o cliente ainda pode estar esperando (últimas 24 h, sem resposta). */
+const esperandoVoce=(r:ResumoDonatella,agora:number)=>r.casos?.filter(c=>grupoDuvida(c,agora)==='esperando').length??0;
+
 /** O que está esperando uma ação de alguém, com o atalho para resolver. */
 function pendenciasDonatella(r:ResumoDonatella,agora:number){
  const itens:{id:string;texto:string;aba?:AbaDonatella;detalhe?:string}[]=[];
+ const esperando=esperandoVoce(r,agora);
+ if(esperando)itens.push({id:'duvidas',texto:plural(esperando,'dúvida esperando sua resposta','dúvidas esperando sua resposta'),aba:'duvidas'});
  const revisar=r.conhecimento?.filter(c=>{const v=versaoAtual(c);return v&&situacaoConhecimento(v,agora)==='revisar';}).length??0;
  if(revisar)itens.push({id:'revisar',texto:plural(revisar,'conhecimento para revisar','conhecimentos para revisar'),aba:'conhecimento'});
- if(r.duvidas?.abertas)itens.push({id:'duvidas',texto:plural(r.duvidas.abertas,'dúvida esperando sua resposta','dúvidas esperando sua resposta')+' (no seu WhatsApp ou em Chat › Dúvidas do Agente)'});
  const entrega=r.skills?.conteudo.skills.find(s=>s.ferramentas.includes('delivery_conditions'));
  if(entrega?.habilitada&&r.entrega&&!r.entrega.aprovada)itens.push({id:'entrega',texto:`${entrega.nome} está ligada, mas as condições de entrega não foram aprovadas`,aba:'skills',detalhe:'skill:'+entrega.id});
  if(r.agente?.estadoEfetivo==='bloqueada')itens.push({id:'bloqueada',texto:'A Donatella está bloqueada. Confira o motivo em Ajustes',aba:'ajustes'});
@@ -52,7 +58,7 @@ function pendenciasDonatella(r:ResumoDonatella,agora:number){
  return itens;
 }
 
-export default function AreaDonatella({cliente,sessao,falhar,avisar,alteracoes,aba,mudarAba,detalhe,abrirDetalhe}:Props){
+export default function AreaDonatella({cliente,sessao,falhar,avisar,alteracoes,aba,mudarAba,detalhe,abrirDetalhe,abrirConversa}:Props){
  const permite=(p:string)=>sessao.usuario.permissoes.includes(p as never);
  const {resumo,carregar}=useResumoDonatella(cliente,sessao,falhar);
  const agora=resumo.lidoEm;
@@ -64,10 +70,12 @@ export default function AreaDonatella({cliente,sessao,falhar,avisar,alteracoes,a
  const registrar=useCallback((id:string,ativo:boolean)=>{locais.current[id]=ativo;alteracoes?.(id,ativo);},[alteracoes]);
  const temAlteracoes=useCallback((exceto:string[])=>Object.entries(locais.current).some(([id,ativo])=>ativo&&!exceto.includes(id)),[]);
  const testePendente=useRef(false);
- const abas=ABAS_DONATELLA.filter(a=>a.id==='conhecimento'?permite('conhecimento.visualizar'):a.id==='skills'?permite('skills.visualizar')||permite('ia.visualizar')||permite('tom.visualizar'):permite('ia.visualizar'));
+ // Respostas guardadas pela aba Dúvidas aparecem no Conhecimento sem trocar de página.
+ const [revConhecimento,setRevConhecimento]=useState(0);
+ const abas=ABAS_DONATELLA.filter(a=>a.id==='duvidas'?permite('duvidas.visualizar'):a.id==='conhecimento'?permite('conhecimento.visualizar'):a.id==='skills'?permite('skills.visualizar')||permite('ia.visualizar')||permite('tom.visualizar'):permite('ia.visualizar'));
  const atual=abas.some(a=>a.id===aba)?aba:abas[0]?.id;
  const revisar=resumo.conhecimento?.filter(c=>{const v=versaoAtual(c);return v&&situacaoConhecimento(v,agora)==='revisar';}).length??0;
- const pendencias=pendenciasDonatella(resumo,agora);
+ const pendencias=pendenciasDonatella(resumo,agora),esperando=esperandoVoce(resumo,agora);
  useEffect(()=>{if(atual!=='ajustes'||!testePendente.current)return;let tentativas=0;const t=setInterval(()=>{const alvo=document.querySelector<HTMLElement>('[aria-label="Teste da Donatella"]');if(alvo||++tentativas>50){clearInterval(t);testePendente.current=false;if(alvo){alvo.scrollIntoView({behavior:'smooth',block:'start'});alvo.querySelector<HTMLTextAreaElement>('textarea')?.focus({preventScroll:true});}}},100);return()=>clearInterval(t);},[atual]);
  function irPara(a:AbaDonatella,d?:string){if(d)abrirDetalhe(d);mudarAba(a);}
  function testar(){testePendente.current=true;if(atual==='ajustes'){const alvo=document.querySelector<HTMLElement>('[aria-label="Teste da Donatella"]');if(alvo){testePendente.current=false;alvo.scrollIntoView({behavior:'smooth',block:'start'});alvo.querySelector<HTMLTextAreaElement>('textarea')?.focus({preventScroll:true});}}else mudarAba('ajustes');}
@@ -77,13 +85,14 @@ export default function AreaDonatella({cliente,sessao,falhar,avisar,alteracoes,a
  return <div className="area-donatella">
   {permite('ia.visualizar')&&<CabecalhoDonatella agente={resumo.agente} testar={testar} ajustar={()=>mudarAba('ajustes')}/>}
   <div className="donatella-abas" role="tablist" aria-label="Áreas da Donatella" onKeyDown={teclado}>
-   {abas.map(a=>{const Icone=ICONES[a.id];return <button key={a.id} id={'aba-donatella-'+a.id} role="tab" aria-selected={atual===a.id} aria-controls={'painel-donatella-'+a.id} tabIndex={atual===a.id?0:-1} className={'donatella-aba'+(atual===a.id?' ativa':'')} onClick={()=>mudarAba(a.id)}><Icone size={17} aria-hidden="true"/>{a.nome}{a.id==='conhecimento'&&revisar>0&&<span className="donatella-contador" aria-label={plural(revisar,'para revisar','para revisar')}>{revisar}</span>}</button>;})}
+   {abas.map(a=>{const Icone=ICONES[a.id];return <button key={a.id} id={'aba-donatella-'+a.id} role="tab" aria-selected={atual===a.id} aria-controls={'painel-donatella-'+a.id} tabIndex={atual===a.id?0:-1} className={'donatella-aba'+(atual===a.id?' ativa':'')} onClick={()=>mudarAba(a.id)}><Icone size={17} aria-hidden="true"/>{a.nome}{a.id==='duvidas'&&esperando>0&&<span className="donatella-contador" aria-label={plural(esperando,'esperando você','esperando você')}>{esperando}</span>}{a.id==='conhecimento'&&revisar>0&&<span className="donatella-contador" aria-label={plural(revisar,'para revisar','para revisar')}>{revisar}</span>}</button>;})}
   </div>
   {pendencias.length>0&&atual!=='visao'&&<div className="donatella-faixa" role="status"><TriangleAlert size={17} aria-hidden="true"/><span><strong>Precisa de você:</strong> {pendencias.map((p,i)=><span key={p.id}>{i>0&&' · '}{p.aba?<button type="button" className="donatella-link" onClick={()=>irPara(p.aba!,p.detalhe)}>{p.texto}</button>:p.texto}</span>)}</span></div>}
   {abas.map(a=>visitadas.has(a.id)||a.id===atual?<div key={a.id} role="tabpanel" id={'painel-donatella-'+a.id} aria-labelledby={'aba-donatella-'+a.id} hidden={a.id!==atual} className="donatella-painel">
    {a.id==='visao'?<VisaoGeral resumo={resumo} pendencias={pendencias} irPara={irPara} atualizar={()=>void carregar()} permite={permite}/>
+   :a.id==='duvidas'?<DuvidasArea {...props} conhecimento={resumo.conhecimento} aoMudar={()=>{void carregar();setRevConhecimento(r=>r+1);}} abrirConversa={abrirConversa}/>
    :a.id==='skills'?<SkillsArea {...props} resumo={resumo} recarregar={()=>void carregar()} detalhe={detalhe} abrirDetalhe={abrirDetalhe} temAlteracoes={temAlteracoes} verConhecimento={()=>mudarAba('conhecimento')}/>
-   :a.id==='conhecimento'?<ConhecimentoArea {...props} skills={resumo.skills?.conteudo.skills??null} aoMudar={()=>void carregar()}/>
+   :a.id==='conhecimento'?<ConhecimentoArea {...props} skills={resumo.skills?.conteudo.skills??null} aoMudar={()=>void carregar()} revisao={revConhecimento}/>
    :<div className="operacao-paineis configuracao-donatella donatella-ajustes"><StatusComercialOperacao cliente={cliente} podeConsultar={permite('consultar')}/><PainelAgenteDonatella {...props} semEscalacao/></div>}
   </div>:null)}
  </div>;
@@ -109,7 +118,7 @@ const PASSOS=[
 ];
 
 function VisaoGeral({resumo,pendencias,irPara,atualizar,permite}:{resumo:ResumoDonatella;pendencias:ReturnType<typeof pendenciasDonatella>;irPara:(a:AbaDonatella,d?:string)=>void;atualizar:()=>void;permite:(p:string)=>boolean}){
- const a=resumo.agente,o=a?.observacao,d=resumo.duvidas,motivos=o?.motivos.slice(0,6)??[],maior=Math.max(1,...motivos.map(m=>m.total));
+ const a=resumo.agente,o=a?.observacao,d=resumo.duvidas,n=resumo.casos?numerosDuvidas7d(resumo.casos,resumo.conhecimento??[],resumo.lidoEm||Date.now()):d&&{respondidas:d.respondidas7d,guardadas:d.guardadas7d},motivos=o?.motivos.slice(0,6)??[],maior=Math.max(1,...motivos.map(m=>m.total));
  return <div className="donatella-visao">
   <section className="panel donatella-bloco" aria-label="Precisa de você">
    <div className="toolbar"><h2>Precisa de você</h2><span className="flex-spacer"/><button type="button" className="btn icon" aria-label="Atualizar visão geral" onClick={atualizar}><RefreshCw size={17}/></button></div>
@@ -124,7 +133,7 @@ function VisaoGeral({resumo,pendencias,irPara,atualizar,permite}:{resumo:ResumoD
     <div><span>Falhas</span><strong>{o?.falhas??'—'}</strong><small>limite do dia ou IA indisponível</small></div>
    </div>:<p className="muted" role="status">Conferindo os números…</p>}
    {a&&!o&&<p className="muted">O servidor ainda não registrou atendimentos da Donatella.</p>}
-   {d&&<p className="muted">Nos últimos 7 dias você respondeu {plural(d.respondidas7d,'dúvida','dúvidas')} dela; {plural(d.guardadas7d,'virou','viraram')} conhecimento e {d.equipe7d} {d.equipe7d===1?'foi':'foram'} para a equipe.</p>}
+   {n&&<p className="muted">Nos últimos 7 dias você respondeu {plural(n.respondidas,'dúvida','dúvidas')} dela; {plural(n.guardadas,'virou','viraram')} conhecimento{d?<> e {d.equipe7d} {d.equipe7d===1?'foi':'foram'} para a equipe</>:null}.</p>}
   </section>}
   <section className="panel donatella-bloco donatella-montagem" aria-label="Como cada resposta é montada">
    <h2>Como cada resposta é montada</h2>

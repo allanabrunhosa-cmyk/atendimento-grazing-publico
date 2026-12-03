@@ -69,7 +69,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   const avisar = (novaMensagem = false) => { for (const r of sse) r.write(`event: alteracao\ndata: ${JSON.stringify({ novaMensagem })}\n\n`); };
   const conversa = (id: unknown) => conversas.find(c => c.id === id) ?? falha('OPERACAO_CONVERSA_AUSENTE');
 
-  const duvidas = new ServicoDuvidas({
+  const depsDuvidas: ConstructorParameters<typeof ServicoDuvidas>[0] = {
     repositorio: new RepositorioDuvidasMemoria(),
     autorizar: async (_tx, a, _permissao, escopo) => a.empresaId === EMPRESA_FICTICIA && escopo.empresaId === EMPRESA_FICTICIA && [identidade.id, 'donatella'].includes(a.id),
     contextoConversa: async (_tx, empresaId, conversaId) => {
@@ -85,7 +85,8 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       return { intencaoId };
     },
     agora,
-  });
+  };
+  const duvidas = new ServicoDuvidas(depsDuvidas);
 
   // Fontes de exemplo entram pelas mesmas regras do painel.
   const vigenteDe = new Date(agora().getTime() - 86400000).toISOString(), vigenteAte = new Date(agora().getTime() + 365 * 86400000).toISOString();
@@ -94,6 +95,22 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     if (f.aprovada) await duvidas.revisarConhecimento(ator, { id: c.id, revisao: c.revisao, decisao: 'aprovar', motivo: 'Fonte de exemplo do ambiente fictício.', minimizacaoRevisada: true, conflitosResolvidos: true });
   }
   await duvidas.solicitarApoio({ id: 'donatella', empresaId: EMPRESA_FICTICIA, versaoSessao: 1 }, { empresaId: EMPRESA_FICTICIA, conversaId: 'demo-conversa-rafael', versaoConversa: 1, mensagemOrigemId: 'demo-msg-rafael-3', pergunta: 'Vocês fazem versão sem lactose?', contextoFactual: '', dadosNecessarios: 'Confirmar se existe opção sem lactose e como o cliente pede.', fontes: [], motivo: 'fonte_insuficiente', equipeId: EQUIPE_FICTICIA.id, prioridade: 'normal', expiraEm: new Date(agora().getTime() + 2 * 86400000).toISOString() });
+  // Mais dúvidas de exemplo para a aba Dúvidas: uma sobre data (31/12), uma com a
+  // conversa já na equipe, uma antiga e uma respondida sem guardar. O caso só nasce
+  // em conversa com a Donatella, então a conversa fica com ela só durante a criação.
+  const donatella: AtorDuvidas = { id: 'donatella', empresaId: EMPRESA_FICTICIA, versaoSessao: 1 };
+  const semear = async (dias: number, id: string, pergunta: string, mensagem: string, tema: string) => {
+    const c = conversa('demo-conversa-' + id), estado = c.estado; c.estado = 'ia';
+    try {
+      const servico = dias ? new ServicoDuvidas({ ...depsDuvidas, agora: () => new Date(agora().getTime() - dias * 86400000) }) : duvidas;
+      return await servico.solicitarApoio(donatella, { empresaId: EMPRESA_FICTICIA, conversaId: c.id, versaoConversa: c.versao, mensagemOrigemId: mensagem, pergunta, contextoFactual: `Tema: ${tema}. Motivo: PROVEDOR_SOLICITOU_APOIO. Contexto disponível no histórico da conversa.`, dadosNecessarios: 'Resposta humana conferida para este atendimento.', fontes: [], motivo: 'fonte_insuficiente', equipeId: EQUIPE_FICTICIA.id, prioridade: 'normal', expiraEm: new Date(agora().getTime() - dias * 86400000 + 2 * 86400000).toISOString() });
+    } finally { c.estado = estado; }
+  };
+  await semear(0, 'carla', 'Olá bom dia Tem encomenda para o dia 31/12', 'demo-msg-carla-1', 'procedimento');
+  await semear(0, 'marina', 'É no centro. Dá para receber até as 11h?', 'demo-msg-marina-3', 'frete');
+  await semear(3, 'bruno', 'Vocês aceitam vale-refeição?', 'demo-msg-bruno-1', 'procedimento');
+  const notaFiscal = await semear(2, 'joana', 'Vocês emitem nota fiscal?', 'demo-msg-joana-1', 'procedimento');
+  await duvidas.responder(ator, { casoId: notaFiscal.id, revisao: notaFiscal.revisao, mensagemId: 'demo-resposta-nota-fiscal', texto: 'Emitimos, sim! A nota fiscal de exemplo sai junto com o pedido; é só informar o documento na finalização do pedido no site.' });
 
   // Configuração da Donatella, com as validações reais.
   let configuracaoAgente: ConfiguracaoAgente = { modo: 'desligado', provedor: 'anthropic', modelo: 'claude-sonnet-4-5-20250929', maxTokens: 512, equipeApoio: EQUIPE_FICTICIA.id, limites: { maxChamadas: 2, custoPorChamadaCentavos: 50, maxCustoCentavos: 100, maxDuracaoMs: 30000, timeoutChamadaMs: 20000 }, custoCentavosDia: 500, moedaOrcamento: 'USD', autoridadeAutomatica: false, grupoExterno: 'indisponivel' };
@@ -196,15 +213,28 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
 
   // Dois chamados fictícios nas primeiras conversas com a Donatella; somem quando alguém assume.
   const inicioChamados = agora().getTime();
-  const chamadosAbertos = () => conversas.filter(c => c.estado === 'ia').slice(0, 2).map((c, i) => ({ id: '00000000-0000-4000-a000-00000000000' + (i + 1), conversaId: c.id, nome: c.nome, equipe: i === 0 ? 'comercial' as const : 'suporte' as const, motivo: i === 0 ? 'PEDIDO_CORPORATIVO' : 'SEM_FONTE_VIGENTE', resumo: i === 0 ? 'Pedido corporativo: “Preciso de um café da manhã para 40 pessoas na empresa dia 12”' : 'Dúvida sem resposta: “O pedido que chegou hoje veio sem os talheres, como resolvo?”', abertoEm: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString(), avisos: [{ etapa: 'aviso' as const, destino: i === 0 ? 'comercial' as const : 'suporte' as const, estado: 'enfileirado' as const, em: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString() }] }));
+  const chamadosAbertos = () => conversas.filter(c => c.estado === 'ia' && c.id !== 'demo-conversa-carla').slice(0, 2).map((c, i) => ({ id: '00000000-0000-4000-a000-00000000000' + (i + 1), conversaId: c.id, nome: c.nome, equipe: i === 0 ? 'comercial' as const : 'suporte' as const, motivo: i === 0 ? 'PEDIDO_CORPORATIVO' : 'SEM_FONTE_VIGENTE', resumo: i === 0 ? 'Pedido corporativo: “Preciso de um café da manhã para 40 pessoas na empresa dia 12”' : 'Dúvida sem resposta: “O pedido que chegou hoje veio sem os talheres, como resolvo?”', abertoEm: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString(), avisos: [{ etapa: 'aviso' as const, destino: i === 0 ? 'comercial' as const : 'suporte' as const, estado: 'enfileirado' as const, em: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString() }] }));
   // Dúvidas ao consultor: celular e template fictícios; uma dúvida de exemplo espera a resposta.
   let duvidasCfg: EntradaDuvidas = { habilitado: false, telefone: '', modeloNome: '', esperaMin: 10, diretoEquipe: ['revisao'] }, versaoDuvidas = 0, nomeDelegado: string | null = null;
   const modelosDuvida = [{ nome: 'chamado_donatella', categoria: 'UTILITY', variaveis: 3 }, { nome: 'duvida_donatella', categoria: 'UTILITY', variaveis: 3 }];
-  // Os dados fictícios têm uma conversa só com a Donatella (já com o chamado de exemplo):
-  // a dúvida de exemplo usa outra conversa aberta, só para mostrar a faixa.
-  const duvidasAbertas = () => conversas.filter(c => c.estado !== 'encerrada' && c.estado !== 'ia').slice(0, 1).map(c => ({ id: '00000000-0000-4000-a000-0000000000d1', conversaId: c.id, nome: c.nome, resumo: 'Não achei essa informação na base: “Vocês fazem tábua sem lactose?”', criadaEm: new Date(inicioChamados - 3 * 60000).toISOString(), equipeEm: new Date(inicioChamados + duvidasCfg.esperaMin * 60000 - 3 * 60000).toISOString(), estado: 'enviada' as const }));
+  // Dúvidas que a Donatella segura à espera do consultor: casos sem resposta, das
+  // últimas 24 h, em conversas que continuam com ela.
+  const duvidasAbertas = async () => (await duvidas.listarCasos(ator)).filter(c => !c.resposta && ['aguardando', 'esclarecimento'].includes(c.estado) && Date.parse(c.criadaEm) > agora().getTime() - 86400000 && conversas.some(v => v.id === c.conversaId && v.estado === 'ia')).map(c => ({ id: c.id, conversaId: c.conversaId, nome: conversa(c.conversaId).nome, resumo: `Não achei essa informação na base: “${c.pergunta}”`, criadaEm: c.criadaEm, equipeEm: new Date(Date.parse(c.criadaEm) + duvidasCfg.esperaMin * 60000).toISOString(), estado: 'enviada' as const }));
+  // Na operação, a Donatella retoma o cliente com a resposta do consultor. Aqui a
+  // retomada é simulada: a resposta aparece na conversa como mensagem dela.
+  const duvidasPainel: ServicoDuvidas = Object.assign(Object.create(duvidas) as ServicoDuvidas, {
+    async responder(a: AtorDuvidas, p: Parameters<ServicoDuvidas['responder']>[1]) {
+      const r = await duvidas.responder(a, p), c = conversas.find(v => v.id === r.caso.conversaId);
+      // Aqui não há IA: a mensagem só marca onde entraria a resposta redigida por ela.
+      if (r.resultado === 'reservada' && c?.estado === 'ia') {
+        mensagens.push({ id: 'demo-msg-retomada-' + randomUUID(), conversaId: c.id, autor: 'ia', autorId: 'donatella', autorNome: 'Donatella', conteudo: `[Simulação] No painel de verdade, a Donatella escreve esta mensagem com as palavras dela, usando a sua informação: “${p.texto}”`, tipo: 'text', estado: 'aceito_simulado', criadaEm: agora().toISOString(), anexoId: null, citadaId: null });
+        c.pendentesResposta = 0; queueMicrotask(() => avisar(true));
+      }
+      return r;
+    },
+  });
   const agente = {
-    duvidas: () => duvidas,
+    duvidas: () => duvidasPainel,
     async estado() { return estadoAgente(); },
     // Com a chave do teste de conversa, os modelos daquela página ficam escolhíveis; o escolhido vira o padrão dela.
     async opcoes() {
@@ -242,10 +272,10 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       return { configuracao: structuredClone(chamadosCfg), versao: versaoChamados, pronto: !pendencias.length, pendencias, modelos: modelosChamado, abertos: chamadosAbertos().length, avisos24h: 0, ultimoAvisoEm: null, ativo: true };
     },
     async configurarChamados(_i: IdentidadeOperacao, p: { conteudo: ConfiguracaoChamados; versao: number }) { conferir(versaoChamados, p.versao); validarConfiguracaoChamados(p.conteudo); if (p.conteudo.modeloNome && !modelosChamado.some(m => m.nome === p.conteudo.modeloNome)) falha('OPERACAO_CHAMADOS_MODELO_INVALIDO'); chamadosCfg = structuredClone(p.conteudo); return { versao: ++versaoChamados }; },
-    async chamadosAbertos() { return { chamados: chamadosAbertos(), duvidas: duvidasAbertas() }; },
+    async chamadosAbertos() { return { chamados: chamadosAbertos(), duvidas: await duvidasAbertas() }; },
     async duvidasConsultor() {
       const pendencias = [...(!duvidasCfg.telefone ? ['Informe o seu celular.'] : []), ...(!duvidasCfg.modeloNome ? ['Escolha o template da pergunta.'] : [])];
-      return { configuracao: structuredClone(duvidasCfg), respondeEmNomeDe: nomeDelegado, versao: versaoDuvidas, pronto: !pendencias.length, pendencias, modelos: modelosDuvida, abertas: duvidasAbertas().length, respondidas7d: 0, guardadas7d: 0, equipe7d: 0, ativo: true };
+      return { configuracao: structuredClone(duvidasCfg), respondeEmNomeDe: nomeDelegado, versao: versaoDuvidas, pronto: !pendencias.length, pendencias, modelos: modelosDuvida, abertas: (await duvidasAbertas()).length, respondidas7d: 0, guardadas7d: 0, equipe7d: 0, ativo: true };
     },
     async configurarDuvidasConsultor(i: IdentidadeOperacao, p: { conteudo: EntradaDuvidas; versao: number }) { conferir(versaoDuvidas, p.versao); validarEntradaDuvidas(p.conteudo); if (p.conteudo.modeloNome && !modelosDuvida.some(m => m.nome === p.conteudo.modeloNome)) falha('OPERACAO_DUVIDAS_MODELO_INVALIDO'); duvidasCfg = structuredClone(p.conteudo); nomeDelegado = i.nome; return { versao: ++versaoDuvidas }; },
     async configurarEntrega(_i: IdentidadeOperacao, p: { texto: string; aprovada: boolean; versao: number }) { validarCondicoesEntrega(p); conferir(versaoEntrega, p.versao); entrega = { texto: p.texto.trim(), aprovada: p.aprovada }; return { versao: ++versaoEntrega }; },

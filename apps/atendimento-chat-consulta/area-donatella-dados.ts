@@ -1,12 +1,12 @@
 import type {SkillOperacao} from './operacao-api';
-import type {CandidatoConhecimento,CategoriaConhecimento,VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
+import type {CandidatoConhecimento,CasoDuvida,CategoriaConhecimento,VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
 
 /** Nomes em português do que a tela mostra no lugar dos identificadores do
  * servidor. A tela só traduz: escopo, ferramentas e categorias continuam
  * gravados com os mesmos valores. */
 
-export type AbaDonatella='visao'|'skills'|'conhecimento'|'ajustes';
-export const ABAS_DONATELLA:{id:AbaDonatella;nome:string}[]=[{id:'visao',nome:'Visão geral'},{id:'skills',nome:'Skills'},{id:'conhecimento',nome:'Conhecimento'},{id:'ajustes',nome:'Ajustes'}];
+export type AbaDonatella='visao'|'duvidas'|'skills'|'conhecimento'|'ajustes';
+export const ABAS_DONATELLA:{id:AbaDonatella;nome:string}[]=[{id:'visao',nome:'Visão geral'},{id:'duvidas',nome:'Dúvidas'},{id:'skills',nome:'Skills'},{id:'conhecimento',nome:'Conhecimento'},{id:'ajustes',nome:'Ajustes'}];
 
 /** Assuntos que o servidor reconhece na mensagem do cliente (TemaIA). */
 export const TEMAS_SKILL=[
@@ -126,4 +126,87 @@ export function rotuloMotivo(codigo:string){
  const conhecido=MOTIVOS[codigo];if(conhecido)return conhecido;
  const t=codigo.replaceAll('_',' ').toLocaleLowerCase('pt-BR');
  return t.charAt(0).toLocaleUpperCase('pt-BR')+t.slice(1);
+}
+
+/* ---------- Dúvidas ----------
+ * Quem responde só escreve a resposta. Escopo, assunto e validade do que fica
+ * guardado saem daqui, com as mesmas regras que o servidor aplica. */
+
+/** Até 24 h o cliente ainda pode estar esperando (mesmo prazo das dúvidas ao consultor). */
+export const JANELA_DUVIDA_MS=24*3600000;
+/** Mesmo prazo das respostas guardadas pelo WhatsApp (VALIDADE_CONHECIMENTO_CONSULTOR_MS). */
+export const VALIDADE_PADRAO_MS=183*86400000;
+
+export type GrupoDuvida='esperando'|'respondida'|'antiga'|'fechada';
+export function grupoDuvida(c:Pick<CasoDuvida,'estado'|'resposta'|'criadaEm'>,agora:number):GrupoDuvida{
+ if(c.resposta)return 'respondida';
+ if(c.estado==='encerrada'||c.estado==='expirada')return 'fechada';
+ return Date.parse(c.criadaEm)>agora-JANELA_DUVIDA_MS?'esperando':'antiga';
+}
+
+const SAUDACAO=/^(?:\s*(?:ol[aá]+|oi+|opa|e a[ií]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|td bem|como vai)(?![\p{L}\p{N}])[\s,!.?…;:-]*)+/iu;
+const SAUDACAO_RESPOSTA=/^(?:\s*(?:ol[aá]+|oi+|bom dia|boa tarde|boa noite)\s*[!,.]+\s*)+/iu;
+/** O servidor guarda a pergunta em minúsculas (é assim que ele compara repetidas); a tela mostra com a primeira maiúscula. */
+export const primeiraMaiuscula=(s:string)=>s.charAt(0).toLocaleUpperCase('pt-BR')+s.slice(1);
+/** Pergunta como fica guardada: sem saudação, com maiúscula e ponto de interrogação. */
+export function perguntaLimpa(texto:string){
+ const original=texto.replace(/\s+/g,' ').trim(),t=original.replace(SAUDACAO,'').trim()||original;
+ return primeiraMaiuscula(/[?!.…]$/.test(t)?t:t+'?');
+}
+/** Resposta como fica guardada: tira só a saudação solta do começo ("Olá!", "Bom dia,"). */
+export function respostaLimpa(texto:string){
+ const t=texto.trim(),sem=t.replace(SAUDACAO_RESPOSTA,'').trim();
+ return sem?primeiraMaiuscula(sem):t;
+}
+
+/** O servidor grava o assunto da mensagem no contexto do caso ("Tema: procedimento."). */
+export const temaDaDuvida=(c:Pick<CasoDuvida,'contextoFactual'>)=>c.contextoFactual.match(/Tema:\s*([a-z_]+)/i)?.[1]?.toLowerCase()??'';
+/** Mesma regra das respostas guardadas pelo WhatsApp (propostaConhecimento). */
+export const categoriaDaDuvida=(tema:string):CategoriaConhecimento=>tema==='produto'?'produto':tema==='alergia'?'seguranca_alimentar':'procedimento';
+
+/** Primeira data citada no texto (31/12, 31/12/26, 31/12/2026). Sem ano, vale a
+ * próxima vez que a data acontece. */
+export function dataCitada(texto:string,agora:number):Date|null{
+ const m=texto.match(/(?<!\d)(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?!\d)/);if(!m)return null;
+ const dia=Number(m[1]),mes=Number(m[2]),hoje=new Date(agora);
+ let ano=m[3]?Number(m[3].length===2?'20'+m[3]:m[3]):hoje.getFullYear();
+ const montar=()=>new Date(ano,mes-1,dia);let d=montar();
+ if(d.getDate()!==dia||d.getMonth()!==mes-1)return null;
+ if(!m[3]&&new Date(ano,mes-1,dia+1).getTime()<=agora){ano++;d=montar();}
+ return d;
+}
+/** Resposta sobre uma data vale até o dia seguinte a ela; as outras, 6 meses. */
+export function validadeSugerida(pergunta:string,agora:number):{ate:Date;data:Date|null}{
+ const d=dataCitada(pergunta,agora);
+ if(d&&new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime()>agora)return {ate:new Date(d.getFullYear(),d.getMonth(),d.getDate()+1),data:d};
+ return {ate:new Date(agora+VALIDADE_PADRAO_MS),data:null};
+}
+
+/** Mesmo critério de `possuiDadosPessoais` no servidor: e-mail, telefone ou CPF. */
+export const temDadosPessoais=(s:string)=>/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?55\s*)?\(?\d{2}\)?[\s.-]*\d{4,5}[\s.-]*\d{4}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(s);
+/** "Sim", "ok"… sozinhos não viram conhecimento (CONHECIMENTO_CONFIRMACAO_TRIVIAL). */
+export const respostaTrivial=(s:string)=>/^(sim|não|nao|ok|certo|confirmado|pode)[.!]?$/i.test(s.trim());
+
+/** O que ficou guardado a partir desta dúvida: a versão criada por ela ou a
+ * que ela atualizou (o código do caso fica no motivo da revisão). */
+export function guardadoDaDuvida(c:Pick<CasoDuvida,'id'|'codigo'>,candidatos:CandidatoConhecimento[]){
+ return candidatos.find(k=>k.versoes.some(v=>v.fonteCasoId===c.id||!!v.motivoRevisao?.includes(c.codigo)));
+}
+
+/** Respostas dadas nos últimos 7 dias, venham do painel ou do WhatsApp, e quantas viraram conhecimento. */
+export function numerosDuvidas7d(casos:Pick<CasoDuvida,'id'|'codigo'|'resposta'>[],candidatos:CandidatoConhecimento[],agora:number){
+ const respondidas=casos.filter(c=>{const t=Date.parse(c.resposta?.recebidaEm??'');return Number.isFinite(t)&&agora-t<=7*24*3600000;});
+ return {respondidas:respondidas.length,guardadas:respondidas.filter(c=>guardadoDaDuvida(c,candidatos)).length};
+}
+
+const PALAVRAS_VAZIAS=new Set(['para','pra','pro','com','como','que','qual','quais','voces','tem','uma','uns','umas','dos','das','nos','nas','por','sem','mais','muito','sobre','fazer','faz','pode','posso','gostaria','queria','saber','vcs','ola','bom','dia','boa','tarde','noite','oi']);
+const palavras=(s:string)=>new Set(s.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR').replace(/[^\p{L}\p{N}/]+/gu,' ').split(' ').filter(p=>p.length>=3&&!PALAVRAS_VAZIAS.has(p)));
+/** Item em uso cuja pergunta é parecida, para oferecer atualizar em vez de duplicar. */
+export function parecidoNoConhecimento(pergunta:string,candidatos:CandidatoConhecimento[],agora:number){
+ const alvo=palavras(pergunta);if(alvo.size<2)return null;
+ let melhor:{c:CandidatoConhecimento;v:VersaoConhecimento;nota:number}|null=null;
+ for(const c of candidatos){const v=versaoAtual(c);if(!v||situacaoConhecimento(v,agora)!=='em_uso')continue;
+  const outra=palavras(v.pergunta),comuns=[...alvo].filter(p=>outra.has(p)).length,nota=2*comuns/(alvo.size+outra.size);
+  if(comuns>=2&&nota>=0.5&&(!melhor||nota>melhor.nota))melhor={c,v,nota};}
+ return melhor;
 }
