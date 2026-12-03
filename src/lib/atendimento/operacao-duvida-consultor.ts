@@ -243,7 +243,7 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
   const {configuracao:cfg}=await configuracaoDuvidasTx(tx,true);
   // Desligada a configuração, o que estava esperando o consultor vai para o plantão.
   if(!configuracaoDuvidasPronta(cfg))await tx.query("UPDATE atendimento_operacao.duvida_consultor SET estado='equipe',atualizada_em=now() WHERE empresa_id=$1 AND estado IN ('aguardando_envio','enviada','respondida')",[empresaId]);
-  // Resposta dada pela aba Dúvidas do agente: vale como a resposta do consultor. Só a
+  // Resposta dada pela aba Dúvidas do painel: vale como a resposta do consultor. Só a
   // resposta mais nova que a última mudança da dúvida conta, para não repetir a retomada.
   const peloPainel=await tx.query(`UPDATE atendimento_operacao.duvida_consultor d SET estado='respondida',atualizada_em=now() FROM atendimento_apoio.casos c WHERE c.empresa_id=d.empresa_id AND c.id=d.caso_id AND d.empresa_id=$1 AND d.estado IN ('aguardando_envio','enviada','equipe') AND d.resposta_texto IS NULL AND length(c.conteudo->'resposta'->>'texto')>0 AND (c.conteudo->'resposta'->>'recebidaEm')::timestamptz>d.atualizada_em`,[empresaId]);
   if(peloPainel.rowCount)await repo.notificarChat(tx);
@@ -316,7 +316,7 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
  if(etapa1.continuar)return processarDuvidas(p);
  if(etapa1.respondida){
   const d=etapa1.respondida,delegacao=etapa1.delegacao;
-  // A resposta pelo WhatsApp vai para o caso; a da aba Dúvidas do agente já está nele.
+  // A resposta pelo WhatsApp vai para o caso; a da aba Dúvidas do painel já está nele.
   if(delegacao&&d.resposta_texto&&d.resposta_mensagem_id)await p.registrarResposta({delegacao,casoId:d.caso_id,mensagemId:d.resposta_mensagem_id,texto:d.resposta_texto}).catch(()=>undefined);
   return repo.transacao(async tx=>{
    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['duvidas-consultor:'+empresaId]);
@@ -352,7 +352,7 @@ export async function processarDuvidas(p:PortasDuvidas):Promise<ResultadoDuvidas
 /** Fontes de apoio da conversa: as respostas do consultor das últimas 24 h. */
 export async function fontesApoioTx(tx:PoolClient,t:TarefaIA):Promise<FonteIA[]>{
  if(!await tabelasDuvidasTx(tx))return [];
- // A resposta vem do WhatsApp do consultor ou da aba Dúvidas do agente (no caso de apoio).
+ // A resposta vem do WhatsApp do consultor ou da aba Dúvidas do painel (no caso de apoio).
  const r=await tx.query<{id:string;resposta_texto:string;respondida_em:Date;pergunta:string}>(`SELECT * FROM (SELECT d.id,coalesce(d.resposta_texto,c.conteudo->'resposta'->>'texto') resposta_texto,coalesce(d.respondida_em,(c.conteudo->'resposta'->>'recebidaEm')::timestamptz) respondida_em,a.tarefa->>'pergunta' pergunta FROM atendimento_operacao.duvida_consultor d JOIN atendimento_operacao.agente_tarefa a ON a.id=d.tarefa_id JOIN atendimento_apoio.casos c ON c.empresa_id=d.empresa_id AND c.id=d.caso_id WHERE d.conversa_id=$1 AND d.empresa_id=$2 AND d.estado IN ('respondida','retomada','concluida','equipe')) x WHERE length(x.resposta_texto)>0 AND x.respondida_em>now()-interval '24 hours' ORDER BY x.respondida_em DESC LIMIT 5`,[t.conversaId,t.empresaId]);
  return r.rows.map(d=>({id:d.id,versao:1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'apoio' as const,estado:'aprovado' as const,inicio:new Date(d.respondida_em).getTime()-1000,fim:new Date(d.respondida_em).getTime()+VALIDADE_RESPOSTA_CONSULTOR_MS,conteudo:linhaTexto(`A Donatella perguntou à equipe da Grazing sobre esta mensagem do cliente: “${linhaVariavelChamado(d.pergunta??'',600)}”. Resposta da equipe, válida para esta conversa: ${d.resposta_texto}`,4000)}));
 }
