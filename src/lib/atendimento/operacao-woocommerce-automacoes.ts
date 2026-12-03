@@ -14,14 +14,17 @@ export const hashWoo=(v:unknown)=>createHash('sha256').update(JSON.stringify(can
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const campoTexto=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 export const IDENTIDADE_AUTOMACAO_WOO:IdentidadeOperacao={id:'service:donatella-woocommerce',nome:'Automações WooCommerce',perfilId:'service:donatella-woocommerce',sessaoVersao:1,permissoes:['atender'],tipo:'automacao'};
-export type TipoRegraPedidoWoo='pedido_pago'|'saiu_entrega';
+export type TipoRegraPedidoWoo='pedido_pago'|'saiu_entrega'|'pedido_entregue';
+/** `hoje`: entrega marcada para hoje. `hoje_ou_ontem`: também aceita ontem, para o
+ * pedido entregue que só foi marcado Entregue na manhã seguinte. Horário da loja. */
+export type JanelaEntregaWoo='hoje'|'hoje_ou_ontem';
 export type CampoVariavelWoo='billing.first_name'|'id';
 /** Regras importadas do sistema anterior não têm `tipo`. As do painel têm `tipo`,
  * método e janela de entrega, que impedem avisar pedidos antigos ou de retirada.
  * `headerCompartilhado`: nas importadas (true), o {{1}} do cabeçalho repete o {{1}}
  * do texto. Nas do painel (false), cada variável tem o seu campo, na ordem do
  * template: cabeçalho primeiro, depois o texto. */
-export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:boolean;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:'hoje';pagamentoRecente?:true;estadosMantidos?:string[]};
+export type RegraAutomacaoWoo={id:string;ativa:boolean;modeloId:string;modeloOrigemId:string;topic:'order.updated';logica:'AND'|'OR';estados:string[];delayMinutos:0|1440;cooldownHoras:0;cancelIfChanged:true;phoneField:'billing.phone';camposVariaveis:CampoVariavelWoo[];headerCompartilhado:boolean;tipo?:TipoRegraPedidoWoo;metodoEntrega?:'delivery';janelaEntrega?:JanelaEntregaWoo;pagamentoRecente?:true;estadosMantidos?:string[]};
 export type PedidoWoo={id:string;status:string;primeiroNome:string;telefone:string|null;modificadoEm:string|null;original:Objeto};
 /** `apenasRegrasPainel` ignora regras importadas e `crmHabilitado:false` não agenda
  * mudanças de etapa. O escopo de chat humano liga só as notificações do painel. */
@@ -43,11 +46,15 @@ export function normalizarRegraWoo(v:unknown,modeloId:string):RegraAutomacaoWoo{
  * qualquer data de entrega. `pagamentoRecente`: ver bloqueioPagamentoWoo.
  * Retirado (retirado-entrega) avisa a saída só de pedido com entrega no dia.
  * `estadosMantidos`: o aviso de pago segue válido quando o pedido avança para
- * Impresso, Pronto ou Retirado; cancelado, estornado ou negado cancelam o envio. */
-type DefinicaoRegraPedidoWoo={id:string;estados:readonly string[];logica:'AND'|'OR';metodoEntrega?:'delivery';janelaEntrega?:'hoje';pagamentoRecente?:true;estadosMantidos?:readonly string[]};
+ * Impresso, Pronto ou Retirado; cancelado, estornado ou negado cancelam o envio.
+ * Entregue (pedido-entregue) avisa entrega e retirada na loja, com entrega marcada
+ * para hoje ou ontem. Não mexer nas definições existentes: a regra salva só vale
+ * enquanto bate com a definição (tipoRegraPainelWoo). */
+type DefinicaoRegraPedidoWoo={id:string;estados:readonly string[];logica:'AND'|'OR';metodoEntrega?:'delivery';janelaEntrega?:JanelaEntregaWoo;pagamentoRecente?:true;estadosMantidos?:readonly string[]};
 export const REGRAS_PEDIDO_WOO={
  pedido_pago:{id:'7a1c0001-5e2b-4c10-9a00-000000000001',estados:['processing','completed'],logica:'OR',pagamentoRecente:true,estadosMantidos:['processing','completed','em-producao','pedido-pronto','retirado-entrega']},
  saiu_entrega:{id:'7a1c0002-5e2b-4c10-9a00-000000000002',estados:['retirado-entrega'],logica:'AND',metodoEntrega:'delivery',janelaEntrega:'hoje'},
+ pedido_entregue:{id:'7a1c0003-5e2b-4c10-9a00-000000000003',estados:['pedido-entregue'],logica:'AND',janelaEntrega:'hoje_ou_ontem'},
 } as const satisfies Record<TipoRegraPedidoWoo,DefinicaoRegraPedidoWoo>;
 export const TIPOS_REGRA_PEDIDO_WOO=Object.keys(REGRAS_PEDIDO_WOO) as TipoRegraPedidoWoo[];
 export const CAMPOS_VARIAVEL_WOO:readonly CampoVariavelWoo[]=['billing.first_name','id'];
@@ -74,7 +81,10 @@ export function bloqueioEntregaWoo(r:RegraAutomacaoWoo,o:unknown,agora:Date):str
  if(!objeto(o))return 'PEDIDO_SEM_DADOS';
  const {dia,metodo}=entregaPedidoWoo(o),hoje=diaSaoPauloWoo(agora);
  if(r.metodoEntrega&&metodo!==r.metodoEntrega)return metodo==='takeaway'?'RETIRADA_NA_LOJA':metodo===null?'METODO_ENTREGA_AUSENTE':'METODO_ENTREGA_DIFERENTE';
- return r.janelaEntrega!=='hoje'?null:dia===null?'DATA_ENTREGA_AUSENTE':dia===hoje?null:'FORA_DO_DIA_DA_ENTREGA';
+ if(r.janelaEntrega!=='hoje'&&r.janelaEntrega!=='hoje_ou_ontem')return null;
+ if(dia===null)return 'DATA_ENTREGA_AUSENTE';
+ if(r.janelaEntrega==='hoje')return dia===hoje?null:'FORA_DO_DIA_DA_ENTREGA';
+ return dia===hoje||dia===diaSaoPauloWoo(new Date(agora.getTime()-86400000))?null:'ENTREGA_FORA_DE_HOJE_OU_ONTEM';
 }
 /** Pedido recebido vale para qualquer data de entrega. Quando o atendimento ainda não
  * conhecia o pedido, não viu a entrada no status pago: só avisa se o pagamento
