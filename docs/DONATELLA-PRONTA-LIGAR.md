@@ -264,7 +264,7 @@ entradas elegíveis e não dispara uma resposta ao histórico antigo.
 3. Usar **Pausar Donatella** no mesmo painel para suspender a operação. A pausa
    invalida respostas automáticas ainda não enviadas. O atendimento humano segue
    disponível. A tomada humana por conversa também impede resposta pendente.
-4. Consultar **Chat → Dúvidas do Agente** para questões sem fonte. A agente está
+4. Consultar **Donatella → Dúvidas** para questões sem fonte. A agente está
    preparada para recepção, triagem, tábuas, presentes e coleta para eventos.
    Preço, prazo, estoque e exceções sem fonte atual seguem para a equipe.
    Áudio ou anexo sem suporte também segue para apoio, com o arquivo preservado.

@@ -51,7 +51,7 @@ Responda em cima desta mensagem que eu continuo o atendimento. Se preferir, resp
 - As mensagens ao consultor e aos plantões saem para o contato de onde a pessoa de fato escreve.
 - A citação é reconhecida pelo wamid mesmo quando a resposta chega por outro contato.
 
-**Resposta pela aba Dúvidas do agente.** A resposta dada por lá (gravada no caso de apoio) vale como a resposta do consultor: a Donatella retoma o cliente com ela e propõe guardar. Só conta a resposta mais nova que a última mudança da dúvida, para a retomada não se repetir.
+**Resposta pelo painel (Donatella › Dúvidas).** A resposta dada por lá (gravada no caso de apoio) vale como a resposta do consultor: a Donatella retoma o cliente com ela e propõe guardar. Só conta a resposta mais nova que a última mudança da dúvida, para a retomada não se repetir. Na mesma tela a pessoa já pode guardar a informação no conhecimento; a proposta “1/2” pelo WhatsApp continua sendo enviada.
 
 **Mensagens ao consultor.**
 - A pergunta é template, na conversa interna do próprio WhatsApp do consultor (`whatsapp:<número>:<telefone>`).
@@ -84,7 +84,7 @@ Responda em cima desta mensagem que eu continuo o atendimento. Se preferir, resp
   - falta de permissão;
   - pergunta pendente recusada;
   - resposta vinda do celular sem o nono dígito;
-  - resposta pela aba Dúvidas do agente;
+  - resposta pelo painel, gravada no caso de apoio;
   - dúvidas desligadas.
 - `chamado-humano-banco.ts` e `agente-fluxo-preparado-banco.ts` continuam passando. `agente-painel-banco.ts` já falhava na main antes desta mudança.
 - Painel fictício conferido no navegador: cartão salvo, faixa com a dúvida e tela de celular.
