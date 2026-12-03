@@ -25,7 +25,7 @@ export function resumoModeloPedidoWoo(m:LinhaModelo):ModeloPedidoWoo{
 }
 const instante=(v:unknown)=>v instanceof Date?v.toISOString():typeof v==='string'?new Date(v).toISOString():null;
 
-/** Leitura e edição das duas notificações de pedido. A liberação dos envios
+/** Leitura e edição das notificações de pedido. A liberação dos envios
  * continua na configuração do servidor; salvar aqui não liga a recepção. */
 export class ServicoPainelPedidosWoo{
  constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string}){}

@@ -14,7 +14,7 @@ const modelos=[
  {id:'modelo-marketing',nome:'pedido_marketing_ficticio',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Pedido {{1}} a caminho!',rodape:null,variaveis:['1'],posicoes:1,suportado:true},
  {id:'modelo-imagem',nome:'promo_imagem_ficticia',idioma:'pt_BR',categoria:'MARKETING',cabecalho:null,corpo:'Promoção',rodape:null,variaveis:[],posicoes:0,suportado:false},
 ];
-const notificacoes={regras:[{tipo:'pedido_pago',ativa:false,modeloId:null,camposVariaveis:[],versao:0,atualizadaEm:null,integra:true},{tipo:'saiu_entrega',ativa:true,modeloId:'modelo-marketing',camposVariaveis:['id'],versao:2,atualizadaEm:em,integra:true}],modelos,execucoes:[{id:'fa330010-0000-4000-a000-000000000010',pedido:'4401',tipo:'saiu_entrega',estado:'cancelada',codigo:'RETIRADA_NA_LOJA',criadaEm:em,enfileiradaEm:null,conversaId:null,mensagemEstado:null},{id:'fa330011-0000-4000-a000-000000000011',pedido:'4402',tipo:'pedido_pago',estado:'enfileirada',codigo:'ENFILEIRADA',criadaEm:em,enfileiradaEm:em,conversaId:'fa330012-0000-4000-a000-000000000012',mensagemEstado:'entregue'}]};
+const notificacoes={regras:[{tipo:'pedido_pago',ativa:false,modeloId:null,camposVariaveis:[],versao:0,atualizadaEm:null,integra:true},{tipo:'saiu_entrega',ativa:true,modeloId:'modelo-marketing',camposVariaveis:['id'],versao:2,atualizadaEm:em,integra:true},{tipo:'pedido_entregue',ativa:false,modeloId:null,camposVariaveis:[],versao:0,atualizadaEm:null,integra:true}],modelos,execucoes:[{id:'fa330013-0000-4000-a000-000000000013',pedido:'4403',tipo:'pedido_entregue',estado:'cancelada',codigo:'ENTREGA_FORA_DE_HOJE_OU_ONTEM',criadaEm:em,enfileiradaEm:null,conversaId:null,mensagemEstado:null},{id:'fa330010-0000-4000-a000-000000000010',pedido:'4401',tipo:'saiu_entrega',estado:'cancelada',codigo:'RETIRADA_NA_LOJA',criadaEm:em,enfileiradaEm:null,conversaId:null,mensagemEstado:null},{id:'fa330011-0000-4000-a000-000000000011',pedido:'4402',tipo:'pedido_pago',estado:'enfileirada',codigo:'ENFILEIRADA',criadaEm:em,enfileiradaEm:em,conversaId:'fa330012-0000-4000-a000-000000000012',mensagemEstado:'entregue'}]};
 const json=(v:unknown)=>new Response(JSON.stringify(v),{headers:{'content-type':'application/json'}});
 function fixture(){
  let pendentes=2;
@@ -83,16 +83,20 @@ it('o acompanhamento conserva limites numéricos e permissão de configuração'
  expect(buscar.mock.calls.every(([,o])=>o?.method==='GET')).toBe(true);
 });
 
-it('notificações de pedido mostram as duas regras, travas e últimos disparos sem gravar',async()=>{
+it('notificações de pedido mostram as três regras, travas e últimos disparos sem gravar',async()=>{
  const {buscar,falhar}=montar();
  const pedidos=await screen.findByRole('region',{name:'Notificações de pedidos'});
  expect(await within(pedidos).findByRole('heading',{name:'Pedido recebido'})).toBeTruthy();
  expect(within(pedidos).getByRole('heading',{name:'Saiu para entrega'})).toBeTruthy();
+ expect(within(pedidos).getByRole('heading',{name:'Pedido entregue'})).toBeTruthy();
+ expect(within(pedidos).getByText('Dispara quando o pedido fica Entregue.')).toBeTruthy();
+ expect(within(pedidos).getByText(/entrega e retirada na loja, com entrega marcada para hoje ou ontem/)).toBeTruthy();
  expect(within(pedidos).getByText(/não vale para retirada na loja/)).toBeTruthy();
  expect(within(pedidos).getByText(/Template de marketing: a Meta limita/)).toBeTruthy();
  expect(within(pedidos).getByText('Pedido 12345 a caminho!')).toBeTruthy();
  const historico=within(pedidos).getByRole('region',{name:'Últimos disparos'});
  expect(within(historico).getByText('Não enviada: retirada na loja')).toBeTruthy();
+ expect(within(historico).getByText('Não enviada: a entrega não é de hoje nem de ontem')).toBeTruthy();
  expect(within(historico).getByText('Entregue')).toBeTruthy();
  expect(within(pedidos).getByRole('button',{name:'Salvar pedido recebido'})).toHaveProperty('disabled',true);
  expect(buscar.mock.calls.every(([,o])=>(o?.method??'GET')==='GET')).toBe(true);

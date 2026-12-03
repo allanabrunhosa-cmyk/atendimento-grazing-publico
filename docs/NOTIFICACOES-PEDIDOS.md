@@ -2,13 +2,14 @@
 
 ## O que faz
 
-Duas mensagens automáticas de WhatsApp, disparadas pelo status do pedido no site.
+Três mensagens automáticas de WhatsApp, disparadas pelo status do pedido no site.
 Cada uma usa um template aprovado na Meta, escolhido em Automações.
 
 | Notificação | Dispara quando o pedido fica | Trava |
 | --- | --- | --- |
 | Pedido recebido | Pago Online (`processing`) ou Pago Manual / Confirmado (`completed`) | Nenhuma de data: vale para qualquer data de entrega e para retirada na loja. Se o atendimento ainda não conhecia o pedido, só avisa pagamento de hoje ou ontem. |
 | Saiu para entrega | Retirado (`retirado-entrega`) | Só pedido com entrega (`delivery`), nunca retirada na loja (`takeaway`), e com entrega marcada para hoje. |
+| Pedido entregue | Entregue (`pedido-entregue`) | Entrega e retirada na loja, com entrega marcada para hoje ou ontem. |
 
 - A data e o método de entrega vêm do plugin de entrega (`exwfood_date_deli_unix` e
   `exwfood_order_method`). O dia é comparado no horário de São Paulo.
@@ -18,6 +19,10 @@ Cada uma usa um template aprovado na Meta, escolhido em Automações.
   caso, só avisa se `date_paid` (ou, sem ele, `date_created`) é de hoje ou ontem.
   Assim, um pedido pago há dias e editado agora não recebe aviso atrasado ("Não
   enviada: pago antes de ontem").
+- "Pedido entregue" aceita entrega de ontem porque o pedido entregue à noite pode
+  ser marcado Entregue só na manhã seguinte. Entrega mais antiga, ou futura, não
+  dispara ("Não enviada: a entrega não é de hoje nem de ontem"). Pedido sem data de
+  entrega também não.
 - Cada pedido recebe cada notificação no máximo uma vez.
 - O aviso de pago continua válido se o pedido avança para Impresso, Pronto ou
   Retirado antes do envio. Cancelado, estornado ou negado cancelam o envio pendente.
@@ -48,7 +53,8 @@ Em `woocommerce`, na configuração privada da operação:
   Só é aceita no escopo `chat_humano`, fase `humano`. `automacoesHabilitadas`
   continua `false`.
 - `webhookSecret`: o segredo dos webhooks do Woo.
-- `webhookIds`: os IDs dos dois webhooks do Woo, como texto.
+- `webhookIds`: os IDs dos dois webhooks do Woo, como texto. A notificação nova não
+  pede webhook novo: o "Pedido atualizado" já traz o status Entregue.
 - `url`: o endereço da loja; precisa bater com o `X-WC-Webhook-Source`.
 
 A saúde (`/operacao/saude`) mostra `notificacoesPedidos`.
@@ -91,8 +97,9 @@ Ver continua em "Notificações de pedidos › Visualizar" (`automacoes.visualiz
   `operacao-interface.test.tsx`: tela, permissão, gravação explícita e falhas.
 - `testes/atendimento/woocommerce-notificacoes-pedido-banco.ts` (fora do vitest,
   PostgreSQL local fictício): painel → webhook assinado → execução → fila →
-  validação final → worker com transporte simulado. 53 verificações, nenhum envio
+  validação final → worker com transporte simulado. 66 verificações, nenhum envio
   externo. Inclui regra antiga ativa ignorada, retirada na loja, pedido recebido com entrega
-  passada, pedido pago há dias visto pela primeira vez,
+  passada, pedido pago há dias visto pela primeira vez, pedido entregue de ontem na
+  retirada, pedido entregue com data antiga,
   regra alterada, pedido cancelado antes do envio e template com cabeçalho e texto
   em campos diferentes.

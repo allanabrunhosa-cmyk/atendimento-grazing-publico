@@ -48,10 +48,11 @@ try{
  ok((await painel.configurar(equipe,salvarPago)).versao===1,'repeticao_idempotente');
  await recusa(()=>painel.configurar(equipe,{...salvarPago,idempotencia:randomUUID()}),/OPERACAO_CONFLITO/,'versao_antiga');
  ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:true,modeloId:modelos.saiu,camposVariaveis:['billing.first_name','id'],versao:0,idempotencia:randomUUID()})).versao===1,'saiu_entrega_salva');
+ ok((await painel.configurar(equipe,{tipo:'pedido_entregue',ativa:true,modeloId:modelos.pago,camposVariaveis:['billing.first_name','id'],versao:0,idempotencia:randomUUID()})).versao===1,'pedido_entregue_salvo');
  const lista=await painel.listar(leitor);
- ok(lista.regras.length===2&&lista.regras.every(r=>r.ativa&&r.integra&&r.versao===1),'duas_regras_ativas');
+ ok(lista.regras.length===3&&lista.regras.every(r=>r.ativa&&r.integra&&r.versao===1),'tres_regras_ativas');
  ok(lista.modelos.some(m=>m.id===modelos.pago&&m.posicoes===2&&m.categoria==='UTILITY')&&lista.modelos.some(m=>m.id===modelos.saiu&&JSON.stringify(m.variaveis)===JSON.stringify(['header:1','1'])),'modelos_listados_com_variaveis');
- ok((await woo.status()).regras===2,'status_conta_so_painel');
+ ok((await woo.status()).regras===3,'status_conta_so_painel');
 
  // 5001: pedido do site, pago e depois retirado para entrega hoje.
  ok((await receber(pedido(5001,'pending',{entrega:'2026-11-30',metodo:'delivery'}),'order.created')).agendadas===0,'pendente_nao_dispara');
@@ -96,6 +97,22 @@ try{
  ok((await receber(pedido(5009,'completed',{criado:'2026-11-20T10:00:00',pago:'2026-11-30T11:00:00'}))).agendadas===1,'orcamento_pago_hoje_dispara');
  ok((await woo.processarProxima()).estado==='enfileirada','orcamento_pago_hoje_enfileirado');
 
+ // 5010: retirada na loja, marcada Entregue na manhã seguinte (entrega ontem): dispara uma vez.
+ ok((await receber(pedido(5010,'pedido-pronto',{entrega:'2026-11-29',metodo:'takeaway',criado:'2026-11-28T10:00:00'}))).agendadas===0,'pronto_nao_dispara_entregue');
+ ok((await receber(pedido(5010,'pedido-entregue',{entrega:'2026-11-29',metodo:'takeaway',criado:'2026-11-28T10:00:00'}))).agendadas===1,'entregue_de_ontem_retirada_agenda');
+ const r10=await woo.processarProxima();ok(r10.estado==='enfileirada','entregue_enfileirado');
+ const t10=await intencao((r10 as {intencaoId:string}).intencaoId);
+ ok(t10.conteudo.modeloId===modelos.pago&&JSON.stringify(t10.conteudo.variaveis)===JSON.stringify(['Pessoa','5010']),'entregue_variaveis');
+ ok((await receber(pedido(5010,'pedido-entregue',{entrega:'2026-11-29',metodo:'takeaway',criado:'2026-11-28T10:00:00'}))).agendadas===0,'entregue_nao_repete');
+ // Envio atrasado para depois de ontem é recusado na validação final.
+ agora+=86400000;ok(!await woo.validarEnvio(t10),'entregue_atrasado_recusado');agora-=86400000;ok(await woo.validarEnvio(t10),'entregue_no_prazo_aceito');
+ // 5011: entrega com data antiga, marcada Entregue agora, não dispara.
+ ok((await receber(pedido(5011,'pedido-entregue',{entrega:'2026-11-27',metodo:'delivery'}))).agendadas===0,'entregue_antigo_nao_dispara');
+ ok((await execucoes(5011))[0]?.codigo==='ENTREGA_FORA_DE_HOJE_OU_ONTEM','entregue_antigo_motivo');
+ // 5012: entrega de hoje, marcada Entregue, dispara.
+ ok((await receber(pedido(5012,'pedido-entregue',{entrega:'2026-11-30',metodo:'delivery'}))).agendadas===1,'entregue_hoje_agenda');
+ ok((await woo.processarProxima()).estado==='enfileirada','entregue_hoje_enfileirado');
+
  // 5005: regra alterada entre o agendamento e a execução cancela o envio pendente.
  ok((await receber(pedido(5005,'processing',{entrega:'2026-12-02',metodo:'delivery'}))).agendadas===1,'pago_futuro_agenda');
  ok((await painel.configurar(equipe,{...salvarPago,camposVariaveis:['id','billing.first_name'],versao:1,idempotencia:randomUUID()})).versao===2,'pago_alterado');
@@ -109,13 +126,14 @@ try{
  // 5006: notificação desligada não agenda.
  ok((await painel.configurar(equipe,{tipo:'saiu_entrega',ativa:false,modeloId:modelos.saiu,camposVariaveis:['billing.first_name','id'],versao:1,idempotencia:randomUUID()})).versao===2,'saiu_desligada');
  ok((await receber(pedido(5006,'retirado-entrega',{entrega:'2026-11-30',metodo:'delivery'}))).agendadas===0&&!(await execucoes(5006)).length,'desligada_nao_agenda');
- ok((await woo.status()).regras===1,'status_conta_ativas');
+ ok((await woo.status()).regras===2,'status_conta_ativas');
 
  // Sem CRM no modo painel, e o histórico aparece no painel com os motivos.
  ok(Number((await pool.query('SELECT count(*) n FROM atendimento_operacao.woo_crm_execucao WHERE empresa_id=$1',[empresaId])).rows[0].n)===0,'sem_crm');
  const depois=await painel.listar(leitor);
  ok(depois.execucoes.some(e=>e.pedido==='5001'&&e.tipo==='saiu_entrega'&&e.estado==='enfileirada'&&e.mensagemEstado==='aceito_simulado'),'historico_com_estado_da_mensagem');
  ok(depois.execucoes.some(e=>e.pedido==='5002'&&e.codigo==='RETIRADA_NA_LOJA'),'historico_com_motivo');
+ ok(depois.execucoes.some(e=>e.pedido==='5010'&&e.tipo==='pedido_entregue'&&e.estado==='enfileirada')&&depois.execucoes.some(e=>e.pedido==='5011'&&e.tipo==='pedido_entregue'&&e.codigo==='ENTREGA_FORA_DE_HOJE_OU_ONTEM'),'historico_do_entregue');
  ok(depois.execucoes.every(e=>e.tipo in REGRAS_PEDIDO_WOO),'historico_so_do_painel');
  console.log(JSON.stringify({prova:'notificacoes-pedido-banco',provas,enviosExternos:0}));
 }finally{await pool.end();}

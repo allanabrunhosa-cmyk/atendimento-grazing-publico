@@ -31,7 +31,7 @@ export type PaginaAtividadesOperacao=PaginaOperacao<{id:string;autorId:string;au
 export type EquipeOperacao = {usuarios:{id:string;nome:string}[];equipes:{id:string;nome:string}[]};
 export type ModeloOperacao = {id:string;nome:string;idioma:string;estado:string;variaveis:string[];suportado:boolean;componentes?:unknown[];categoria?:string|null;versao?:number};
 export type ConfiguracaoOperacao = {versao:number;agente:{modo:'desligado'|'rascunho'|'automatico';modelo:string};horarios:{inicio:string;fim:string;dias:number[]};automacoes:boolean;enviosReais:boolean};
-export type TipoNotificacaoPedido = 'pedido_pago'|'saiu_entrega';
+export type TipoNotificacaoPedido = 'pedido_pago'|'saiu_entrega'|'pedido_entregue';
 export type CampoNotificacaoPedido = 'billing.first_name'|'id';
 export type RegraNotificacaoPedido = {tipo:TipoNotificacaoPedido;ativa:boolean;modeloId:string|null;camposVariaveis:CampoNotificacaoPedido[];versao:number;atualizadaEm:string|null;integra:boolean};
 export type ModeloNotificacaoPedido = {id:string;nome:string;idioma:string;categoria:string|null;cabecalho:string|null;corpo:string;rodape:string|null;variaveis:string[];posicoes:number;suportado:boolean};
@@ -246,10 +246,10 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
   async followup():Promise<FollowupOperacao>{const d=await pedido('/agente/followup'),c=objeto(d.configuracao),minutos=inteiro(c.minutos);if(minutos<5||minutos>1440||!['legado','local','ausente'].includes(String(d.origem)))throw new ErroOperacao('INVALIDO');return {configuracao:{habilitado:booleano(c.habilitado),minutos,texto:texto(c.texto,4096)},versao:inteiro(d.versao),origem:d.origem as FollowupOperacao['origem']};},
   async configurarFollowup(dados:{conteudo:FollowupOperacao['configuracao'];versao:number;idempotencia:string}){return pedido('/agente/followup/configurar','POST',dados);},
   async notificacoesPedido():Promise<NotificacoesPedidoOperacao>{
-   const d=await pedido('/automacoes/pedidos'),tipo=(v:unknown)=>{if(v!=='pedido_pago'&&v!=='saiu_entrega')throw new ErroOperacao('INVALIDO');return v as TipoNotificacaoPedido;};
+   const d=await pedido('/automacoes/pedidos'),tipo=(v:unknown)=>{if(v!=='pedido_pago'&&v!=='saiu_entrega'&&v!=='pedido_entregue')throw new ErroOperacao('INVALIDO');return v as TipoNotificacaoPedido;};
    const campo=(v:unknown)=>{if(v!=='billing.first_name'&&v!=='id')throw new ErroOperacao('INVALIDO');return v as CampoNotificacaoPedido;};
    return {
-    regras:registros(d.regras,2).map(r=>({tipo:tipo(r.tipo),ativa:booleano(r.ativa),modeloId:nulo(r.modeloId,180),camposVariaveis:(Array.isArray(r.camposVariaveis)&&r.camposVariaveis.length<=20?r.camposVariaveis:[null]).map(campo),versao:inteiro(r.versao),atualizadaEm:r.atualizadaEm===null?null:instante(r.atualizadaEm),integra:booleano(r.integra)})),
+    regras:registros(d.regras,3).map(r=>({tipo:tipo(r.tipo),ativa:booleano(r.ativa),modeloId:nulo(r.modeloId,180),camposVariaveis:(Array.isArray(r.camposVariaveis)&&r.camposVariaveis.length<=20?r.camposVariaveis:[null]).map(campo),versao:inteiro(r.versao),atualizadaEm:r.atualizadaEm===null?null:instante(r.atualizadaEm),integra:booleano(r.integra)})),
     modelos:registros(d.modelos,500).map(m=>({id:texto(m.id,180),nome:texto(m.nome,512),idioma:texto(m.idioma,20),categoria:nulo(m.categoria,40),cabecalho:nulo(m.cabecalho,1024),corpo:texto(m.corpo,32768),rodape:nulo(m.rodape,1024),variaveis:textos(m.variaveis,21,12).map(v=>{if(!/^(header:)?[1-9]\d?$/.test(v))throw new ErroOperacao('INVALIDO');return v;}),posicoes:inteiro(m.posicoes),suportado:booleano(m.suportado)})),
     execucoes:registros(d.execucoes,30).map(e=>({id:texto(e.id,64),pedido:texto(e.pedido,20),tipo:tipo(e.tipo),estado:texto(e.estado,40),codigo:nulo(e.codigo,80),criadaEm:instante(e.criadaEm),enfileiradaEm:e.enfileiradaEm===null?null:instante(e.enfileiradaEm),conversaId:nulo(e.conversaId,64),mensagemEstado:nulo(e.mensagemEstado,40)})),
    };

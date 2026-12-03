@@ -9,10 +9,11 @@ const data=(s:string)=>new Date(s).toLocaleString('pt-BR');
 const TIPOS:Record<TipoNotificacaoPedido,{titulo:string;quando:string;trava:string}>={
  pedido_pago:{titulo:'Pedido recebido',quando:'Dispara quando o pedido fica Pago Online ou Pago Manual / Confirmado.',trava:'Vale para qualquer data de entrega, inclusive retirada na loja. Cada pedido recebe este aviso uma vez.'},
  saiu_entrega:{titulo:'Saiu para entrega',quando:'Dispara quando o pedido fica Retirado.',trava:'Só pedidos com entrega (não vale para retirada na loja) e com entrega marcada para hoje.'},
+ pedido_entregue:{titulo:'Pedido entregue',quando:'Dispara quando o pedido fica Entregue.',trava:'Vale para entrega e retirada na loja, com entrega marcada para hoje ou ontem.'},
 };
 const CAMPOS:{valor:CampoNotificacaoPedido;rotulo:string;exemplo:string}[]=[{valor:'billing.first_name',rotulo:'Primeiro nome do cliente',exemplo:'Maria'},{valor:'id',rotulo:'Número do pedido',exemplo:'12345'}];
 const CATEGORIAS:Record<string,string>={MARKETING:'marketing',UTILITY:'utilidade',AUTHENTICATION:'autenticação'};
-const MOTIVOS:Record<string,string>={RETIRADA_NA_LOJA:'Não enviada: retirada na loja',FORA_DO_DIA_DA_ENTREGA:'Não enviada: a entrega não é hoje',ENTREGA_NO_PASSADO:'Não enviada: a data de entrega já passou',PEDIDO_ANTIGO:'Não enviada: pedido antigo',PAGAMENTO_ANTIGO:'Não enviada: pago antes de ontem',DATA_ENTREGA_AUSENTE:'Não enviada: pedido sem data de entrega',METODO_ENTREGA_AUSENTE:'Não enviada: pedido sem forma de entrega',METODO_ENTREGA_DIFERENTE:'Não enviada: forma de entrega diferente',STATUS_ALTERADO:'Cancelada: o status mudou antes do envio',REGRA_ALTERADA:'Cancelada: a notificação foi alterada antes do envio',REGRA_FORA_DO_PAINEL:'Cancelada: regra antiga, fora do painel',DESTINATARIO_ALTERADO:'Cancelada: o telefone do pedido mudou',EVENTO_DIVERGENTE:'Cancelada: dados do pedido não conferem'};
+const MOTIVOS:Record<string,string>={RETIRADA_NA_LOJA:'Não enviada: retirada na loja',FORA_DO_DIA_DA_ENTREGA:'Não enviada: a entrega não é hoje',ENTREGA_FORA_DE_HOJE_OU_ONTEM:'Não enviada: a entrega não é de hoje nem de ontem',ENTREGA_NO_PASSADO:'Não enviada: a data de entrega já passou',PEDIDO_ANTIGO:'Não enviada: pedido antigo',PAGAMENTO_ANTIGO:'Não enviada: pago antes de ontem',DATA_ENTREGA_AUSENTE:'Não enviada: pedido sem data de entrega',METODO_ENTREGA_AUSENTE:'Não enviada: pedido sem forma de entrega',METODO_ENTREGA_DIFERENTE:'Não enviada: forma de entrega diferente',STATUS_ALTERADO:'Cancelada: o status mudou antes do envio',REGRA_ALTERADA:'Cancelada: a notificação foi alterada antes do envio',REGRA_FORA_DO_PAINEL:'Cancelada: regra antiga, fora do painel',DESTINATARIO_ALTERADO:'Cancelada: o telefone do pedido mudou',EVENTO_DIVERGENTE:'Cancelada: dados do pedido não conferem'};
 const ESPERAS:Record<string,string>={MODELO_NAO_APROVADO:'Aguardando: template não aprovado',DESTINATARIO_AMBIGUO:'Aguardando: telefone do pedido inválido',IDENTIDADE_CONFLITO:'Aguardando: telefone ligado a outro contato',MODELO_OU_VARIAVEIS_INCOMPATIVEIS:'Aguardando: template incompatível',DESTINATARIO_ALTERADO:'Aguardando: telefone do pedido mudou'};
 const MENSAGEM:Record<string,string>={pendente:'Enviando',processando:'Enviando',aceito:'Enviada',aceito_simulado:'Enviada (teste)',entregue:'Entregue',lido:'Lida',recusado:'Recusada pela Meta',incerto:'Resultado incerto',cancelado:'Cancelada'};
 export function situacaoExecucaoPedido(e:ExecucaoNotificacaoPedido){
@@ -47,7 +48,7 @@ function RegraNotificacao({regra,modelos,pode,salvar}:{regra:RegraNotificacaoPed
  </section>;
 }
 
-/** Status do servidor e as duas notificações. Salvar não liga a recepção nem os envios. */
+/** Status do servidor e as notificações de pedido. Salvar não liga a recepção nem os envios. */
 export default function NotificacoesPedidoOperacao({cliente,sessao,falhar,avisar}:Propriedades){
  const [estado,setEstado]=useState<StatusAutomacoesPedido|null>(null),[dados,setDados]=useState<NotificacoesPedidoOperacao|null>(null),[situacao,setSituacao]=useState<'carregando'|'pronto'|'falha'>('carregando'),[rodada,setRodada]=useState(0);
  const pode=sessao.usuario.permissoes.includes('automacoes.editar');
