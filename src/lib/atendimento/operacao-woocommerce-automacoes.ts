@@ -29,6 +29,9 @@ export type PedidoWoo={id:string;status:string;primeiroNome:string;telefone:stri
 /** `apenasRegrasPainel` ignora regras importadas e `crmHabilitado:false` não agenda
  * mudanças de etapa. O escopo de chat humano liga só as notificações do painel. */
 export type ConfiguracaoAutomacoesWoo={site:string;segredo:string;webhookIds:string[];habilitado:boolean;modo:ModoOperacao;autoridade:string;enviosHabilitados:boolean;ficticio?:boolean;crmHabilitado?:boolean;apenasRegrasPainel?:boolean};
+/** Leva o pedido recebido ao quadro do Pipeline, na mesma transação. Uma falha no
+ * quadro não recusa o webhook: o pedido fica gravado e a conferência pelo site refaz. */
+export type QuadroPedidoWoo=(tx:PoolClient,p:{conteudo:Objeto;contatoId:string|null;ficticio:boolean})=>Promise<{estado:string;codigo?:string}>;
 type ModeloWoo={id:string;nome:string;idioma:string;estado:string;componentes:unknown};
 type ExecucaoWoo={id:string;empresa_id:string;regra_id:string;external_id:string;event_id:string;target_signature:string;regra_hash:string;payload:Objeto;status_agendado:string;estado:string;intencao_id:string|null;modelo_hash:string|null;config_hash:string|null;variaveis:string[]|null;telefone:string|null};
 type RegraLinha={id:string;conteudo:RegraAutomacaoWoo;hash:string;modelo_id:string};
@@ -139,7 +142,7 @@ const podeExecutar=(c:ConfiguracaoAutomacoesWoo)=>podeReceber(c)&&c.modo==='oper
 const configHash=(c:ConfiguracaoAutomacoesWoo,numero:string)=>hashWoo({site:siteWoo(c.site),webhookIds:[...c.webhookIds].sort(),numero,ficticio:c.ficticio===true});
 async function exigirBanco(tx:PoolClient,c:ConfiguracaoAutomacoesWoo){const db=(await tx.query('SELECT current_database() nome')).rows[0]?.nome;if(!['donatella_operacao','donatella_ensaio_operacao'].includes(db)||c.ficticio===true&&db!=='donatella_ensaio_operacao')throw Error('WOO_BANCO_RECUSADO');}
 export class ServicoAutomacoesWoo{
- constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;configuracao:()=>ConfiguracaoAutomacoesWoo;identidade?:IdentidadeOperacao;agora?:()=>Date}){if(!campoTexto(op.empresaId,100)||!op.empresaId||!/^\d{5,30}$/.test(op.canalNumeroId))throw Error('WOO_SERVICO_CONFIGURACAO_INVALIDA');}
+ constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;configuracao:()=>ConfiguracaoAutomacoesWoo;identidade?:IdentidadeOperacao;agora?:()=>Date;pipeline?:QuadroPedidoWoo}){if(!campoTexto(op.empresaId,100)||!op.empresaId||!/^\d{5,30}$/.test(op.canalNumeroId))throw Error('WOO_SERVICO_CONFIGURACAO_INVALIDA');}
  private get identidade(){return this.op.identidade??IDENTIDADE_AUTOMACAO_WOO;}
  private agora(){return this.op.agora?.()??new Date();}
  async receber(raw:Buffer,headers:Record<string,string|undefined>){
@@ -149,7 +152,7 @@ export class ServicoAutomacoesWoo{
    await exigirBanco(tx,cfg);await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['woo:'+this.op.empresaId+':'+p.id]);
    const anteriorEvento=(await tx.query('SELECT payload_hash FROM atendimento_operacao.woo_evento WHERE empresa_id=$1 AND webhook_id=$2 AND delivery_id=$3',[this.op.empresaId,h.webhookId,h.deliveryId])).rows[0];if(anteriorEvento){if(anteriorEvento.payload_hash!==payloadHash)throw Error('WOO_ENTREGA_DIVERGENTE');return {estado:'duplicado',agendadas:0} as const;}
    if((await tx.query('SELECT 1 FROM atendimento_operacao.woo_evento WHERE empresa_id=$1 AND topic=$2 AND external_id=$3 AND payload_hash=$4',[this.op.empresaId,h.topic,p.id,payloadHash])).rowCount)return {estado:'duplicado',agendadas:0} as const;
-   const anterior=(await tx.query('SELECT status,ultimo_status_processado,modificado_em FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2 FOR UPDATE',[this.op.empresaId,p.id])).rows[0];
+   const anterior=(await tx.query('SELECT status,ultimo_status_processado,modificado_em,contato_id FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2 FOR UPDATE',[this.op.empresaId,p.id])).rows[0];
    const antigo=!!(p.modificadoEm&&anterior?.modificado_em&&Date.parse(p.modificadoEm)<new Date(anterior.modificado_em).getTime()),eventId=randomUUID();
    await tx.query('INSERT INTO atendimento_operacao.woo_evento(id,empresa_id,webhook_id,delivery_id,topic,external_id,payload_hash,raw,estado,status_anterior) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[eventId,this.op.empresaId,h.webhookId,h.deliveryId,h.topic,p.id,payloadHash,raw,antigo?'antigo':'processado',anterior?.ultimo_status_processado??null]);if(antigo)return {estado:'antigo',agendadas:0} as const;
    await tx.query('INSERT INTO atendimento_operacao.woo_pedido(empresa_id,external_id,status,ultimo_status_processado,conteudo,modificado_em,importado,ultimo_evento_id) VALUES($1,$2,$3,$3,$4::jsonb,$5,false,$6) ON CONFLICT(empresa_id,external_id) DO UPDATE SET status=excluded.status,ultimo_status_processado=excluded.ultimo_status_processado,conteudo=excluded.conteudo,modificado_em=coalesce(excluded.modificado_em,atendimento_operacao.woo_pedido.modificado_em),importado=false,ultimo_evento_id=excluded.ultimo_evento_id,versao=atendimento_operacao.woo_pedido.versao+1,atualizado_em=now()',[this.op.empresaId,p.id,p.status,JSON.stringify(p.original),p.modificadoEm,eventId]);
@@ -162,8 +165,15 @@ export class ServicoAutomacoesWoo{
     const ins=await tx.query('INSERT INTO atendimento_operacao.woo_execucao(id,empresa_id,regra_id,external_id,event_id,target_signature,regra_hash,payload,status_agendado,executar_em,proxima_tentativa,estado,codigo) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$10,$11,$12) ON CONFLICT(empresa_id,regra_id,external_id,target_signature) DO NOTHING',[randomUUID(),this.op.empresaId,r.id,p.id,eventId,assinaturaAlvoWoo(r),linha.hash,JSON.stringify(p.original),p.status,new Date(this.agora().getTime()+r.delayMinutos*60000).toISOString(),bloqueio?'cancelada':'pendente',bloqueio]);if(!bloqueio)agendadas+=ins.rowCount??0;
    }
    const agendadasCrm=cfg.crmHabilitado===false?0:await programarCrmWooTx(tx,{empresaId:this.op.empresaId,externalId:p.id,eventId,topic:h.topic,status:p.status,anterior:anterior?.ultimo_status_processado??null,payload:p.original,agora:this.agora()});
-   return {estado:'preservado',agendadas,agendadasCrm} as const;
+   const pipeline=await this.quadroTx(tx,p.original,anterior?.contato_id??null,cfg.ficticio===true);
+   return {estado:'preservado',agendadas,agendadasCrm,...(pipeline?{pipeline}:{})} as const;
   });
+ }
+ private async quadroTx(tx:PoolClient,conteudo:Objeto,contatoId:string|null,ficticio:boolean){
+  if(!this.op.pipeline)return null;
+  await tx.query('SAVEPOINT quadro_pedido');
+  try{const r=await this.op.pipeline(tx,{conteudo,contatoId,ficticio});await tx.query('RELEASE SAVEPOINT quadro_pedido');return r;}
+  catch(e){await tx.query('ROLLBACK TO SAVEPOINT quadro_pedido');const codigo=e instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'PIPELINE_FALHOU',sqlstate=typeof (e as {code?:unknown})?.code==='string'&&/^[0-9A-Z]{5}$/.test((e as {code:string}).code)?(e as {code:string}).code:null;console.error(JSON.stringify({evento:'pipeline_pedido_falha',codigo,sqlstate,horario:new Date().toISOString()}));return {estado:'falhou',codigo};}
  }
  private async cancelarPedidoTx(tx:PoolClient,pedido:string,regra:string,codigo:string){
   const a=await tx.query("UPDATE atendimento_operacao.woo_execucao e SET estado='cancelada',codigo=$4,atualizada_em=now() WHERE empresa_id=$1 AND external_id=$2 AND regra_id=$3 AND (estado='pendente' OR estado='enfileirada' AND EXISTS(SELECT 1 FROM atendimento_operacao.intencao i WHERE i.id=e.intencao_id AND i.estado='pendente')) RETURNING intencao_id",[this.op.empresaId,pedido,regra,codigo]);

@@ -1,13 +1,13 @@
 import TemplatesOperacao from './TemplatesOperacao';
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Escolha } from './operacao-ui';
 import FollowupOperacao from './FollowupOperacao';
 import NotificacoesPedidoOperacao from './NotificacoesPedidoOperacao';
-import { limparTextoOperacao, type AgendaOperacao, type ClienteOperacao, type ItemPipelineOperacao, type SessaoOperacao } from './operacao-api';
+import QuadroPipeline from './QuadroPipeline';
+import { limparTextoOperacao, type AgendaOperacao, type ClienteOperacao, type SessaoOperacao } from './operacao-api';
 import type { CandidatoConhecimento } from '../../src/lib/atendimento/duvidas-aprendizagem';
 
-type Propriedades={tela:string;cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void};
+type Propriedades={tela:string;cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;abrirConversa?:(id:string)=>void};
 const data=(s:string)=>new Date(s).toLocaleString('pt-BR');
 function Atualizar({onClick,ocupado}:{onClick:()=>void;ocupado:boolean}){return <button className="btn" disabled={ocupado} onClick={onClick}><RefreshCw size={16}/>Atualizar</button>;}
 
@@ -19,7 +19,7 @@ export default function PaineisOperacao(p:Propriedades){
  if(p.tela==='automacoes')return <AutomacoesOperacionais {...p}/>;
  if(p.tela==='modelos')return <TemplatesOperacao {...p}/>;
  if(p.tela==='agenda')return <AgendaOperacional {...p}/>;
- if(p.tela==='pipeline')return <PipelineOperacional {...p}/>;
+ if(p.tela==='pipeline')return <QuadroPipeline cliente={p.cliente} sessao={p.sessao} falhar={p.falhar} avisar={p.avisar} abrirConversa={p.abrirConversa}/>;
  return <section className="panel empty-state"><h2>Tela não encontrada</h2><a className="btn" href="/operacao/chat">Abrir Chat</a></section>;
 }
 
@@ -42,9 +42,5 @@ function AgendaOperacional({cliente,sessao,falhar,avisar}:Propriedades){
 }
 function paraLocal(s:string){const d=new Date(s);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 function paraIso(s:string){const d=new Date(s);return Number.isFinite(d.getTime())?d.toISOString():null;}
-function PipelineOperacional({cliente,sessao,falhar,avisar}:Propriedades){
- const [itens,setItens]=useState<ItemPipelineOperacao[]|null>(null),[etapas,setEtapas]=useState<{id:string;nome:string}[]>([]),[selecionado,setSelecionado]=useState<ItemPipelineOperacao|null>(null),[ocupado,setOcupado]=useState(false);const carregar=useCallback(async()=>{await Promise.resolve();setOcupado(true);try{const p=await cliente.pipeline();setItens(p.registros);setEtapas(p.etapas);const id=new URLSearchParams(location.search).get('conversaId');if(id&&p.etapas[0]&&sessao.usuario.permissoes.includes('pipeline.adicionar')){const h=await cliente.historico(id);if(!h.conversa.somenteLeitura)setSelecionado({id:crypto.randomUUID(),conversaId:id,titulo:h.conversa.nome,etapa:p.etapas[0].id,etapaNome:p.etapas[0].nome,responsavelId:sessao.usuario.id,atividade:'',versao:0,ficticia:h.conversa.ficticia});}}catch(e){falhar(e);}finally{setOcupado(false);}},[cliente,falhar,sessao.usuario.id,sessao.usuario.permissoes]);useEffect(()=>{let vivo=true;queueMicrotask(()=>{if(vivo)void carregar();});return()=>{vivo=false;};},[carregar]);async function salvar(){if(!selecionado||!sessao.usuario.permissoes.includes(selecionado.versao===0?'pipeline.adicionar':'pipeline.editar'))return;setOcupado(true);try{await cliente.salvarPipeline({...selecionado,idempotencia:crypto.randomUUID()});limparConversaDaUrl();setSelecionado(null);avisar('Etapa e atividade atualizadas no servidor. Nenhuma venda ou cobrança criada.');await carregar();}catch(e){falhar(e);}finally{setOcupado(false);}}
- return <div className="operacao-paineis"><section className="panel"><div className="toolbar"><h2>Pipeline</h2><span className="flex-spacer"/><Atualizar ocupado={ocupado} onClick={()=>void carregar()}/></div>{itens===null?<p role="status">Conferindo etapas…</p>:!itens.length?<p className="empty-state">Nenhuma oportunidade registrada.</p>:<div className="table-wrap"><table className="table"><thead><tr><th>Atendimento</th><th>Etapa</th><th>Atividade</th><th>Ação</th></tr></thead><tbody>{itens.map(i=><tr key={i.id}><td>{i.titulo}{i.ficticia?' · teste isolado':''}</td><td>{i.etapaNome||etapas.find(e=>e.id===i.etapa)?.nome||'Etapa não identificada'}</td><td>{i.atividade||'Sem atividade registrada'}</td><td><button className="btn" onClick={()=>setSelecionado(i)}>{sessao.usuario.permissoes.includes('pipeline.editar')?'Editar':'Visualizar'}</button></td></tr>)}</tbody></table></div>}</section>{selecionado&&<section className="panel operacao-form"><h2>Etapa e atividade</h2><label>Título<input className="field" disabled={ocupado||!sessao.usuario.permissoes.includes(selecionado.versao===0?'pipeline.adicionar':'pipeline.editar')} maxLength={200} value={selecionado.titulo} onChange={e=>setSelecionado(i=>i?{...i,titulo:limparTextoOperacao(e.target.value,200)}:i)}/></label><label htmlFor="pipeline-etapa">Etapa<Escolha id="pipeline-etapa" label="Etapa do pipeline" disabled={ocupado||!sessao.usuario.permissoes.includes(selecionado.versao===0?'pipeline.adicionar':'pipeline.editar')} value={selecionado.etapa} options={etapas.map(e=>({valor:e.id,rotulo:e.nome}))} onChange={id=>{const etapa=etapas.find(e=>e.id===id);if(etapa)setSelecionado(i=>i?{...i,etapa:etapa.id,etapaNome:etapa.nome}:i);}}/></label><label>Próxima atividade<textarea className="field" disabled={ocupado||!sessao.usuario.permissoes.includes(selecionado.versao===0?'pipeline.adicionar':'pipeline.editar')} maxLength={2000} value={selecionado.atividade||''} onChange={e=>setSelecionado(i=>i?{...i,atividade:limparTextoOperacao(e.target.value,2000)}:i)}/></label><div className="toolbar"><button className="btn primary" disabled={ocupado||!sessao.usuario.permissoes.includes(selecionado.versao===0?'pipeline.adicionar':'pipeline.editar')||(!selecionado.ficticia&&!sessao.escritasReais)||!selecionado.titulo.trim()||!selecionado.etapa.trim()} onClick={()=>void salvar()}>Salvar etapa e atividade</button><button data-acao="cancelar" className="btn" onClick={()=>setSelecionado(null)}>Cancelar</button></div></section>}</div>;
-}
 
 function limparConversaDaUrl(){const q=new URLSearchParams(location.search);q.delete('conversaId');history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));}

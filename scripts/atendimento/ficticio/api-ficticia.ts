@@ -13,6 +13,7 @@ import { SKILL_CONSULTORA_VENDAS } from '../../../src/lib/atendimento/skill-cons
 import { SKILLS_AGENTE_PADRAO, TOM_AGENTE_PADRAO, PROMPT_CENTRAL_PADRAO, validarPromptCentralAgente, skillPermiteAgente, classificarNaConversa, temaPergunta, validarConfiguracaoAgente, validarSkillsAgente, validarTomAgente, type ConfiguracaoAgente, type ConfiguracaoSkillsAgente, type FerramentaSkillAgente, type TomAgente } from '../../../src/lib/atendimento/repositorio-agente-pg';
 import { validarConfiguracaoFollowup, type ConfiguracaoFollowup } from '../../../src/lib/atendimento/operacao-followup';
 import { statusErroOperacao } from '../../../src/lib/atendimento/operacao-status-erro';
+import { ETAPAS_QUADRO, type ChaveEtapaQuadro } from '../../../src/lib/atendimento/operacao-pipeline';
 import { CONTEUDO_COMERCIAL_MUTAVEL, type FerramentaIA, type FonteIA, type TarefaIA, type TemaIA } from '../../../src/lib/atendimento/ia-orquestrador';
 import { criarConversaIA, MODELOS_CONVERSA, type IaFicticia } from './conversa-ia';
 import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from '../../../src/lib/atendimento/conhecimento-relevancia';
@@ -286,8 +287,26 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   let configuracao = { versao: 1, agente: { modo: 'desligado', modelo: configuracaoAgente.modelo }, horarios: { inicio: '08:00', fim: '18:00', dias: [1, 2, 3, 4, 5] }, automacoes: false, enviosReais: false };
   let atalhos: { versao: number; registros: { id: string; nome: string; texto: string }[] } = { versao: 1, registros: [{ id: randomUUID(), nome: 'saudacao', texto: 'Olá! Aqui é da equipe de atendimento. Como posso ajudar?' }] };
   const agenda: Record<string, unknown>[] = [];
-  const etapas = [{ id: 'demo-etapa-novo', nome: 'Novo contato' }, { id: 'demo-etapa-orcamento', nome: 'Orçamento enviado' }, { id: 'demo-etapa-fechado', nome: 'Pedido fechado' }];
-  const pipeline: Record<string, unknown>[] = [{ id: 'demo-pipeline-rafael', conversaId: 'demo-conversa-rafael', titulo: 'Tábua para 10 pessoas', etapa: 'demo-etapa-orcamento', responsavelId: null, atividade: null, versao: 1, ficticia: true }];
+  // Quadro do Pipeline com clientes fictícios. Pedidos e CNPJ são exemplos sem valor real.
+  const etapasQuadro = ETAPAS_QUADRO.map(e => ({ id: e.id, chave: e.chave, titulo: e.titulo }));
+  const dia = (d: number) => new Date(agora().getTime() + d * 86400000);
+  const cardQuadro = (chave: ChaveEtapaQuadro, dados: { titulo: string; valor?: string; pedido?: string; status?: string; origem?: string; cliente: { nome: string; telefone?: string; email?: string; empresa?: string; cnpj?: string }; orcamento?: number; entrega?: number; desde: number; conversaId?: string; notas?: string }) => ({
+    id: randomUUID() as string, etapaId: ETAPAS_QUADRO.find(e => e.chave === chave)!.id, chave, titulo: dados.titulo, valor: dados.valor ?? null, pedido: dados.pedido ?? null, pedidoUrl: dados.pedido ? `${SITE_FICTICIO}/wp-admin/post.php?post=${dados.pedido}&action=edit` : null, statusPedido: dados.status ?? null, origem: dados.origem ?? null,
+    cliente: { nome: dados.cliente.nome, telefone: dados.cliente.telefone ?? null, email: dados.cliente.email ?? null, empresa: dados.cliente.empresa ?? null, cnpj: dados.cliente.cnpj ?? null },
+    orcamentoEm: dados.orcamento === undefined ? null : dia(dados.orcamento).toISOString(), entregaEm: dados.entrega === undefined ? null : dia(dados.entrega).toISOString().slice(0, 10), etapaDesde: dia(dados.desde).toISOString(), criadaEm: dia(Math.min(dados.desde, dados.orcamento ?? 0)).toISOString(), versao: 1, notas: dados.notas ?? '', conversaId: dados.conversaId ?? null, ficticia: true,
+  });
+  const quadro = [
+    cardQuadro('novo_lead', { titulo: 'Marina Exemplo', cliente: { nome: 'Marina Exemplo', telefone: '5500999990001' }, desde: 0, conversaId: 'demo-conversa-marina', notas: 'Pediu tábua para aniversário de 30 pessoas.' }),
+    cardQuadro('novo_lead', { titulo: 'Joana Exemplo', cliente: { nome: 'Joana Exemplo', telefone: '5500999990005' }, desde: -4, conversaId: 'demo-conversa-joana' }),
+    cardQuadro('orcamento', { titulo: 'Empresa Exemplo Ltda', valor: '1850.00', pedido: '90001', status: 'on-hold', origem: 'Lançado pela equipe', cliente: { nome: 'Carla Exemplo', telefone: '5500999990003', email: 'compras@empresa-exemplo.invalid', empresa: 'Empresa Exemplo Ltda', cnpj: '12345678000100' }, orcamento: -1, entrega: 8, desde: -1, conversaId: 'demo-conversa-carla' }),
+    cardQuadro('orcamento', { titulo: 'Rafael Exemplo', valor: '420.00', pedido: '90002', status: 'on-hold', origem: 'Lançado pela equipe', cliente: { nome: 'Rafael Exemplo', telefone: '5500999990002' }, orcamento: -5, entrega: 3, desde: -5, conversaId: 'demo-conversa-rafael' }),
+    cardQuadro('orcamento', { titulo: 'Cliente sem WhatsApp', valor: '760.00', pedido: '90003', status: 'on-hold', origem: 'Lançado pela equipe', cliente: { nome: 'Pessoa Exemplo', email: 'pessoa@exemplo.invalid' }, orcamento: -2, entrega: 6, desde: -2 }),
+    cardQuadro('pago', { titulo: 'Bruno Exemplo', valor: '389.90', pedido: '90004', status: 'processing', origem: 'Google Ads', cliente: { nome: 'Bruno Exemplo', telefone: '5500999990004' }, orcamento: -3, entrega: 2, desde: -1, conversaId: 'demo-conversa-bruno' }),
+    cardQuadro('impresso', { titulo: 'Escritório Exemplo', valor: '640.00', pedido: '90005', status: 'em-producao', origem: 'Lançado pela equipe', cliente: { nome: 'Contato Exemplo', empresa: 'Escritório Exemplo', cnpj: '98765432000100' }, orcamento: -6, entrega: 1, desde: 0 }),
+    cardQuadro('entregue', { titulo: 'Festa Exemplo', valor: '299.00', pedido: '90006', status: 'retirado-entrega', origem: 'Instagram', cliente: { nome: 'Pessoa Festa Exemplo' }, orcamento: -9, entrega: -1, desde: -1 }),
+    cardQuadro('perdido', { titulo: 'Loja Exemplo', valor: '980.00', pedido: '90007', status: 'negado', origem: 'Lançado pela equipe', cliente: { nome: 'Gerente Exemplo', empresa: 'Loja Exemplo' }, orcamento: -12, desde: -6 }),
+  ];
+  const card = (id: unknown) => quadro.find(c => c.id === id) ?? falha('OPERACAO_NEGOCIO_AUSENTE');
   const envios = new Map<string, { id: string; estado: string }>();
 
   const lembreteDTO = (l: ConversaFicticia['lembrete']) => { if (!l) return null; const conferidoEm = agora().toISOString(); return { ...l, conferidoEm, atrasado: Date.parse(l.agendadoPara) <= Date.parse(conferidoEm) }; };
@@ -409,7 +428,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       if (path === '/modelos') return { registros: [] };
       if (path === '/automacoes/pedidos') return { regras: Object.values(regrasPedido), modelos: modelosPedido, execucoes: execucoesPedido };
       if (path === '/agenda') return { registros: agenda };
-      if (path === '/pipeline') return { registros: pipeline, etapas };
+      if (path === '/pipeline/quadro') return { etapas: etapasQuadro, cards: quadro, limite: 500, mais: false, atualizadoEm: agora().toISOString() };
       if (path === '/atividades') return { pagina: pagina(u), mais: false, todos: true, usuarios: [{ id: identidade.id, nome: identidade.nome }, COLEGA_FICTICIO], registros: [] };
       if (path === '/atalhos') return atalhos;
       if (path === '/comercial/status') return { estado: 'nao_configurado', ultimoSucessoEm: null, ultimaTentativaEm: null, vinculosPendentes: 0, produtosVinculados: 0, detalhe: 'Ambiente fictício: catálogo e pedidos do site não são consultados.' };
@@ -431,7 +450,9 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     if (metodo === 'PUT' && path === '/rascunho') { const c = conversa(corpo.conversaId); conferir(c.rascunho.versao, corpo.versao); c.rascunho = { texto: texto(corpo.texto, 4096, true), versao: c.rascunho.versao + 1 }; return { ...c.rascunho }; }
     if (metodo === 'PUT' && path === '/configuracao') { conferir(configuracao.versao, corpo.versao); if (corpo.enviosReais !== false || corpo.automacoes !== false) falha('FICTICIO_ENVIOS_REAIS_INVALIDOS'); const { idempotencia: _idempotencia, ...dados } = corpo; configuracao = { ...(dados as typeof configuracao), versao: configuracao.versao + 1 }; return { versao: configuracao.versao }; }
     if (metodo === 'PUT' && path === '/agenda') return salvarItem(agenda, corpo);
-    if (metodo === 'POST' && path === '/pipeline') return salvarItem(pipeline, corpo);
+    if (metodo === 'POST' && path === '/pipeline/mover') { const c = card(corpo.id), e = ETAPAS_QUADRO.find(v => v.id === corpo.etapaId) ?? falha('OPERACAO_ETAPA_INVALIDA'); conferir(c.versao, corpo.versao); if (c.etapaId !== e.id) Object.assign(c, { etapaId: e.id, chave: e.chave, etapaDesde: agora().toISOString(), versao: c.versao + 1 }); return { id: c.id, versao: c.versao }; }
+    if (metodo === 'POST' && path === '/pipeline/editar') { const c = card(corpo.id); conferir(c.versao, corpo.versao); const valor = corpo.valor === null ? null : texto(corpo.valor, 16); if (valor !== null && !/^\d{1,13}(?:[.,]\d{1,2})?$/.test(valor)) falha('OPERACAO_VALOR_INVALIDO'); Object.assign(c, { titulo: texto(corpo.titulo, 200), notas: texto(corpo.notas, 8000, true), valor: c.pedido ? c.valor : valor === null ? null : Number(valor.replace(',', '.')).toFixed(2), versao: c.versao + 1 }); return { id: c.id, versao: c.versao }; }
+    if (metodo === 'POST' && path === '/pipeline/criar') { const v = conversa(corpo.conversaId), aberto = quadro.find(c => c.conversaId === v.id && ['novo_lead', 'orcamento', 'pago', 'impresso'].includes(c.chave)); if (aberto) return { id: aberto.id, versao: aberto.versao, existente: true }; const novo = { ...cardQuadro('novo_lead', { titulo: v.nome, cliente: { nome: v.nome, telefone: v.telefone ?? undefined }, desde: 0, conversaId: v.id }), id: texto(corpo.id, 64) }; quadro.unshift(novo); return { id: novo.id, versao: 1, existente: false }; }
     if (metodo === 'POST' && path === '/atalhos/salvar') return salvarAtalho(corpo);
     if (metodo === 'POST' && path === '/automacoes/pedidos/configurar') return configurarRegraPedido(corpo);
     if (metodo === 'POST' && path === '/atalhos/excluir') { conferir(atalhos.versao, corpo.versao); if (!atalhos.registros.some(a => a.id === corpo.id)) falha('OPERACAO_ATALHO_AUSENTE'); atalhos = { versao: atalhos.versao + 1, registros: atalhos.registros.filter(a => a.id !== corpo.id) }; return { versao: atalhos.versao, id: corpo.id }; }
