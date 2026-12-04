@@ -27,18 +27,21 @@ export function criarAutenticacaoHub(c:{central:Pool;local:Pool;origem:string;cs
  async function vinculo(id:string,tx:Pool|PoolClient=c.local){return (await tx.query('SELECT 1 FROM atendimento_acesso.vinculo WHERE hub_usuario_id=$1 AND ativo',[id])).rowCount===1;}
  const identidade=(u:Usuario):IdentidadeOperacaoHub=>({id:u.id,nome:u.nome,perfilId:u.perfilId??'',sessaoVersao:u.sessaoVersao,permissoes:permitidas(u),tipo:'usuario'});
  async function autenticar(req:IncomingMessage){const token=cookie(req);if(!token)return null;const s=await c.local.query<{hub_usuario_id:string;versao:number}>('SELECT hub_usuario_id,versao FROM atendimento_acesso.sessao WHERE token_hash=$1 AND revogada_em IS NULL AND expira_em>now()',[hash(token)]);if(s.rows.length!==1)return null;const u=await central(s.rows[0].hub_usuario_id);if(!u||!u.ativo||u.senhaDefinida===false||u.excluido||u.sessaoVersao!==s.rows[0].versao||!await vinculo(u.id))return null;return identidade(u);}
- // Leitura delegada pelo HUB (MCP). Sem cookie: o token vem no Authorization e só o
+ // Acesso delegado pelo HUB (MCP). Sem cookie: o token vem no Authorization e só o
  // hash existe no banco central, com validade curta filtrada pela própria view.
+ // GET usa a view de leitura. Os demais métodos usam a view de escrita, que devolve
+ // também o hash do pedido autorizado; o servidor confere esse hash com o corpo.
  // Antes da migration do HUB a view não existe (42P01): tratar como token ausente.
- async function autenticarDelegado(req:IncomingMessage):Promise<(IdentidadeOperacaoHub&{delegada:true})|null>{
+ async function autenticarDelegado(req:IncomingMessage):Promise<(IdentidadeOperacaoHub&{delegada:true;escritaDelegada?:string})|null>{
   const token=tokenDelegado(req.headers.authorization);if(!token||req.headers.cookie)return null;
-  let linhas:{usuario_id:string}[];
-  try{linhas=(await c.central.query<{usuario_id:string}>('SELECT usuario_id FROM atendimento_integracao.acesso_delegado WHERE token_hash=$1',[hash(token)])).rows;}
+  const escrita=req.method!=='GET';
+  let linhas:{usuario_id:string;pedido_hash?:string}[];
+  try{linhas=(await c.central.query<{usuario_id:string;pedido_hash?:string}>(escrita?'SELECT usuario_id,pedido_hash FROM atendimento_integracao.acesso_delegado_escrita WHERE token_hash=$1':'SELECT usuario_id FROM atendimento_integracao.acesso_delegado WHERE token_hash=$1',[hash(token)])).rows;}
   catch(e){if((e as {code?:unknown}|null)?.code==='42P01')return null;throw e;}
-  if(linhas.length!==1)return null;
+  if(linhas.length!==1||escrita&&!/^[a-f0-9]{64}$/.test(String(linhas[0].pedido_hash)))return null;
   const u=await central(linhas[0].usuario_id,true);
   if(!u||!u.ativo||u.senhaDefinida===false||u.excluido||!await vinculo(u.id))return null;
-  return {...identidade(u),delegada:true};
+  return {...identidade(u),delegada:true,...(escrita?{escritaDelegada:linhas[0].pedido_hash}:{})};
  }
  async function autorizar(i:IdentidadeOperacao,acao:string,tx?:PoolClient){const u=await central(i.id);return !!u&&u.ativo&&u.senhaDefinida!==false&&!u.excluido&&u.sessaoVersao===i.sessaoVersao&&u.perfilId===i.perfilId&&permitidas(u).some(a=>a===acao)&&await vinculo(i.id,tx);}
  const conferirCsrf=(req:IncomingMessage)=>{const t=cookie(req),v=req.headers['x-csrf-token'];return !!t&&req.headers.origin===c.origem&&typeof v==='string'&&iguais(csrf(t),v);};
