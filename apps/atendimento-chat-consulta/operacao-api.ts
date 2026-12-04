@@ -64,8 +64,9 @@ export type AgendaOperacao = {id:string;conversaId:string|null;titulo:string;ini
 export type ChaveEtapaQuadro='novo_lead'|'orcamento'|'pago'|'impresso'|'entregue'|'perdido';
 export type EtapaQuadroOperacao={id:string;chave:ChaveEtapaQuadro;titulo:string};
 export type ClienteQuadroOperacao={nome:string;telefone:string|null;email:string|null;empresa:string|null;cnpj:string|null};
+export type ItemPedidoQuadroOperacao={nome:string;quantidade:number;opcoes:{nome:string;valor:string}[]};
 /** Card do quadro do Pipeline. `valor` e as datas vêm do pedido do site quando há pedido. */
-export type CardQuadroOperacao={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadroOperacao;orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
+export type CardQuadroOperacao={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadroOperacao;itens:ItemPedidoQuadroOperacao[];orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
 export type QuadroPipelineOperacao={etapas:EtapaQuadroOperacao[];cards:CardQuadroOperacao[];mais:boolean;atualizadoEm:string};
 const CHAVES_QUADRO:readonly ChaveEtapaQuadro[]=['novo_lead','orcamento','pago','impresso','entregue','perdido'];
 export type StatusAutomacoesPedido = {habilitado:boolean;enviosLiberados:boolean;regras:number;pendentes:number;enfileiradas:number;canceladas:number;ultimaRecepcao:string|null};
@@ -115,11 +116,12 @@ function lembreteFollowup(v:unknown):LembreteFollowupOperacao|null{
 }
 function chaveQuadro(v:unknown):ChaveEtapaQuadro{if(!CHAVES_QUADRO.includes(v as ChaveEtapaQuadro))throw new ErroOperacao('INVALIDO');return v as ChaveEtapaQuadro;}
 function decimalQuadro(v:unknown){const s=nulo(v,20);if(s!==null&&!/^-?\d{1,16}(?:\.\d{1,2})?$/.test(s))throw new ErroOperacao('INVALIDO');return s;}
+function itemQuadro(i:Record<string,unknown>):ItemPedidoQuadroOperacao{const q=i.quantidade;if(typeof q!=='number'||!Number.isFinite(q)||q<=0||q>100000)throw new ErroOperacao('INVALIDO');return {nome:texto(i.nome,160),quantidade:q,opcoes:registros(i.opcoes,6).map(o=>({nome:texto(o.nome,60),valor:texto(o.valor,120)}))};}
 function cardQuadro(c:Record<string,unknown>):CardQuadroOperacao{
  const k=objeto(c.cliente),entrega=nulo(c.entregaEm,10),url=nulo(c.pedidoUrl,400);
  if(entrega!==null&&!/^\d{4}-\d\d-\d\d$/.test(entrega)||url!==null&&!/^https:\/\/[^\s]+$/.test(url))throw new ErroOperacao('INVALIDO');
  return {id:texto(c.id,128),etapaId:texto(c.etapaId,128),chave:chaveQuadro(c.chave),titulo:texto(c.titulo,200),valor:decimalQuadro(c.valor),pedido:nulo(c.pedido,20),pedidoUrl:url,statusPedido:nulo(c.statusPedido,80),origem:nulo(c.origem,60),
-  cliente:{nome:texto(k.nome,200),telefone:nulo(k.telefone,20),email:nulo(k.email,200),empresa:nulo(k.empresa,200),cnpj:nulo(k.cnpj,14)},
+  cliente:{nome:texto(k.nome,200),telefone:nulo(k.telefone,20),email:nulo(k.email,200),empresa:nulo(k.empresa,200),cnpj:nulo(k.cnpj,14)},itens:registros(c.itens,30).map(itemQuadro),
   orcamentoEm:c.orcamentoEm===null?null:instante(c.orcamentoEm),entregaEm:entrega,etapaDesde:instante(c.etapaDesde),criadaEm:instante(c.criadaEm),versao:inteiro(c.versao),notas:texto(c.notas,8000),conversaId:nulo(c.conversaId,128),ficticia:booleano(c.ficticia)};
 }
 function canal(v:unknown):CanalOperacao{if(!['whatsapp','instagram','facebook','nao_identificado'].includes(String(v)))throw new ErroOperacao('INVALIDO');return v as CanalOperacao;}

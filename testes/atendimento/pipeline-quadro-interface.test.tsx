@@ -10,14 +10,14 @@ const etapas=[['e1','novo_lead','Novo lead'],['e2','orcamento','Orçamento'],['e
 const cliente=(nome:string,p:Partial<CardQuadroOperacao['cliente']>={})=>({nome,telefone:null,email:null,empresa:null,cnpj:null,...p});
 function card(id:string,etapaId:string,p:Partial<CardQuadroOperacao>={}):CardQuadroOperacao{
  const chave=etapas.find(e=>e.id===etapaId)!.chave as CardQuadroOperacao['chave'];
- return {id,etapaId,chave,titulo:'Card '+id,valor:null,pedido:null,pedidoUrl:null,statusPedido:null,origem:null,cliente:cliente('Pessoa '+id),orcamentoEm:null,entregaEm:null,etapaDesde:em,criadaEm:em,versao:1,notas:'',conversaId:'conversa-'+id,ficticia:true,...p};
+ return {id,etapaId,chave,titulo:'Card '+id,valor:null,pedido:null,pedidoUrl:null,statusPedido:null,origem:null,cliente:cliente('Pessoa '+id),itens:[],orcamentoEm:null,entregaEm:null,etapaDesde:em,criadaEm:em,versao:1,notas:'',conversaId:'conversa-'+id,ficticia:true,...p};
 }
 const json=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
 
 function fixture(permissoes=['consultar','pipeline.visualizar','pipeline.editar','pipeline.adicionar'],resposta?:(p:string,corpo:Record<string,unknown>)=>Response|undefined){
  let cards=[
   card('a','e1',{titulo:'Marina Exemplo',valor:'1250.50'}),
-  card('b','e2',{titulo:'Empresa Exemplo Ltda',valor:'0.10',pedido:'90001',pedidoUrl:'https://loja-ficticia.test/wp-admin/post.php?post=90001&action=edit',statusPedido:'on-hold',origem:'Lançado pela equipe',cliente:cliente('Carla Exemplo',{empresa:'Empresa Exemplo Ltda',cnpj:'12345678000100',telefone:'5500999990001'}),orcamentoEm:em,entregaEm:'2026-12-12',conversaId:null}),
+  card('b','e2',{titulo:'Empresa Exemplo Ltda',valor:'0.10',pedido:'90001',pedidoUrl:'https://loja-ficticia.test/wp-admin/post.php?post=90001&action=edit',statusPedido:'on-hold',origem:'Lançado pela equipe',cliente:cliente('Carla Exemplo',{empresa:'Empresa Exemplo Ltda',cnpj:'12345678000100',telefone:'5500999990001'}),orcamentoEm:em,entregaEm:'2026-12-12',conversaId:null,itens:[{nome:'Tábua de frios para 10',quantidade:2,opcoes:[]},{nome:'Mini sanduíches - 20 un',quantidade:3,opcoes:[{nome:'Sabor 1',valor:'Caprese'},{nome:'Sabor 2',valor:'Salame'}]},{nome:'Pão de queijo',quantidade:1.5,opcoes:[]},{nome:'Suco de laranja',quantidade:15,opcoes:[]},{nome:'Kit descartáveis',quantidade:3,opcoes:[]}]}),
   card('c','e2',{valor:'0.20'}),
   card('d','e6',{titulo:'Pedido negado'}),
  ];
@@ -52,6 +52,7 @@ describe('ajudas do quadro',()=>{
   expect(filtrarCardsQuadro(cs,'12.345.678/0001-00').map(c=>c.id)).toEqual(['x']);
   expect(filtrarCardsQuadro(cs,'90001').map(c=>c.id)).toEqual(['x']);
   expect(filtrarCardsQuadro(cs,'EVENTO').map(c=>c.id)).toEqual(['y']);
+  cs[1].itens=[{nome:'Mini sanduíches - 20 un',quantidade:1,opcoes:[]}];expect(filtrarCardsQuadro(cs,'sanduíches').map(c=>c.id)).toEqual(['y']);
  });
 });
 
@@ -61,11 +62,11 @@ describe('quadro do pipeline',()=>{
   const orcamento=within(coluna('orcamento'));
   expect(orcamento.getByLabelText('2 cards')).toBeTruthy();expect(orcamento.getByText('R$ 0,30')).toBeTruthy();
   expect(within(coluna('pago')).getByText('Sem cards')).toBeTruthy();expect(within(coluna('pago')).queryByText(/R\$/)).toBeNull();
-  expect(within(coluna('perdido')).getByLabelText('1 cards')).toBeTruthy();expect(screen.queryByRole('button',{name:'Pedido negado. Abrir card'})).toBeNull();
+  expect(within(coluna('perdido')).getByLabelText('1 card')).toBeTruthy();expect(screen.queryByRole('button',{name:'Pedido negado. Abrir card'})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Mostrar a coluna Perdido'}));
   expect(screen.getByRole('button',{name:'Pedido negado. Abrir card'})).toBeTruthy();
   const b=within(screen.getByRole('button',{name:'Empresa Exemplo Ltda. Abrir card'}));
-  expect(b.getByText('Pedido 90001')).toBeTruthy();expect(b.getByText('Entrega 12/12/2026')).toBeTruthy();expect(b.getByText('Sem conversa')).toBeTruthy();expect(b.getByText('Lançado pela equipe')).toBeTruthy();
+  expect(b.getByText('Pedido nº 90001')).toBeTruthy();expect(b.getByText('2× Tábua de frios para 10')).toBeTruthy();expect(b.getByText('1,5× Pão de queijo')).toBeTruthy();expect(b.getByText('+2 itens')).toBeTruthy();expect(b.queryByText(/Suco de laranja/)).toBeNull();expect(b.getByText('Entrega 12/12/2026')).toBeTruthy();expect(b.getByText('Sem conversa')).toBeTruthy();expect(b.getByText('Lançado pela equipe')).toBeTruthy();
  });
  it('arrastar grava a nova coluna com a versão do card',async()=>{
   const f=fixture();await f.abrir();
@@ -94,7 +95,14 @@ describe('quadro do pipeline',()=>{
   expect(d.getByRole('link',{name:'Pedido 90001 no site'}).getAttribute('href')).toBe('https://loja-ficticia.test/wp-admin/post.php?post=90001&action=edit');
   expect(d.getByText('12.345.678/0001-00')).toBeTruthy();expect(d.getByText('12/12/2026')).toBeTruthy();
   expect(d.getByText('Sem conversa no WhatsApp')).toBeTruthy();expect(d.queryByRole('button',{name:'Abrir conversa'})).toBeNull();
-  expect(d.getByText(/Pedido 90001 \(Em orçamento no site\)/)).toBeTruthy();
+  expect(d.getByText(/Pedido 90001 \(Em orçamento no site\)/)).toBeTruthy();expect(d.getByText('nº 90001 · Em orçamento')).toBeTruthy();
+  const produtos=within(d.getByRole('region',{name:'Produtos do pedido'}));
+  expect(produtos.getAllByRole('listitem')).toHaveLength(5);expect(produtos.getByText('Suco de laranja')).toBeTruthy();expect(produtos.getByText('Sabor 1: Caprese · Sabor 2: Salame')).toBeTruthy();
+ });
+ it('lead sem pedido não mostra número nem produtos',async()=>{
+  const f=fixture();await f.abrir();
+  const a=screen.getByRole('button',{name:'Marina Exemplo. Abrir card'});expect(a.textContent).not.toMatch(/Pedido nº|×/);
+  fireEvent.click(a);expect(within(await screen.findByRole('dialog')).queryByRole('region',{name:'Produtos do pedido'})).toBeNull();
  });
  it('lead sem pedido: edita o valor e abre a conversa',async()=>{
   const f=fixture();await f.abrir();

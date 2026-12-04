@@ -37,9 +37,29 @@ export const etapaDoStatusWoo=(status:string):ChaveEtapaQuadro|null=>Object.hasO
 export const STATUS_QUADRO=Object.keys(STATUS_ETAPA);
 
 export type ClienteQuadro={nome:string;telefone:string|null;email:string|null;empresa:string|null;cnpj:string|null};
-export type PedidoQuadro={id:string;status:string;valor:string|null;criadoEm:string|null;entregaEm:string|null;origem:string;cliente:ClienteQuadro;telefones:string[]};
+/** Produto do pedido: nome, quantidade e as opções escolhidas (sabor, montagem). Sem preço. */
+export type ItemPedidoQuadro={nome:string;quantidade:number;opcoes:{nome:string;valor:string}[]};
+export type PedidoQuadro={id:string;status:string;valor:string|null;criadoEm:string|null;entregaEm:string|null;origem:string;cliente:ClienteQuadro;telefones:string[];itens:ItemPedidoQuadro[]};
 
 const limpar=(v:unknown,max:number)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max):'';
+const ENTIDADES:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ','#039':"'",'#39':"'"};
+/** Texto do Woo sem tags e com as entidades comuns: o painel mostra como texto puro. */
+const textoWoo=(v:unknown,max:number)=>limpar(typeof v==='string'||typeof v==='number'?String(v).replace(/<[^>]*>/g,' ').replace(/&(amp|lt|gt|quot|apos|nbsp|#0?39);/g,(_,e:string)=>ENTIDADES[e]):'',max);
+const LIMITE_ITENS=30,LIMITE_OPCOES=6,LIMITE_BYTES_ITENS=24000;
+function itensPedido(v:unknown):ItemPedidoQuadro[]{
+ if(!Array.isArray(v))return [];
+ const itens:ItemPedidoQuadro[]=[];
+ for(const x of v){
+  if(itens.length>=LIMITE_ITENS)break;
+  if(!objetoOperacao(x))continue;
+  const nome=textoWoo(x.name,160),q=typeof x.quantity==='string'&&/^\d{1,6}(?:\.\d{1,3})?$/.test(x.quantity)?Number(x.quantity):x.quantity;
+  if(!nome||typeof q!=='number'||!Number.isFinite(q)||q<=0||q>100000)continue;
+  // Opções visíveis do item; chave com "_" é interna do site.
+  const opcoes=(Array.isArray(x.meta_data)?x.meta_data:[]).filter(objetoOperacao).filter(m=>typeof m.key==='string'&&!m.key.startsWith('_')).map(m=>({nome:textoWoo(m.display_key??m.key,60),valor:textoWoo(m.display_value??m.value,120)})).filter(o=>o.nome&&o.valor).slice(0,LIMITE_OPCOES);
+  itens.push({nome,quantidade:q,opcoes});
+ }
+ return Buffer.byteLength(JSON.stringify(itens))>LIMITE_BYTES_ITENS?itens.map(i=>({...i,opcoes:[]})):itens;
+}
 const meta=(o:Objeto,chave:string)=>{const m=Array.isArray(o.meta_data)?o.meta_data.find(x=>objetoOperacao(x)&&x.key===chave):undefined;return objetoOperacao(m)?m.value:undefined;};
 const instanteGmt=(v:unknown)=>{if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z?$/.test(v))return null;const n=Date.parse(v.endsWith('Z')?v:v+'Z');return Number.isFinite(n)?new Date(n).toISOString():null;};
 
@@ -65,11 +85,11 @@ export function pedidoQuadro(v:unknown):PedidoQuadro{
  const telefones=[...new Set([normalizarTelefoneWoo(b.phone,pais),normalizarTelefoneWoo(b.cellphone,pais)].filter((t):t is string=>!!t))];
  const email=limpar(b.email,200),cnpj=limpar(b.cnpj,40).replace(/\D/g,''),total=typeof v.total==='string'&&/^\d{1,13}(?:\.\d{1,4})?$/.test(v.total)?Number(v.total).toFixed(2):null;
  return {id:String(v.id),status:v.status,valor:total,criadoEm:instanteGmt(v.date_created_gmt),entregaEm:entregaPedidoWoo(v).dia,origem:origemPedidoWoo(v),
-  cliente:{nome:limpar(`${limpar(b.first_name,100)} ${limpar(b.last_name,100)}`,200),telefone:telefones[0]??null,email:/^[^\s@]+@[^\s@]+$/.test(email)?email:null,empresa:limpar(b.company,200)||null,cnpj:cnpj.length===14?cnpj:null},telefones};
+  cliente:{nome:limpar(`${limpar(b.first_name,100)} ${limpar(b.last_name,100)}`,200),telefone:telefones[0]??null,email:/^[^\s@]+@[^\s@]+$/.test(email)?email:null,empresa:limpar(b.company,200)||null,cnpj:cnpj.length===14?cnpj:null},telefones,itens:itensPedido(v.line_items)};
 }
 
-type LinhaCard={id:string;etapa_id:string;chave:ChaveEtapaQuadro;versao:string;valor:string|null;status_pedido:string|null;origem:string|null;cliente:ClienteQuadro|null;orcamento_em:Date|null;entrega_em:string|null;pedido_externo_id:string|null;contato_id:string|null;conversa_id:string|null};
-const colunasCard='n.id,n.etapa_id,e.chave,n.versao,n.valor::text valor,n.status_pedido,n.origem,n.cliente,n.orcamento_em,n.entrega_em::text entrega_em,n.pedido_externo_id,n.contato_id,n.conversa_id';
+type LinhaCard={id:string;etapa_id:string;chave:ChaveEtapaQuadro;versao:string;valor:string|null;status_pedido:string|null;origem:string|null;cliente:ClienteQuadro|null;itens:ItemPedidoQuadro[]|null;orcamento_em:Date|null;entrega_em:string|null;pedido_externo_id:string|null;contato_id:string|null;conversa_id:string|null};
+const colunasCard='n.id,n.etapa_id,e.chave,n.versao,n.valor::text valor,n.status_pedido,n.origem,n.cliente,n.itens,n.orcamento_em,n.entrega_em::text entrega_em,n.pedido_externo_id,n.contato_id,n.conversa_id';
 async function etapasQuadro(tx:PoolClient){const r=(await tx.query<{id:string;chave:ChaveEtapaQuadro}>('SELECT id,chave FROM atendimento_operacao.etapa WHERE chave IS NOT NULL')).rows;return new Map(r.map(e=>[e.chave,e.id]));}
 async function registrarMovimento(tx:PoolClient,p:{negocioId:string;de:string|null;para:string;origem:'site'|'equipe'|'donatella';autorId:string;pedido?:string|null;status?:string|null}){
  await tx.query('INSERT INTO atendimento_operacao.negocio_movimento(id,negocio_id,etapa_anterior_id,etapa_id,origem,autor_id,pedido_externo_id,status_pedido) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[randomUUID(),p.negocioId,p.de,p.para,p.origem,p.autorId,p.pedido??null,p.status??null]);
@@ -105,22 +125,22 @@ export async function sincronizarPedidoQuadroTx(tx:PoolClient,p:{repo:Repositori
  if(!card){
   if(chave!=='orcamento')return {estado:'ignorado',codigo:'SEM_CARD'};
   const id=randomUUID(),titulo=(pedido.cliente.empresa||pedido.cliente.nome||`Pedido ${pedido.id}`).slice(0,200);
-  await tx.query('INSERT INTO atendimento_operacao.negocio(id,contato_id,conversa_id,titulo,etapa_id,valor,notas,pedido_externo_id,status_pedido,origem,cliente,orcamento_em,entrega_em) VALUES($1,$2,$3,$4,$5,$6,\'\',$7,$8,$9,$10::jsonb,$11,$12)',[id,contatoId,conversaId,titulo,destino,pedido.valor,pedido.id,pedido.status,pedido.origem,JSON.stringify(pedido.cliente),pedido.criadoEm,pedido.entregaEm]);
+  await tx.query('INSERT INTO atendimento_operacao.negocio(id,contato_id,conversa_id,titulo,etapa_id,valor,notas,pedido_externo_id,status_pedido,origem,cliente,orcamento_em,entrega_em,itens) VALUES($1,$2,$3,$4,$5,$6,\'\',$7,$8,$9,$10::jsonb,$11,$12,$13::jsonb)',[id,contatoId,conversaId,titulo,destino,pedido.valor,pedido.id,pedido.status,pedido.origem,JSON.stringify(pedido.cliente),pedido.criadoEm,pedido.entregaEm,JSON.stringify(pedido.itens)]);
   await registrarMovimento(tx,{negocioId:id,de:null,para:destino,origem:'site',autorId:IDENTIDADE_AUTOMACAO_WOO.id,pedido:pedido.id,status:pedido.status});
   await p.repo.auditar(tx,IDENTIDADE_AUTOMACAO_WOO,id,'pipeline_site_criar',1);
   return {estado:'criado',negocioId:id};
  }
  const mover=card.etapa_id!==destino&&(ligando||card.status_pedido!==pedido.status);
- const novo={etapa_id:mover?destino:card.etapa_id,valor:pedido.valor??card.valor,status_pedido:pedido.status,origem:card.origem??pedido.origem,cliente:pedido.cliente,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():pedido.criadoEm,entrega_em:pedido.entregaEm??card.entrega_em,pedido_externo_id:pedido.id,contato_id:contatoId,conversa_id:conversaId};
- const atual={etapa_id:card.etapa_id,valor:card.valor,status_pedido:card.status_pedido,origem:card.origem,cliente:card.cliente,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():null,entrega_em:card.entrega_em,pedido_externo_id:card.pedido_externo_id,contato_id:card.contato_id,conversa_id:card.conversa_id};
+ const novo={etapa_id:mover?destino:card.etapa_id,valor:pedido.valor??card.valor,status_pedido:pedido.status,origem:card.origem??pedido.origem,cliente:pedido.cliente,itens:pedido.itens,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():pedido.criadoEm,entrega_em:pedido.entregaEm??card.entrega_em,pedido_externo_id:pedido.id,contato_id:contatoId,conversa_id:conversaId};
+ const atual={etapa_id:card.etapa_id,valor:card.valor,status_pedido:card.status_pedido,origem:card.origem,cliente:card.cliente,itens:card.itens,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():null,entrega_em:card.entrega_em,pedido_externo_id:card.pedido_externo_id,contato_id:card.contato_id,conversa_id:card.conversa_id};
  if(hashWoo(novo)===hashWoo(atual))return {estado:'sem_mudanca',negocioId:card.id};
- const versao=Number((await tx.query<{versao:string}>(`UPDATE atendimento_operacao.negocio SET etapa_id=$2,valor=$3,status_pedido=$4,origem=$5,cliente=$6::jsonb,orcamento_em=$7,entrega_em=$8,pedido_externo_id=$9,contato_id=$10,conversa_id=$11,versao=versao+1,atualizada_em=now()${mover?',etapa_desde=now()':''} WHERE id=$1 RETURNING versao`,[card.id,novo.etapa_id,novo.valor,novo.status_pedido,novo.origem,JSON.stringify(novo.cliente),novo.orcamento_em,novo.entrega_em,novo.pedido_externo_id,novo.contato_id,novo.conversa_id])).rows[0].versao);
+ const versao=Number((await tx.query<{versao:string}>(`UPDATE atendimento_operacao.negocio SET etapa_id=$2,valor=$3,status_pedido=$4,origem=$5,cliente=$6::jsonb,orcamento_em=$7,entrega_em=$8,pedido_externo_id=$9,contato_id=$10,conversa_id=$11,itens=$12::jsonb,versao=versao+1,atualizada_em=now()${mover?',etapa_desde=now()':''} WHERE id=$1 RETURNING versao`,[card.id,novo.etapa_id,novo.valor,novo.status_pedido,novo.origem,JSON.stringify(novo.cliente),novo.orcamento_em,novo.entrega_em,novo.pedido_externo_id,novo.contato_id,novo.conversa_id,JSON.stringify(novo.itens)])).rows[0].versao);
  if(mover)await registrarMovimento(tx,{negocioId:card.id,de:card.etapa_id,para:destino,origem:'site',autorId:IDENTIDADE_AUTOMACAO_WOO.id,pedido:pedido.id,status:pedido.status});
  await p.repo.auditar(tx,IDENTIDADE_AUTOMACAO_WOO,card.id,mover?'pipeline_site_mover':'pipeline_site_atualizar',versao);
  return {estado:mover?'movido':'atualizado',negocioId:card.id};
 }
 
-export type CardQuadro={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadro;orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
+export type CardQuadro={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadro;itens:ItemPedidoQuadro[];orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
 export type QuadroPipeline={etapas:{id:string;chave:ChaveEtapaQuadro;titulo:string}[];cards:CardQuadro[];limite:number;mais:boolean;atualizadoEm:string};
 const LIMITE_CARDS=500;
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():typeof v==='string'?new Date(v).toISOString():null;
@@ -136,12 +156,12 @@ export class ServicoPipelineOperacao{
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'pipeline.visualizar');
    const etapas=(await tx.query<{id:string;chave:ChaveEtapaQuadro;titulo:string}>('SELECT id,chave,titulo FROM atendimento_operacao.etapa WHERE chave IS NOT NULL ORDER BY posicao,id')).rows;
-   const r=(await tx.query(`SELECT n.id,n.etapa_id,e.chave,n.titulo,n.valor::text valor,n.pedido_externo_id,n.status_pedido,n.origem,n.cliente,n.orcamento_em,n.entrega_em::text entrega_em,n.etapa_desde,n.criada_em,n.versao,n.notas,n.conversa_id,c.nome contato_nome,c.telefone contato_telefone,v.ficticia FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id AND e.chave IS NOT NULL LEFT JOIN atendimento_operacao.contato c ON c.id=n.contato_id LEFT JOIN atendimento_operacao.conversa v ON v.id=n.conversa_id WHERE NOT(e.chave='entregue' AND n.etapa_desde<now()-make_interval(days=>$1)) AND NOT(e.chave='perdido' AND n.etapa_desde<now()-make_interval(days=>$2)) ORDER BY n.etapa_desde DESC,n.id LIMIT $3`,[DIAS_ENTREGUE_NO_QUADRO,DIAS_PERDIDO_NO_QUADRO,LIMITE_CARDS+1])).rows;
+   const r=(await tx.query(`SELECT n.id,n.etapa_id,e.chave,n.titulo,n.valor::text valor,n.pedido_externo_id,n.status_pedido,n.origem,n.cliente,n.itens,n.orcamento_em,n.entrega_em::text entrega_em,n.etapa_desde,n.criada_em,n.versao,n.notas,n.conversa_id,c.nome contato_nome,c.telefone contato_telefone,v.ficticia FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id AND e.chave IS NOT NULL LEFT JOIN atendimento_operacao.contato c ON c.id=n.contato_id LEFT JOIN atendimento_operacao.conversa v ON v.id=n.conversa_id WHERE NOT(e.chave='entregue' AND n.etapa_desde<now()-make_interval(days=>$1)) AND NOT(e.chave='perdido' AND n.etapa_desde<now()-make_interval(days=>$2)) ORDER BY n.etapa_desde DESC,n.id LIMIT $3`,[DIAS_ENTREGUE_NO_QUADRO,DIAS_PERDIDO_NO_QUADRO,LIMITE_CARDS+1])).rows;
    const cards=r.slice(0,LIMITE_CARDS).map((n):CardQuadro=>{
     const c=objetoOperacao(n.cliente)?n.cliente as ClienteQuadro:null;
     return {id:n.id,etapaId:n.etapa_id,chave:n.chave,titulo:n.titulo,valor:n.valor??null,pedido:n.pedido_externo_id??null,pedidoUrl:this.pedidoUrl(n.pedido_externo_id??null),statusPedido:n.status_pedido??null,origem:n.origem??null,
      cliente:{nome:c?.nome||n.contato_nome||'',telefone:c?.telefone??n.contato_telefone??null,email:c?.email??null,empresa:c?.empresa??null,cnpj:c?.cnpj??null},
-     orcamentoEm:iso(n.orcamento_em),entregaEm:n.entrega_em??null,etapaDesde:iso(n.etapa_desde)!,criadaEm:iso(n.criada_em)!,versao:Number(n.versao),notas:n.notas??'',conversaId:n.conversa_id??null,ficticia:n.ficticia===true};
+     itens:Array.isArray(n.itens)?n.itens as ItemPedidoQuadro[]:[],orcamentoEm:iso(n.orcamento_em),entregaEm:n.entrega_em??null,etapaDesde:iso(n.etapa_desde)!,criadaEm:iso(n.criada_em)!,versao:Number(n.versao),notas:n.notas??'',conversaId:n.conversa_id??null,ficticia:n.ficticia===true};
    });
    return {etapas,cards,limite:LIMITE_CARDS,mais:r.length>LIMITE_CARDS,atualizadoEm:new Date().toISOString()};
   });
@@ -216,8 +236,9 @@ export function criarExtensaoPipeline(s:ServicoPipelineOperacao){
  };
 }
 
-/** Campos do pedido que o quadro lê na conferência pelo site (sem itens nem endereço). */
-const CAMPOS_PEDIDO_QUADRO='id,status,total,date_created_gmt,created_via,billing.first_name,billing.last_name,billing.company,billing.email,billing.phone,billing.cellphone,billing.cnpj,billing.country,meta_data';
+/** Campos do pedido que o quadro lê na conferência pelo site. Sem endereço; os itens
+ * vêm inteiros porque o site não recorta campos dentro da lista. */
+const CAMPOS_PEDIDO_QUADRO='id,status,total,date_created_gmt,created_via,billing.first_name,billing.last_name,billing.company,billing.email,billing.phone,billing.cellphone,billing.cnpj,billing.country,meta_data,line_items';
 export type CredenciaisQuadroWoo={site:string;chave:string;segredo:string};
 /**
  * Conferência periódica pelo site, só leitura: traz os orçamentos abertos (a carga
