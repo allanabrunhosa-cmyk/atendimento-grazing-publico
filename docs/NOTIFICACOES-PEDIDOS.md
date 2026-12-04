@@ -40,7 +40,8 @@ Cada uma usa um template aprovado na Meta, escolhido em Automações.
 
 ## O que não faz
 
-- Não move negócios no pipeline (as regras de CRM do sistema anterior ficam desligadas).
+- Não usa as regras de CRM do sistema anterior (continuam desligadas). O quadro do
+  Pipeline acompanha o mesmo webhook por conta própria: ver `docs/PIPELINE.md`.
 - Não executa as três regras importadas do sistema anterior, nem o "feedback no dia
   seguinte". No escopo de chat humano, só valem as regras salvas pelo painel.
 - Salvar no painel não liga a recepção nem os envios. Isso fica no servidor.

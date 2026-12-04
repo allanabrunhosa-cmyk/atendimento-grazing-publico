@@ -61,7 +61,13 @@ export const LIMITE_TEXTO_ENTREGA = 3000;
 /** Mesmo limite do servidor para o prompt central. */
 export const LIMITE_PROMPT_CENTRAL = 8000;
 export type AgendaOperacao = {id:string;conversaId:string|null;titulo:string;inicio:string;fim:string;responsavelId:string|null;versao:number;ficticia:boolean};
-export type ItemPipelineOperacao = {id:string;conversaId:string;titulo:string;etapa:string;etapaNome:string;responsavelId:string|null;atividade:string|null;versao:number;ficticia:boolean};
+export type ChaveEtapaQuadro='novo_lead'|'orcamento'|'pago'|'impresso'|'entregue'|'perdido';
+export type EtapaQuadroOperacao={id:string;chave:ChaveEtapaQuadro;titulo:string};
+export type ClienteQuadroOperacao={nome:string;telefone:string|null;email:string|null;empresa:string|null;cnpj:string|null};
+/** Card do quadro do Pipeline. `valor` e as datas vêm do pedido do site quando há pedido. */
+export type CardQuadroOperacao={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadroOperacao;orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
+export type QuadroPipelineOperacao={etapas:EtapaQuadroOperacao[];cards:CardQuadroOperacao[];mais:boolean;atualizadoEm:string};
+const CHAVES_QUADRO:readonly ChaveEtapaQuadro[]=['novo_lead','orcamento','pago','impresso','entregue','perdido'];
 export type StatusAutomacoesPedido = {habilitado:boolean;enviosLiberados:boolean;regras:number;pendentes:number;enfileiradas:number;canceladas:number;ultimaRecepcao:string|null};
 export type MetaOperacaoDTO = {configurada:boolean;numeroComercial:string|null;appId:string|null;wabaId:string|null;phoneId:string|null;callbackPreparado:string;callbackAtivo:string|null;conferidaEm:string|null;escopoConferido:boolean;tokenValido:boolean|null;permissoes:string[];expiraEm:string|null;segredos:{token:boolean;appSecret:boolean;verifyToken:boolean};evolution:{configurada:false}};
 export type StatusOperacao = {modo:string;enviosReais:boolean;receptor:string;bloqueioEnvio?:{codigo:string;desde:string}|null;fila:{pendentes:number;incertos:number;falhas:number};backup:{ultimoSucessoEm:string|null;falha:string|null};agente:{modo:string;modelo:string;disponivel:boolean};woocommerce:StatusAutomacoesPedido|null;meta:MetaOperacaoDTO|null;atualizadoEm:string;importadoEm:string|null};
@@ -106,6 +112,15 @@ function lembreteFollowup(v:unknown):LembreteFollowupOperacao|null{
  const atrasado=booleano(d.atrasado);if(atrasado!==(Date.parse(agendadoPara)<=Date.parse(conferidoEm)))throw new ErroOperacao('INVALIDO');
  const descricao=d.descricao===undefined?'':texto(d.descricao,1000);if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(descricao))throw new ErroOperacao('INVALIDO');
  return {id,agendadoPara,descricao,conferidoEm,versao,atrasado,criadoPorId:texto(d.criadoPorId,128),criadoPorNome:texto(d.criadoPorNome,200),recebidoEm:performance.now()};
+}
+function chaveQuadro(v:unknown):ChaveEtapaQuadro{if(!CHAVES_QUADRO.includes(v as ChaveEtapaQuadro))throw new ErroOperacao('INVALIDO');return v as ChaveEtapaQuadro;}
+function decimalQuadro(v:unknown){const s=nulo(v,20);if(s!==null&&!/^-?\d{1,16}(?:\.\d{1,2})?$/.test(s))throw new ErroOperacao('INVALIDO');return s;}
+function cardQuadro(c:Record<string,unknown>):CardQuadroOperacao{
+ const k=objeto(c.cliente),entrega=nulo(c.entregaEm,10),url=nulo(c.pedidoUrl,400);
+ if(entrega!==null&&!/^\d{4}-\d\d-\d\d$/.test(entrega)||url!==null&&!/^https:\/\/[^\s]+$/.test(url))throw new ErroOperacao('INVALIDO');
+ return {id:texto(c.id,128),etapaId:texto(c.etapaId,128),chave:chaveQuadro(c.chave),titulo:texto(c.titulo,200),valor:decimalQuadro(c.valor),pedido:nulo(c.pedido,20),pedidoUrl:url,statusPedido:nulo(c.statusPedido,80),origem:nulo(c.origem,60),
+  cliente:{nome:texto(k.nome,200),telefone:nulo(k.telefone,20),email:nulo(k.email,200),empresa:nulo(k.empresa,200),cnpj:nulo(k.cnpj,14)},
+  orcamentoEm:c.orcamentoEm===null?null:instante(c.orcamentoEm),entregaEm:entrega,etapaDesde:instante(c.etapaDesde),criadaEm:instante(c.criadaEm),versao:inteiro(c.versao),notas:texto(c.notas,8000),conversaId:nulo(c.conversaId,128),ficticia:booleano(c.ficticia)};
 }
 function canal(v:unknown):CanalOperacao{if(!['whatsapp','instagram','facebook','nao_identificado'].includes(String(v)))throw new ErroOperacao('INVALIDO');return v as CanalOperacao;}
 function contagensConversas(v:unknown):ContagensConversasOperacao|null{if(v===undefined||v===null)return null;const d=objeto(v),c={total:inteiro(d.total),ia:inteiro(d.ia),humano:inteiro(d.humano),pausado:inteiro(d.pausado),encerrada:inteiro(d.encerrada),...(d.pendentesResposta===undefined?{}:{pendentesResposta:inteiro(d.pendentesResposta),conversasPendentes:inteiro(d.conversasPendentes)})};if(c.total!==c.ia+c.humano+c.pausado)throw new ErroOperacao('INVALIDO');return c;}
@@ -262,8 +277,10 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
   async configurarDuvidasConsultor(dados:{conteudo:ConfiguracaoDuvidasOperacao;versao:number;idempotencia:string}){return pedido('/agente/duvidas-consultor/configurar','POST',dados);},
   async agenda():Promise<AgendaOperacao[]>{const d=await pedido('/agenda');return registros(d.registros,100).map(i=>({id:texto(i.id,128),conversaId:nulo(i.conversaId,128),titulo:texto(i.titulo,200),inicio:instante(i.inicio),fim:instante(i.fim),responsavelId:nulo(i.responsavelId,128),versao:inteiro(i.versao),ficticia:booleano(i.ficticia)}));},
   async salvarAgenda(dados:Omit<AgendaOperacao,'ficticia'> & {idempotencia:string}){return pedido('/agenda','PUT',dados);},
-  async pipeline():Promise<{registros:ItemPipelineOperacao[];etapas:{id:string;nome:string}[]}>{const d=await pedido('/pipeline'),etapas=registros(d.etapas,100).map(e=>({id:texto(e.id,128),nome:texto(e.nome??e.titulo,80)}));return {registros:registros(d.registros,100).map(i=>({id:texto(i.id,128),conversaId:texto(i.conversaId,128),titulo:texto(i.titulo,200),etapa:texto(i.etapa,128),etapaNome:etapas.find(e=>e.id===i.etapa)?.nome||'Etapa não identificada',responsavelId:nulo(i.responsavelId,128),atividade:nulo(i.atividade,8000),versao:inteiro(i.versao),ficticia:booleano(i.ficticia)})),etapas};},
-  async salvarPipeline(dados:ItemPipelineOperacao & {idempotencia:string}){return pedido('/pipeline','POST',dados);},
+  async quadroPipeline(signal?:AbortSignal):Promise<QuadroPipelineOperacao>{const d=objeto(await pedido('/pipeline/quadro','GET',undefined,signal));return {etapas:registros(d.etapas,20).map(e=>({id:texto(e.id,128),chave:chaveQuadro(e.chave),titulo:texto(e.titulo,120)})),cards:registros(d.cards,500).map(cardQuadro),mais:booleano(d.mais),atualizadoEm:instante(d.atualizadoEm)};},
+  async moverCardPipeline(dados:{id:string;etapaId:string;versao:number;idempotencia:string}){const d=objeto(await pedido('/pipeline/mover','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao)};},
+  async editarCardPipeline(dados:{id:string;titulo:string;valor:string|null;notas:string;versao:number;idempotencia:string}){const d=objeto(await pedido('/pipeline/editar','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao)};},
+  async criarCardPipeline(dados:{id:string;conversaId:string;idempotencia:string}){const d=objeto(await pedido('/pipeline/criar','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao),existente:booleano(d.existente)};},
   async duvidas():Promise<CasoDuvida[]>{const d=await pedido('/duvidas');return registros(d.casos,100) as unknown as CasoDuvida[];},
   async responderDuvida(dados:{casoId:string;revisao:number;mensagemId:string;texto:string}){return pedido('/duvidas/responder','POST',dados);},
   async assumirDuvida(dados:{casoId:string;revisao:number}){return pedido('/duvidas/assumir','POST',dados);},
