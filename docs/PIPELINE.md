@@ -47,6 +47,14 @@ Novo pedido (`pending`) e rascunho não mexem no quadro.
   que já existem e cobre um webhook que não chegou. Lê só os campos do card e os
   itens, sem endereço. Os itens vêm inteiros, porque o site não recorta campos
   dentro da lista; o card guarda só nome, quantidade e opções, sem preço. Falhas vão para o log (`pipeline_conferencia_falhas`).
+- **Quando o site recusa a leitura.** Verificação de robô (uma página no lugar do
+  JSON), 401, 403, 429 ou conexão derrubada (`ECONNRESET`, `ECONNREFUSED`): a
+  conferência pausa 1 hora em vez de insistir a cada 10 minutos, que manteria o
+  servidor marcado pelo firewall. O log `pipeline_conferencia_recusada` traz só o
+  status HTTP, o tipo da resposta e o código de rede. Não há tentativa de contornar a
+  verificação: a saída é liberar os IPs do servidor no painel do site. Erro do próprio
+  site (5xx) ou tempo esgotado segue o intervalo normal (`pipeline_conferencia_falha`).
+  O webhook não depende dessa leitura e continua atualizando o quadro.
 
 Nada disso envia mensagem, liga IA ou mexe no pedido do site.
 
