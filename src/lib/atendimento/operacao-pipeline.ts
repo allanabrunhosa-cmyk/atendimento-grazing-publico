@@ -240,6 +240,24 @@ export function criarExtensaoPipeline(s:ServicoPipelineOperacao){
  * vêm inteiros porque o site não recorta campos dentro da lista. */
 const CAMPOS_PEDIDO_QUADRO='id,status,total,date_created_gmt,created_via,billing.first_name,billing.last_name,billing.company,billing.email,billing.phone,billing.cellphone,billing.cnpj,billing.country,meta_data,line_items';
 export type CredenciaisQuadroWoo={site:string;chave:string;segredo:string};
+export const INTERVALO_CONFERENCIA_QUADRO_MS=10*60*1000,PAUSA_RECUSA_CONFERENCIA_QUADRO_MS=60*60*1000;
+const STATUS_RECUSA=new Set([401,403,429]),REDE_RECUSA=new Set(['ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET']);
+/**
+ * O site recusou a leitura: verificação de robô, chave sem acesso, limite de pedidos
+ * ou conexão derrubada pelo firewall. Insistir a cada 10 minutos mantém o servidor
+ * marcado; a conferência pausa e o motivo vai para o log. Não tenta contornar.
+ */
+export class RecusaLeituraWooQuadro extends Error{
+ constructor(readonly status:number|null,readonly tipo:string|null,readonly rede:string|null){super('PIPELINE_WOO_LEITURA_RECUSADA');}
+}
+const tipoResposta=(v:string|null)=>{const t=v?.split(';')[0]?.trim().toLowerCase()??'';return /^[a-z0-9.+/-]{1,60}$/.test(t)?t:null;};
+const codigoRede=(e:unknown)=>{const c=e instanceof Error&&e.cause&&typeof e.cause==='object'&&'code' in e.cause?e.cause.code:null;return typeof c==='string'&&/^[A-Z0-9_]{1,40}$/.test(c)?c:null;};
+/** Quanto esperar até a próxima conferência e o que vai para o log, sem dado do site além de status e tipo. */
+export function proximaConferenciaQuadro(erro:unknown,agora=new Date()):{esperaMs:number;registro:Record<string,unknown>}{
+ if(erro instanceof RecusaLeituraWooQuadro)return {esperaMs:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS,registro:{evento:'pipeline_conferencia_recusada',codigo:erro.message,status:erro.status,tipo:erro.tipo,rede:erro.rede,pausaMinutos:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS/60000,horario:agora.toISOString()}};
+ const codigo=erro instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(erro.message)?erro.message:'PIPELINE_CONFERENCIA_FALHOU';
+ return {esperaMs:INTERVALO_CONFERENCIA_QUADRO_MS,registro:{evento:'pipeline_conferencia_falha',codigo,horario:agora.toISOString()}};
+}
 /**
  * Conferência periódica pelo site, só leitura: traz os orçamentos abertos (a carga
  * inicial do quadro) e o status atual dos pedidos dos cards em andamento. Cobre um
@@ -253,8 +271,16 @@ export class ConferenciaQuadroWoo{
  }
  private async pedidos(query:Record<string,string>):Promise<unknown[]>{
   const url=new URL('orders',this.base);url.search=new URLSearchParams({...query,_fields:CAMPOS_PEDIDO_QUADRO}).toString();
-  const r=await (this.op.transporte??fetch)(url.href,{method:'GET',headers:{Accept:'application/json',Authorization:'Basic '+Buffer.from(this.op.woo.chave+':'+this.op.woo.segredo).toString('base64')},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
-  if(!r.ok||!r.headers.get('content-type')?.toLowerCase().startsWith('application/json')){await r.body?.cancel();throw Error('PIPELINE_WOO_LEITURA_INDISPONIVEL');}
+  let r:Response;
+  try{r=await (this.op.transporte??fetch)(url.href,{method:'GET',headers:{Accept:'application/json',Authorization:'Basic '+Buffer.from(this.op.woo.chave+':'+this.op.woo.segredo).toString('base64')},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});}
+  catch(e){const rede=codigoRede(e);if(rede&&REDE_RECUSA.has(rede))throw new RecusaLeituraWooQuadro(null,null,rede);throw Error('PIPELINE_WOO_LEITURA_INDISPONIVEL');}
+  const tipo=tipoResposta(r.headers.get('content-type'));
+  if(!r.ok||tipo!=='application/json'){
+   await r.body?.cancel();
+   // Página no lugar do JSON é a verificação de robô do site, mesmo com status 200.
+   if(STATUS_RECUSA.has(r.status)||r.ok)throw new RecusaLeituraWooQuadro(r.status,tipo,null);
+   throw Error('PIPELINE_WOO_LEITURA_INDISPONIVEL');
+  }
   const bytes=Buffer.from(await r.arrayBuffer());if(bytes.length>2*1024*1024)throw Error('PIPELINE_WOO_RESPOSTA_GRANDE');
   const d=JSON.parse(bytes.toString('utf8')) as unknown;if(!Array.isArray(d))throw Error('PIPELINE_WOO_RESPOSTA_INVALIDA');return d;
  }

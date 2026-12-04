@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
-import {etapaDoStatusWoo,origemPedidoWoo,pedidoQuadro,STATUS_QUADRO,ETAPAS_QUADRO,ConferenciaQuadroWoo} from '../../src/lib/atendimento/operacao-pipeline';
+import {etapaDoStatusWoo,origemPedidoWoo,pedidoQuadro,STATUS_QUADRO,ETAPAS_QUADRO,ConferenciaQuadroWoo,RecusaLeituraWooQuadro,proximaConferenciaQuadro,INTERVALO_CONFERENCIA_QUADRO_MS,PAUSA_RECUSA_CONFERENCIA_QUADRO_MS} from '../../src/lib/atendimento/operacao-pipeline';
 import {escritaChatPermitida,escritaPainelDonatellaPermitida} from '../../src/lib/atendimento/operacao-chat-minimo';
 import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
 
@@ -114,8 +114,51 @@ describe('conferência pelo site',()=>{
   await new ConferenciaQuadroWoo({repo,empresaId:'grazing',canalNumeroId:'1',woo:credenciais,transporte}).rodar();
   expect(transporte).toHaveBeenCalledTimes(1);
  });
- it('falha inteira quando o site não responde JSON',async()=>{
-  const {repo}=repoFalso([]),transporte=vi.fn<typeof fetch>(async()=>new Response('<html>',{status:200,headers:{'content-type':'text/html'}}));
-  await expect(new ConferenciaQuadroWoo({repo,empresaId:'grazing',canalNumeroId:'1',woo:credenciais,transporte}).rodar()).rejects.toThrow('PIPELINE_WOO_LEITURA_INDISPONIVEL');
+ const falhaDe=async(transporte:typeof fetch)=>{const {repo}=repoFalso([]);try{await new ConferenciaQuadroWoo({repo,empresaId:'grazing',canalNumeroId:'1',woo:credenciais,transporte}).rodar();}catch(e){return e;}throw Error('ESPERAVA_FALHA');};
+ const pagina=(status:number)=>new Response('<html><title>Bot Verification</title>cs_ficticia</html>',{status,headers:{'content-type':'text/html; charset=UTF-8'}});
+ it('página no lugar do JSON é recusa do site, mesmo com status 200',async()=>{
+  const e=await falhaDe(vi.fn<typeof fetch>(async()=>pagina(200)));
+  expect(e).toBeInstanceOf(RecusaLeituraWooQuadro);
+  expect(e).toMatchObject({message:'PIPELINE_WOO_LEITURA_RECUSADA',status:200,tipo:'text/html',rede:null});
+ });
+ it('verificação de robô pausa a conferência por 1 hora e registra só status e tipo',async()=>{
+  const transporte=vi.fn<typeof fetch>(async()=>pagina(403)),e=await falhaDe(transporte);
+  expect(transporte).toHaveBeenCalledTimes(1);
+  expect(e).toMatchObject({status:403,tipo:'text/html'});
+  const p=proximaConferenciaQuadro(e,new Date('2026-12-04T17:00:00Z'));
+  expect(p.esperaMs).toBe(PAUSA_RECUSA_CONFERENCIA_QUADRO_MS);
+  expect(PAUSA_RECUSA_CONFERENCIA_QUADRO_MS).toBe(60*60*1000);
+  expect(p.registro).toEqual({evento:'pipeline_conferencia_recusada',codigo:'PIPELINE_WOO_LEITURA_RECUSADA',status:403,tipo:'text/html',rede:null,pausaMinutos:60,horario:'2026-12-04T17:00:00.000Z'});
+  // Nada da página nem da chave vai para o log.
+  expect(JSON.stringify(p.registro)).not.toMatch(/Bot Verification|cs_ficticia|ck_ficticia/);
+ });
+ it('chave sem acesso e limite de pedidos também pausam',async()=>{
+  for(const status of [401,429]){
+   const e=await falhaDe(vi.fn<typeof fetch>(async()=>new Response(JSON.stringify({code:'woocommerce_rest_cannot_view'}),{status,headers:{'content-type':'application/json'}})));
+   expect(e).toMatchObject({message:'PIPELINE_WOO_LEITURA_RECUSADA',status,tipo:'application/json'});
+   expect(proximaConferenciaQuadro(e).esperaMs).toBe(PAUSA_RECUSA_CONFERENCIA_QUADRO_MS);
+  }
+ });
+ it('conexão derrubada pelo firewall pausa e guarda o código de rede',async()=>{
+  const e=await falhaDe(vi.fn<typeof fetch>(async()=>{throw new TypeError('fetch failed',{cause:Object.assign(Error('read ECONNRESET'),{code:'ECONNRESET'})});}));
+  expect(e).toMatchObject({message:'PIPELINE_WOO_LEITURA_RECUSADA',status:null,tipo:null,rede:'ECONNRESET'});
+  expect(proximaConferenciaQuadro(e).registro).toMatchObject({evento:'pipeline_conferencia_recusada',rede:'ECONNRESET'});
+ });
+ it('erro do site, tempo esgotado ou outra falha de rede seguem o intervalo de 10 minutos',async()=>{
+  const casos:(typeof fetch)[]=[
+   async()=>new Response(JSON.stringify({code:'erro'}),{status:500,headers:{'content-type':'application/json'}}),
+   async()=>new Response('<html>',{status:502,headers:{'content-type':'text/html'}}),
+   async()=>{throw new DOMException('tempo','TimeoutError');},
+   async()=>{throw new TypeError('fetch failed',{cause:Object.assign(Error('getaddrinfo'),{code:'ENOTFOUND'})});},
+  ];
+  for(const caso of casos){
+   const e=await falhaDe(vi.fn<typeof fetch>(caso));
+   expect(e).not.toBeInstanceOf(RecusaLeituraWooQuadro);
+   expect(e).toMatchObject({message:'PIPELINE_WOO_LEITURA_INDISPONIVEL'});
+   const p=proximaConferenciaQuadro(e,new Date('2026-12-04T17:00:00Z'));
+   expect(p).toEqual({esperaMs:INTERVALO_CONFERENCIA_QUADRO_MS,registro:{evento:'pipeline_conferencia_falha',codigo:'PIPELINE_WOO_LEITURA_INDISPONIVEL',horario:'2026-12-04T17:00:00.000Z'}});
+  }
+  expect(INTERVALO_CONFERENCIA_QUADRO_MS).toBe(10*60*1000);
+  expect(proximaConferenciaQuadro(Error('mensagem livre com dado')).registro.codigo).toBe('PIPELINE_CONFERENCIA_FALHOU');
  });
 });
