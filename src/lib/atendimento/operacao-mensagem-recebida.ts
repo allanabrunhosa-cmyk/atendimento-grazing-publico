@@ -15,6 +15,10 @@ const textoSnapshot=(p:SnapshotRecebida)=>p.formato==='reaction'?p.estado==='emo
 /** A Meta entrega o invólucro 131051 sem tipo nem conteúdo. Não há o que responder:
  * a mensagem fica no histórico, mas não reabre conversa nem vira pendência. */
 export const mensagemSemConteudoMetaOperacao=(metadados:Record<string,unknown>)=>objetoOperacao(metadados.projecaoRecebida)&&metadados.projecaoRecebida.formato==='meta_nao_suportada';
+/** Reação a uma mensagem: fica no histórico, mas não é pedido do cliente. Não muda a
+ * versão da conversa, para não derrubar a resposta que está sendo preparada, e não
+ * chama a Donatella nem o consultor. */
+export const mensagemReacaoOperacao=(metadados:Record<string,unknown>)=>objetoOperacao(metadados.projecaoRecebida)&&metadados.projecaoRecebida.formato==='reaction';
 export const SQL_MENSAGEM_SEM_CONTEUDO_META="(m.tipo='unsupported' AND m.metadados->'projecaoRecebida'->>'formato'='meta_nao_suportada')";
 /** Somente campos conhecidos viram projeção. O recibo durável conserva o original. */
 export function projetarMensagemRecebidaOperacao(item:Record<string,unknown>):ProjecaoMensagemRecebidaOperacao{

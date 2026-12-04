@@ -21,6 +21,7 @@ import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from '../../../src/lib
 import type { IdentidadeOperacao } from '../../../src/lib/atendimento/operacao-tipos';
 import { CAPACIDADES_ATENDIMENTO } from '../../../src/lib/permissoes/atendimento';
 import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
+import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
 import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
 
 /** API do painel para o ambiente fictício local (npm run dev:ficticio).
@@ -200,7 +201,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       if (t.coletaCorporativa) return [fonte(ORIENTACAO_COLETA_CORPORATIVA.id, ORIENTACAO_COLETA_CORPORATIVA.versao, Date.now() + 60000, ORIENTACAO_COLETA_CORPORATIVA.conteudo, ORIENTACAO_COLETA_CORPORATIVA.titulo)];
       const fontes = selecionarFontesParaModelo(await duvidas.consultarConhecimentoRelevante(ator, { empresaId: EMPRESA_FICTICIA, tema: t.tema, pergunta: t.pergunta, limite: FONTES_PARA_MODELO.maximo })).map(f => fonte(f.id, f.versao, Date.parse(f.vigenteAte), f.conteudo, f.pergunta));
       // Mesma saudação da operação, para "oi" não depender de fonte cadastrada.
-      if (t.tema === 'procedimento' && /^(ol[aá]|oi|bom dia|boa tarde|boa noite|obrigad[oa])(?:[!.,\s]*)$/i.test(t.pergunta.trim())) fontes.push(fonte('donatella_saudacao_v1', 1, Date.now() + 60000, 'Olá! Sou a Donatella, assistente da Grazing Table & Co. Como posso ajudar você hoje?', 'Saudação'));
+      if (t.tema === 'procedimento' && saudacaoSimples(t.pergunta)) fontes.push(fonte('donatella_saudacao_v1', 1, Date.now() + 60000, 'Olá! Sou a Donatella, assistente da Grazing Table & Co. Como posso ajudar você hoje?', 'Saudação'));
       return fontes;
     },
     async ferramenta(nome: FerramentaIA, t: TarefaIA, mensagensCliente: string[]) {

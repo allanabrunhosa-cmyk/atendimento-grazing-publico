@@ -23,6 +23,7 @@ import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidad
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
 import {REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
+import {saudacaoSimples} from './mensagem-solta';
 import type {ServicoComercialOperacao} from './operacao-comercial';
 
 export type ConfiguracaoPrivadaAgente = {
@@ -335,8 +336,8 @@ export class ServicoAgenteOperacional {
   // Uma consulta só, ordenada pelas palavras da pergunta; segue ao modelo o que couber no teto de caracteres.
   const encontrados=await this.duvidas(IDENTIDADE_AGENTE).consultarConhecimentoRelevante(ator,{empresaId:t.empresaId,tema:t.tema,pergunta:t.pergunta,clienteId:t.clienteId,conversaId:t.conversaId,limite:FONTES_PARA_MODELO.maximo});
   const fontes:FonteIA[]=selecionarFontesParaModelo(encontrados).map(f=>({id:f.id,versao:f.versao,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.parse(f.vigenteAte),conteudo:f.conteudo}));
-  // Saudação operacional não contém preço, prazo ou regra comercial presumida.
-  if(t.tema==='procedimento'&&/^(ol[aá]|oi|bom dia|boa tarde|boa noite|obrigad[oa])(?:[!.,\s]*)$/i.test(t.pergunta.trim()))fontes.push({id:'donatella_saudacao_v1',versao:1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.now()+60000,conteudo:'Olá! Sou a Donatella, assistente da Grazing Table & Co. Como posso ajudar você hoje?'});
+  // Saudação operacional ("Oi", "Olá boa noite!") não contém preço, prazo ou regra comercial presumida.
+  if(t.tema==='procedimento'&&saudacaoSimples(t.pergunta))fontes.push({id:'donatella_saudacao_v1',versao:1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.now()+60000,conteudo:'Olá! Sou a Donatella, assistente da Grazing Table & Co. Como posso ajudar você hoje?'});
   return fontes;
  }
  private async prepararMidia(t:TarefaIA,signal:AbortSignal):Promise<{tarefa:TarefaIA;imagem?:ImagemIA}> {

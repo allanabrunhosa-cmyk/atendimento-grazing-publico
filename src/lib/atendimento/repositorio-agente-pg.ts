@@ -6,6 +6,7 @@ import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './pass
 import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
 import {LIMITE_REGRAS_GRAZING,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
+import {juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { contextoAtualIA, type ContextoIA, type DecisaoIA, type LimitesIA, type PendenciaApoioIA, type RepositorioIA, type TarefaIA, type TemaIA } from './ia-orquestrador';
@@ -129,7 +130,7 @@ const hashId = (s: string) => { const b=createHash('sha256').update(s).digest('h
  * consulta a um pedido existente: vai para o catálogo e a qualificação. */
 const NOVO_PEDIDO = /\b(?:fa[zç](?:er|o|endo)?|fa[cç]o)\s+(?:o\s+|um\s+|uma\s+|meu\s+|minha\s+)?(?:pedido|encomenda)\b|\b(?:novo|nova)\s+(?:pedido|encomenda)\b|\bencomend(?:ar|o)\b|\bquero\s+(?:pedir|encomendar)\b/iu;
 /** Ocasião, número de pessoas e preferência: respostas típicas da qualificação. */
-const QUALIFICACAO_PRODUTO = /anivers|casamento|noivado|\bch[aá]\s+de\s+(?:beb[eê]|panela|revela|cozinha)|confraterniza|happy hour|comemora|\bfesta|piquenique|celebra|formatura|batizado|convidad|vegetarian|vegan|sem carne|\bsomos\s+(?:\d{1,3}|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b/iu;
+const QUALIFICACAO_PRODUTO = /anivers|casamento|noivado|\bch[aá]\s+de\s+(?:beb[eê]|panela|revela|cozinha)|confraterniza|happy hour|comemora|\bfesta|piquenique|celebra|formatura|batizado|convidad|vegetarian|vegan|sem carne|\bsomos\s+(?:em\s+)?(?:\d{1,3}|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b/iu;
 /** Alergia, reembolso, reclamação, mudança de pedido já feito ou problema no
  * pedido recebido: vão para a equipe pelo próprio assunto, com ou sem venda na conversa. */
 const excecaoPropria = (pergunta: string) => ALERGIA.test(pergunta) || RECLAMACAO.test(pergunta) || MUDANCA_PEDIDO_FEITO.test(pergunta) || PROBLEMA_NO_PEDIDO.test(pergunta);
@@ -162,21 +163,23 @@ const TEMAS_VENDA: readonly TemaIA[] = ['produto','preco','estoque'];
  * sem referência às opções ("aceita Pix?") e despedida seguem o próprio assunto.
  * Com a venda já na equipe, o assunto de venda e o que o cliente informa em
  * seguida ("são 80 pessoas") também vão para ela; o mesmo vale para os dados do
- * orçamento que ele pediu. */
-export function temaComContexto(pergunta: string, anterior: TemaIA | null, venda: EstadoVenda = VENDA_LIVRE): TemaIA {
+ * orçamento que ele pediu. Se a Donatella acabou de perguntar para quantas pessoas,
+ * o número solto ("2", "somente pra 2") também volta ao catálogo. */
+export function temaComContexto(pergunta: string, anterior: TemaIA | null, venda: EstadoVenda = VENDA_LIVRE, ultimaDaDonatella?: string): TemaIA {
  // Primeiro contato corporativo: ela responde pedindo os dados do evento.
  if (coletaCorporativa(pergunta, venda) && !excecaoPropria(pergunta)) return 'procedimento';
  const proprio = temaPergunta(pergunta);
  if (proprio !== 'alergia' && (venda.motivo && (TEMAS_VENDA.includes(proprio) || pedidoOrcamento(pergunta) || clienteInforma(pergunta)) || venda.aguardandoOrcamento && dadosDeOrcamento(pergunta))) return 'excecao';
  if (pedidoOrcamento(pergunta)) return proprio;
+ if (proprio === 'procedimento' && respondeQuantasPessoas(pergunta, ultimaDaDonatella)) return 'produto';
  if (proprio !== 'procedimento' || !anterior || !TEMAS_VENDA.includes(anterior) || ENCERRAMENTO.test(pergunta)) return proprio;
  return !pergunta.includes('?') || REFERENCIA_OPCOES.test(pergunta) || FECHAMENTO.test(pergunta) ? 'produto' : proprio;
 }
 /** Assunto e, quando a venda vai para a equipe, o motivo que ela vê no caso.
  * No primeiro contato corporativo, `coletaCorporativa` faz a Donatella pedir os
  * dados do evento; a resposta do cliente com eles vai para a equipe. */
-export function classificarNaConversa(pergunta: string, anterior: TemaIA | null, venda: EstadoVenda): { tema: TemaIA; motivoEquipe?: MotivoVendaEquipe; coletaCorporativa?: true } {
- const tema = temaComContexto(pergunta, anterior, venda);
+export function classificarNaConversa(pergunta: string, anterior: TemaIA | null, venda: EstadoVenda, ultimaDaDonatella?: string): { tema: TemaIA; motivoEquipe?: MotivoVendaEquipe; coletaCorporativa?: true } {
+ const tema = temaComContexto(pergunta, anterior, venda, ultimaDaDonatella);
  if (tema === 'procedimento' && coletaCorporativa(pergunta, venda) && !excecaoPropria(pergunta)) return { tema, coletaCorporativa: true };
  if (tema !== 'excecao') return { tema };
  const motivo = motivoVendaEquipe(pergunta) ?? (temaPergunta(pergunta) === 'excecao' ? null : venda.motivo ?? (venda.aguardandoOrcamento ? (venda.corporativo ? 'PEDIDO_CORPORATIVO' : 'ORCAMENTO') : null));
@@ -184,11 +187,13 @@ export function classificarNaConversa(pergunta: string, anterior: TemaIA | null,
 }
 /** Assunto da tarefa anterior (últimas 6 horas) e situação da venda: pedido
  * corporativo, dificuldade no site ou orçamento nas últimas 24 horas, prazo do
- * caso de apoio, sem resposta da equipe na conversa depois disso. */
-async function classificarMensagemTx(tx: PoolClient, pergunta: string, conversaId: string, excluirId?: string) {
+ * caso de apoio, sem resposta da equipe na conversa depois disso. Também a última
+ * mensagem enviada antes desta, quando foi da Donatella. */
+async function classificarMensagemTx(tx: PoolClient, pergunta: string, conversaId: string, mensagemId: string, excluirId?: string) {
  const r = await tx.query<{ tema: string | null; pergunta: string | null; recente: boolean; aberta: boolean }>(`SELECT t.tarefa->>'tema' tema,t.tarefa->>'pergunta' pergunta,t.criada_em>now()-interval '6 hours' recente,NOT EXISTS(SELECT 1 FROM atendimento_operacao.mensagem m WHERE m.conversa_id=t.conversa_id AND m.autor='humano' AND m.criada_em>t.criada_em) aberta FROM atendimento_operacao.agente_tarefa t WHERE t.conversa_id=$1 AND ($2::uuid IS NULL OR t.id<>$2::uuid) AND t.criada_em>now()-interval '24 hours' ORDER BY t.criada_em DESC,t.id DESC LIMIT 20`, [conversaId, excluirId ?? null]);
  const tema = r.rows[0]?.recente ? r.rows[0].tema : null;
- return classificarNaConversa(pergunta, tema && (temas as readonly string[]).includes(tema) ? tema as TemaIA : null, estadoVenda(r.rows.filter(v => v.aberta && v.pergunta).map(v => v.pergunta!).reverse()));
+ const enviada = (await tx.query<{ autor: string; conteudo: string }>(`SELECT autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND autor<>'cliente' AND (criada_em,id)<(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 1`, [conversaId, mensagemId])).rows[0];
+ return classificarNaConversa(pergunta, tema && (temas as readonly string[]).includes(tema) ? tema as TemaIA : null, estadoVenda(r.rows.filter(v => v.aberta && v.pergunta).map(v => v.pergunta!).reverse()), enviada?.autor === 'ia' ? enviada.conteudo : undefined);
 }
 export function validarConfiguracaoAgente(c: ConfiguracaoAgente) {
  campos(c,['modo','provedor','modelo','maxTokens','equipeApoio','limites','custoCentavosDia','moedaOrcamento','autoridadeAutomatica','grupoExterno','esforco'],'AGENTE_CONFIGURACAO_INVALIDA');
@@ -199,6 +204,20 @@ export function validarConfiguracaoAgente(c: ConfiguracaoAgente) {
  if(!l||typeof l!=='object'||Array.isArray(l)||Object.keys(l).length!==5||Object.keys(l).some(k=>!['maxChamadas','custoPorChamadaCentavos','maxCustoCentavos','maxDuracaoMs','timeoutChamadaMs'].includes(k)))throw Error('AGENTE_LIMITES_INVALIDOS');
  if (!l||!Object.values(l).every(v=>Number.isSafeInteger(v)&&v>=0)||l.maxChamadas<1||l.maxChamadas>5||l.maxDuracaoMs<1000||l.maxDuracaoMs>60000||l.timeoutChamadaMs<100||l.timeoutChamadaMs>l.maxDuracaoMs||l.custoPorChamadaCentavos>10000||l.maxCustoCentavos>30000)throw Error('AGENTE_LIMITES_INVALIDOS');
  if (c.modo!=='desligado'&&(l.custoPorChamadaCentavos<1||l.maxCustoCentavos<l.custoPorChamadaCentavos||c.custoCentavosDia<l.custoPorChamadaCentavos))throw Error('AGENTE_ORCAMENTO_NAO_AUTORIZADO');
+}
+
+/** Mensagens de texto do cliente logo antes desta (até 4, nas últimas 6 horas) que
+ * ninguém respondeu: sem mensagem da equipe ou da Donatella depois delas e sem tarefa
+ * já resolvida. Reação no meio não interrompe; mídia interrompe. */
+async function mensagensSemRespostaTx(tx: PoolClient, conversaId: string, mensagemId: string): Promise<string[]> {
+ const r = await tx.query<{ autor: string; tipo: string; conteudo: string; estado: string | null; reacao: boolean }>(`SELECT m.autor,m.tipo,left(m.conteudo,2000) conteudo,a.decisao->>'estado' estado,coalesce(m.metadados->'projecaoRecebida'->>'formato'='reaction',false) reacao FROM atendimento_operacao.mensagem m LEFT JOIN atendimento_operacao.agente_tarefa a ON a.mensagem_id=m.id WHERE m.conversa_id=$1 AND (m.criada_em,m.id)<(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) AND m.criada_em>now()-interval '6 hours' ORDER BY m.criada_em DESC,m.id DESC LIMIT 8`, [conversaId, mensagemId]);
+ const textos: string[] = [];
+ for (const m of r.rows) {
+  if (m.reacao) continue;
+  if (m.autor !== 'cliente' || m.tipo !== 'text' || m.estado !== null && m.estado !== 'invalidado' || textos.length === 4) break;
+  textos.unshift(m.conteudo);
+ }
+ return textos;
 }
 
 /** Callback da recepção, dentro do commit da mensagem. Importadores nunca o
@@ -213,7 +232,10 @@ export async function programarMensagemAgenteTx(tx: PoolClient, p: {empresaId:st
  // O histórico mantém o conteúdo integral. Texto além do limite do modelo
  // exige apoio humano, sem impedir o commit da recepção nem inferir um recorte.
  const extensa=p.conteudo.length>4000||['document','video','unsupported'].includes(p.tipo);
- const tarefa:TarefaIA={id:hashId(`agente:${p.empresaId}:${p.mensagemId}`),atorId:'service:donatella-ia',empresaId:p.empresaId,conversaId:p.conversaId,clienteId:v.contato_id,versao:p.versao,mensagemOrigemId:p.mensagemId,pergunta:p.conteudo.trim().slice(0,4000)||'O cliente enviou uma mídia. Confira o conteúdo preservado.',...(extensa?{tema:'excecao' as const}:await classificarMensagemTx(tx,p.conteudo,p.conversaId)),...(['image','audio'].includes(p.tipo)?{midia:{tipo:p.tipo==='image'?'imagem' as const:'audio' as const,preservada:false}}:{})};
+ // "?", número ou emoji sozinho completa o que o cliente escreveu antes e ficou sem resposta.
+ const anteriores=p.tipo==='text'&&mensagemSemLetras(p.conteudo)?await mensagensSemRespostaTx(tx,p.conversaId,p.mensagemId):[];
+ const texto=anteriores.length?juntarMensagensSemResposta(p.conteudo,anteriores):p.conteudo;
+ const tarefa:TarefaIA={id:hashId(`agente:${p.empresaId}:${p.mensagemId}`),atorId:'service:donatella-ia',empresaId:p.empresaId,conversaId:p.conversaId,clienteId:v.contato_id,versao:p.versao,mensagemOrigemId:p.mensagemId,pergunta:texto.trim().slice(0,4000)||'O cliente enviou uma mídia. Confira o conteúdo preservado.',...(extensa?{tema:'excecao' as const}:await classificarMensagemTx(tx,texto,p.conversaId,p.mensagemId)),...(['image','audio'].includes(p.tipo)?{midia:{tipo:p.tipo==='image'?'imagem' as const:'audio' as const,preservada:false}}:{})};
  await tx.query(`INSERT INTO atendimento_operacao.agente_tarefa(id,empresa_id,conversa_id,mensagem_id,versao_conversa,tarefa,hash,configuracao_versao) SELECT $1,$2,$3,$4,$5,$6::jsonb,$7,versao FROM atendimento_operacao.configuracao WHERE chave='agente' ON CONFLICT(mensagem_id) DO NOTHING`,[tarefa.id,p.empresaId,p.conversaId,p.mensagemId,p.versao,JSON.stringify(tarefa),hashTarefa(tarefa)]);
  return {agendada:true,tarefaId:tarefa.id} as const;
 }
@@ -305,11 +327,12 @@ export class RepositorioAgentePg implements RepositorioIA {
  });}
  async prepararMidia(t:TarefaIA,p:{pergunta:string;midia:NonNullable<TarefaIA['midia']>}) {return this.tx(async tx=>{
   const cfg=await travarConfiguracaoTx(tx);
-  const nova={...t,...p,...await classificarMensagemTx(tx,p.pergunta,t.conversaId,t.id)};
+  const nova={...t,...p,...await classificarMensagemTx(tx,p.pergunta,t.conversaId,t.mensagemOrigemId,t.id)};
   const r=await tx.query(`UPDATE atendimento_operacao.agente_tarefa SET tarefa=$3::jsonb,hash=$4,midia_estado=$5,atualizada_em=now() WHERE id=$1 AND empresa_id=$2 AND decisao IS NULL AND lease IS NULL AND configuracao_versao=$6 RETURNING tarefa`,[t.id,this.empresaId,JSON.stringify(nova),hashTarefa(nova),p.midia.preservada?'concluida':'indisponivel',cfg.versao]);return r.rowCount===1?nova:t;
  });}
  async contextoRecente(t:TarefaIA) {return this.tx(async tx=>{
-  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
+  // A notificação automática de pedido é a Grazing falando: entra como mensagem da equipe.
+  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT CASE WHEN autor='automacao' THEN 'humano' ELSE autor END autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
  });}
  async observar() {return this.tx(async tx=>{
   const r=await tx.query(`SELECT count(*)::int total,count(*) FILTER(WHERE decisao IS NULL)::int pendentes,count(*) FILTER(WHERE decisao->>'estado' IN ('apoio_pendente','aguardando_apoio'))::int apoio,count(*) FILTER(WHERE decisao->>'estado'='rascunho')::int rascunhos,count(*) FILTER(WHERE decisao->>'motivo' IN ('PROVEDOR_OU_LIMITE_INDISPONIVEL','FERRAMENTA_OU_LIMITE_INDISPONIVEL') OR decisao->>'falha'='APOIO_INDISPONIVEL')::int falhas,max(atualizada_em) ultima_atividade_em FROM atendimento_operacao.agente_tarefa WHERE empresa_id=$1`,[this.empresaId]);
