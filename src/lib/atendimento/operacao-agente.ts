@@ -482,7 +482,8 @@ export class ServicoAgenteOperacional {
     ferramenta:async(n,p,s)=>{if(!skillPermiteAgente(cfg.skills,p.tema,n))return [];const f=await leitura(n,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     provedor:async(p,s)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return provedor(p,s);},
     revalidarFontes:async(p,refs)=>{
-     const fontes=[...(['procedimento','produto'].includes(p.tema)?[...await this.conhecimento(p),...fontesFerramenta.values()]:[...fontesFerramenta.values()]),...await this.apoio(p)];return refs.every(r=>fontes.some(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));
+     // O conhecimento entra em todos os assuntos: junto da ferramenta e no aviso de passagem.
+     const fontes=[...await this.conhecimento(p),...fontesFerramenta.values(),...await this.apoio(p)];return refs.every(r=>fontes.some(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));
     },
     solicitarApoio:async(p,motivo,fontes)=>{const caso=await this.duvidas(IDENTIDADE_AGENTE).solicitarApoio(atorDuvidas(IDENTIDADE_AGENTE,p.empresaId),{
      empresaId:p.empresaId,conversaId:p.conversaId,versaoConversa:p.versao,mensagemOrigemId:p.mensagemOrigemId,pergunta:p.pergunta.slice(0,2000),contextoFactual:`Tema: ${p.tema}. Motivo: ${motivo}. Contexto disponível no histórico da conversa.`,dadosNecessarios:'Resposta humana conferida para este atendimento.',fontes,motivo:siglaMotivo(motivo),equipeId:cfg.configuracao.equipeApoio,prioridade:financeiro.test(p.pergunta)?'alta':'normal',expiraEm:new Date(Date.now()+86400000).toISOString(),exigirRevisao:true,
@@ -503,21 +504,24 @@ export class ServicoAgenteOperacional {
      }
      return caso;},
    });
-   if(decisao.estado==='rascunho'&&decisao.texto&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica) {
+   // A conversa vai para a fila da equipe antes do aviso: uma falha no envio não a deixa fora da fila.
+   if(decisao.estado==='aguardando_apoio'||decisao.estado!=='ocupado'&&decisao.motivo==='FORA_HORARIO')await this.d.operacao.transacao(async tx=>{
+    await tx.query(`UPDATE atendimento_operacao.conversa SET fila='apoio' WHERE id=$1 AND versao=$2 AND estado='ia'`,[tarefa.conversaId,tarefa.versao]);
+   });
+   // A resposta pronta e o aviso que acompanha a passagem de um caso de pedido saem pelo mesmo envio.
+   if((decisao.estado==='rascunho'||decisao.estado==='aguardando_apoio')&&decisao.texto&&cfg.configuracao.modo==='automatico'&&cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica) {
     const anexoId=decisao.motivo==='FORA_HORARIO'?undefined:await this.prepararAudioResposta(tarefa,decisao.texto,controller.signal);
     try {await this.d.operacao.transacao(async tx=>{
      const c=(await tx.query<{conteudo:ConfiguracaoAgente;versao:string}>("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR SHARE")).rows[0];
      if(!c||Number(c.versao)!==cfg.versao||c.conteudo.modo!=='automatico'||!c.conteudo.autoridadeAutomatica||!this.configuracaoAutorizada(c.conteudo))throw Error('AGENTE_ENVIO_NAO_AUTORIZADO');
      const atual=await tx.query<{intencao_id:string|null;configuracao_versao:string;decisao:DecisaoIA|null}>('SELECT intencao_id,configuracao_versao,decisao FROM atendimento_operacao.agente_tarefa WHERE id=$1 FOR UPDATE',[tarefa.id]);if(atual.rows[0]?.intencao_id)return;
-     if(Number(atual.rows[0]?.configuracao_versao)!==cfg.versao||atual.rows[0]?.decisao?.estado!=='rascunho')throw Error('AGENTE_ENVIO_NAO_AUTORIZADO');
+     if(Number(atual.rows[0]?.configuracao_versao)!==cfg.versao||atual.rows[0]?.decisao?.estado!==decisao.estado)throw Error('AGENTE_ENVIO_NAO_AUTORIZADO');
      const envio=await this.d.operacao.enfileirarTx(tx,IDENTIDADE_AGENTE,{conversaId:tarefa.conversaId,versao:tarefa.versao,idempotencia:hashId('agente-resposta:'+tarefa.id),tipo:anexoId?'audio':'text',texto:decisao.texto,...(anexoId?{anexoId}:{})},'ia');await tx.query('UPDATE atendimento_operacao.agente_tarefa SET intencao_id=$2,emitida_em=now() WHERE id=$1',[tarefa.id,envio.id]);
-     if(this.d.configuracao.automacoesApoioHabilitadas!==false)await agendarFollowupTx(tx,{tarefa,intencaoId:envio.id,mensagemId:envio.mensagemId,fontes:decisao.fontes});
+     // Depois do aviso de passagem, quem retoma é a equipe: sem follow-up da Donatella.
+     if(decisao.estado==='rascunho'&&this.d.configuracao.automacoesApoioHabilitadas!==false)await agendarFollowupTx(tx,{tarefa,intencaoId:envio.id,mensagemId:envio.mensagemId,fontes:decisao.fontes});
     });}
     catch {await this.repositorio.evento(tarefa.id,'RESPOSTA_NAO_ENFILEIRADA');await this.repositorio.invalidarObsoleta(tarefa);return {estado:'envio_nao_enfileirado',tarefaId:tarefa.id} as const;}
    }
-   if(decisao.estado==='aguardando_apoio'||decisao.estado!=='ocupado'&&decisao.motivo==='FORA_HORARIO')await this.d.operacao.transacao(async tx=>{
-    await tx.query(`UPDATE atendimento_operacao.conversa SET fila='apoio' WHERE id=$1 AND versao=$2 AND estado='ia'`,[tarefa.conversaId,tarefa.versao]);
-   });
    return {estado:decisao.estado,tarefaId:tarefa.id} as const;
   } finally {controller.abort();}
   } finally {clearInterval(vigiar);controller.abort();if(travaAdquirida)await exclusivo.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[trava]).catch(()=>undefined);exclusivo.release();}

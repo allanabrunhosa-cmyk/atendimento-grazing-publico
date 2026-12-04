@@ -134,7 +134,7 @@ export class RepositorioHomologacaoIAArquivo implements RepositorioIA {
     });
   }
   async preservarApoio(t: TarefaIA, lease: string, d: PendenciaApoioIA, agora: number) {
-    if (!d.motivo || d.motivo.length > 100 || d.fontes.length > 50 || d.casoId || d.texto || d.enviosReais !== false) throw Error("IA_PENDENCIA_INVALIDA");
+    if (!d.motivo || d.motivo.length > 100 || d.fontes.length > 50 || d.casoId || d.texto !== undefined && (typeof d.texto !== "string" || !d.texto.trim() || d.texto.length > 4096 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(d.texto)) || d.enviosReais !== false) throw Error("IA_PENDENCIA_INVALIDA");
     return this.transacao(e => {
       const r = e.trabalhos[t.id];
       if (!r || r.lease !== lease || r.leaseAte <= agora || r.hash !== hashTarefa(t) || !contextoAtualIA(t, e.contextos[chaveContexto(t)]) || r.decisao && r.decisao.estado !== "apoio_pendente") return null;

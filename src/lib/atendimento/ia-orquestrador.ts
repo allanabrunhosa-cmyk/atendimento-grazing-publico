@@ -2,6 +2,7 @@ import "server-only";
 import { ajustarQuantidades, completarSugestoes, fontesDosEnderecos, incluirLinksCompra, MOTIVO_RESPOSTA_REDIGIDA, produtosCitados, validarTextoRedigidoIA } from './ia-resposta-fundamentada';
 import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-venda';
 import { pessoasInformadas } from './pessoas-informadas';
+import { AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
 
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
 export type ModoIA = "simulacao" | "rascunho" | "automatico";
@@ -11,7 +12,7 @@ export type RetomadaIA = { duvidaId: string; casoId: string; chamadasBase: numbe
 export type FonteIA = { id: string; versao: number; empresaId: string; clienteId?: string; tema: TemaIA; /** `apoio`: resposta do consultor a uma dúvida desta conversa. Vale só nela e por pouco tempo. */ origem: "conhecimento" | "ferramenta" | "apoio"; estado: "aprovado" | "pendente" | "rejeitado" | "substituido"; inicio: number; fim: number; conteudo: string; chave?: string; valor?: string; /** Produto com anúncio conferido: o link que o cliente usa para pedir. */ compra?: { nome: string; url: string; preco?: string; quantidade?: number; referencia?: number; /** O cliente já disse o bastante para receber a sugestão. */ sugerir?: true } };
 export type FerramentaIA = "search_products" | "get_order" | "delivery_conditions" | "available_slots";
 export type ReferenciaFonteIA = { id: string; versao: number };
-export type PendenciaApoioIA = { estado: "apoio_pendente"; motivo: string; fontes: ReferenciaFonteIA[]; falha?: "APOIO_INDISPONIVEL"; motivoOriginalNaoPreservado?: true; casoId?: never; texto?: never; enviosReais: false };
+export type PendenciaApoioIA = { estado: "apoio_pendente"; motivo: string; fontes: ReferenciaFonteIA[]; falha?: "APOIO_INDISPONIVEL"; motivoOriginalNaoPreservado?: true; casoId?: never; /** Aviso ao cliente que acompanha a passagem (caso de pedido). Só sai depois que o caso abre. */ texto?: string; enviosReais: false };
 export type DecisaoIA = PendenciaApoioIA | { estado: "rascunho" | "simulado" | "aguardando_apoio" | "invalidado"; motivo?: string; texto?: string; fontes: ReferenciaFonteIA[]; casoId?: string; enviosReais: false };
 export type RegistroIA = { tarefa: TarefaIA; lease: string; leaseAte: number; chamadas: number; custoReservadoCentavos: number; decisao?: DecisaoIA };
 export type LimitesIA = { maxChamadas: number; custoPorChamadaCentavos: number; maxCustoCentavos: number; maxDuracaoMs: number; timeoutChamadaMs: number };
@@ -50,6 +51,10 @@ const sistema = "Você é Donatella, assistente virtual da Grazing Table & Co. U
 /** Conhecimento que cita preço, estoque, prazo ou entrega não responde dúvida
  * de produto: esses dados só valem vindos da ferramenta atual. */
 export const CONTEUDO_COMERCIAL_MUTAVEL = /(?:R\$|US\$|\b(?:pre[cç]o|valor|estoque|dispon[ií]vel|disponibilidade|frete|prazo|entrega)\b)/iu;
+/** Em preço, estoque, frete, agenda e pedido, o conhecimento que fala de entrega
+ * entra (cidades, retirada, sinal, horários); preço, valor, estoque, frete e
+ * prazo continuam vindo só da ferramenta. */
+export const CONTEUDO_DA_FERRAMENTA = /(?:R\$|US\$|\b(?:pre[cç]o|valor|estoque|dispon[ií]vel|disponibilidade|frete|prazo)\b)/iu;
 /** Uma composição para grupo cita vários itens; cada fonte escolhida é conferida. */
 export const MAX_FONTES_RESPOSTA = 10;
 const leituraPorTema: Partial<Record<TemaIA, FerramentaIA>> = { produto: "search_products", preco: "search_products", estoque: "search_products", frete: "delivery_conditions", agenda: "available_slots", pedido: "get_order" };
@@ -85,22 +90,44 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     const final = contextoAtualIA(t, c) && await p.autorizar(t.atorId, "ia.processar", c) ? r : decisao("invalidado", "CONTEXTO_OU_ACESSO_INVALIDO");
     return await p.repositorio.concluir(t, lease, final, agora()) ?? decisao("invalidado", "LEASE_INVALIDO");
   };
-  async function apoio(motivo: string, fontes: ReferenciaFonteIA[] = []) {
+  async function apoio(motivo: string, fontes: ReferenciaFonteIA[] = [], texto?: string) {
     const c = await p.repositorio.contexto(t);
     if (!contextoAtualIA(t, c) || !await p.autorizar(t.atorId, "ia.processar", c)) return salvar(decisao("invalidado", "CONTEXTO_OU_ACESSO_INVALIDO"));
     // Preservar antes de pedir o caso permite retomar inclusive se o processo
     // parar depois das chamadas pagas ou se a resposta do adapter se perder.
-    const pendencia = await p.repositorio.preservarApoio(t, lease, { estado: "apoio_pendente", motivo, fontes: structuredClone(fontes.map(f => ({ id: f.id, versao: f.versao }))), enviosReais: false }, agora());
+    const pendencia = await p.repositorio.preservarApoio(t, lease, { estado: "apoio_pendente", motivo, fontes: structuredClone(fontes.map(f => ({ id: f.id, versao: f.versao }))), ...(texto ? { texto } : {}), enviosReais: false }, agora());
     if (!pendencia) return salvar(decisao("invalidado", "LEASE_OU_CONTEXTO_INVALIDO"));
     try {
       const caso = await p.solicitarApoio(t, pendencia.motivo, structuredClone(pendencia.fontes));
       if (typeof caso?.id !== "string" || !identidade.test(caso.id)) throw Error("IA_CASO_NAO_CONFIRMADO");
-      return salvar({ ...decisao("aguardando_apoio", pendencia.motivo, pendencia.fontes), casoId: caso.id });
+      return salvar({ ...decisao("aguardando_apoio", pendencia.motivo, pendencia.fontes), casoId: caso.id, ...(pendencia.texto ? { texto: pendencia.texto } : {}) });
     } catch { return salvar({ ...pendencia, falha: "APOIO_INDISPONIVEL" }); }
   }
   // Pendência humana usa a identidade e os fatos registrados, sem reinferir,
   // consultar ferramenta novamente ou renovar o orçamento de chamadas.
-  if (reserva.decisao?.estado === "apoio_pendente") return apoio(reserva.decisao.motivo, reserva.decisao.fontes);
+  if (reserva.decisao?.estado === "apoio_pendente") return apoio(reserva.decisao.motivo, reserva.decisao.fontes, reserva.decisao.texto);
+  async function passarComAviso() {
+    let texto = AVISO_PASSAGEM, usadas: FonteIA[] = [];
+    try {
+      const lidas = await chamar(() => p.conhecimento(t), true);
+      const fontes = Array.isArray(lidas) ? lidas.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento").slice(0, 50) : [];
+      if (p.respostaRedigida && fontes.length && new Set(fontes.map(f => f.id)).size === fontes.length) {
+        const contextoRecente = await p.contextoRecente?.(t);
+        const recente = Array.isArray(contextoRecente) && contextoRecente.length <= 20 && contextoRecente.every(m => ["cliente", "humano", "ia"].includes(m.autor) && typeof m.texto === "string" && m.texto.length <= 2000) ? contextoRecente : undefined;
+        const resposta = await chamar(signal => p.provedor({ sistema: sistema + ORIENTACAO_PASSAGEM, perguntaNaoConfiavel: t.pergunta, fontes: structuredClone(fontes), ...(recente ? { contextoRecente: recente } : {}) }, signal));
+        const selecoes = Array.isArray(resposta.selecoes) ? resposta.selecoes : [];
+        const escolhidas = selecoes.map(s => fontes.find(f => f.id === s.id && f.versao === s.versao && fonteVigente(f, t, agora())));
+        const regra = typeof resposta.texto === "string" ? resposta.texto.trim() : "";
+        const fundamentada = !resposta.truncada && !resposta.pedirApoio && !!regra && selecoes.length > 0 && selecoes.length <= MAX_FONTES_RESPOSTA && new Set(selecoes.map(s => s.id)).size === selecoes.length && escolhidas.every(Boolean);
+        const fatos = escolhidas as FonteIA[];
+        if (fundamentada && validarTextoRedigidoIA(regra, fatos, pessoasInformadas([...(recente ?? []).filter(m => m.autor === "cliente").map(m => m.texto), t.pergunta])) && await p.revalidarFontes(t, fatos.map(f => ({ id: f.id, versao: f.versao })))) {
+          texto = JA_AVISA_PASSAGEM.test(regra) ? regra : `${regra}\n\n${AVISO_PASSAGEM}`;
+          usadas = fatos;
+        }
+      }
+    } catch { /* Sem a regra, o cliente recebe só o aviso. */ }
+    return apoio("REVISAO_HUMANA_OBRIGATORIA", usadas, texto.length <= 4096 ? texto : AVISO_PASSAGEM);
+  }
   async function chamar<T>(executar: (signal: AbortSignal) => Promise<T>, semCustoApi = false): Promise<T> {
     const restante = limites.maxDuracaoMs - (agora() - inicio);
     const c = await p.repositorio.contexto(t);
@@ -126,18 +153,24 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   // No primeiro contato corporativo ela responde pedindo os dados; não chama a equipe ainda.
   const propria = motivoVendaEquipe(t.pergunta), coleta = propria === "PEDIDO_CORPORATIVO" && t.coletaCorporativa === true && t.tema === "procedimento";
   const venda = revisao ? null : (coleta ? null : propria) ?? (t.tema === "excecao" ? t.motivoEquipe : null);
+  // Caso de pedido (cancelamento, mudança, troca, item faltando, reclamação,
+  // reembolso, estorno): ela explica a regra aprovada, avisa que vai acionar o
+  // suporte e chama a equipe. Venda, alergia e mídia sem evidência seguem sem aviso.
+  const midiaConfiavel = !t.midia || t.midia.preservada && (t.midia.tipo !== "audio" || t.midia.transcricaoConfiavel === true);
+  if (!retomada && t.tema !== "alergia" && !propria && !t.motivoEquipe && !t.coletaCorporativa && midiaConfiavel && passagemComAviso(t.pergunta)) return passarComAviso();
   if (!retomada && (revisao || venda || t.tema === "excecao")) return apoio(venda ?? "REVISAO_HUMANA_OBRIGATORIA");
   if (!retomada && t.midia && (!t.midia.preservada || t.midia.tipo === "audio" && !t.midia.transcricaoConfiavel)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
   let fontes: FonteIA[];
   try {
     const ferramenta = leituraPorTema[t.tema];
     // Dados comerciais mutáveis nunca são recuperados de memória antiga.
-    // Em produto, catálogo e conhecimento saem numa só chamada reservada: a
-    // venda precisa das opções e das orientações (presente, personalização).
+    // Ferramenta e conhecimento saem numa só chamada reservada: a venda precisa
+    // das orientações (presente, personalização) e as dúvidas de entrega, agenda,
+    // pedido e preço precisam das regras aprovadas (cidades, sinal, antecedência).
     // Consultas não chamam a API do modelo: contam na tarefa, sem gastar o limite diário.
     const ler = async () => ferramenta ? await chamar(async signal => {
       const atuais = await p.ferramenta(ferramenta, t, signal);
-      return { atuais, conhecimento: t.tema === 'produto' ? await p.conhecimento(t) : [] };
+      return { atuais, conhecimento: await p.conhecimento(t) };
     }, true) : { atuais: [] as FonteIA[], conhecimento: await chamar(() => p.conhecimento(t), true) };
     // Na retomada a resposta do consultor basta: uma consulta fora do ar não barra a resposta.
     const lidas = retomada ? await ler().catch(() => ({ atuais: [] as FonteIA[], conhecimento: [] as FonteIA[] })) : await ler();
@@ -146,8 +179,9 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     // Composição e orientação estáticas podem vir do conhecimento aprovado.
     // Preço, estoque, frete, agenda e pedido exigem a fonte atual da ferramenta.
     // A resposta do consultor a esta conversa é a exceção: foi dada para ela, há pouco.
+    const mutavel = t.tema === "produto" ? CONTEUDO_COMERCIAL_MUTAVEL : CONTEUDO_DA_FERRAMENTA;
     fontes = [...lidas.atuais.filter(f => fonteVigente(f, t, agora()) && f.origem === "ferramenta"),
-      ...lidas.conhecimento.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento" && (!ferramenta || !CONTEUDO_COMERCIAL_MUTAVEL.test(f.conteudo))),
+      ...lidas.conhecimento.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento" && (!ferramenta || !mutavel.test(f.conteudo))),
       ...deApoio.filter(f => fonteVigente(f, t, agora()) && f.origem === "apoio")];
     if (!fontes.length) return apoio("SEM_FONTE_VIGENTE");
     const identidades = new Set(fontes.map(f => f.id));
