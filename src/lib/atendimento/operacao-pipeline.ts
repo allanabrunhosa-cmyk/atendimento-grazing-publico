@@ -95,6 +95,50 @@ async function registrarMovimento(tx:PoolClient,p:{negocioId:string;de:string|nu
  await tx.query('INSERT INTO atendimento_operacao.negocio_movimento(id,negocio_id,etapa_anterior_id,etapa_id,origem,autor_id,pedido_externo_id,status_pedido) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[randomUUID(),p.negocioId,p.de,p.para,p.origem,p.autorId,p.pedido??null,p.status??null]);
 }
 
+/** Quem tira do quadro o orçamento com a entrega vencida. Fica no movimento e na auditoria. */
+export const IDENTIDADE_PRAZO_QUADRO:IdentidadeOperacao={id:'service:donatella-pipeline-prazo',nome:'Prazo do orçamento',perfilId:'service:donatella-pipeline-prazo',sessaoVersao:1,permissoes:[],tipo:'automacao'};
+export const INTERVALO_PRAZO_QUADRO_MS=10*60*1000;
+/** O dia da entrega é o de São Paulo. */
+const FUSO_QUADRO='America/Sao_Paulo';
+/**
+ * Orçamento cuja entrega já passou: o dia da entrega acabou e o card continua em
+ * Orçamento. No próprio dia da entrega ainda não vence. Se a equipe trouxe o card de
+ * volta para Orçamento depois do prazo, vale o arrastar: ele fica onde está.
+ */
+const ORCAMENTO_VENCIDO=`e.chave='orcamento' AND n.entrega_em IS NOT NULL AND n.entrega_em<(now() AT TIME ZONE '${FUSO_QUADRO}')::date AND NOT EXISTS(SELECT 1 FROM (SELECT m.origem,m.criado_em FROM atendimento_operacao.negocio_movimento m WHERE m.negocio_id=n.id ORDER BY m.criado_em DESC,m.id DESC LIMIT 1) u WHERE u.origem='equipe' AND (u.criado_em AT TIME ZONE '${FUSO_QUADRO}')::date>n.entrega_em)`;
+/** O último movimento do card foi a perda pelo prazo e a nova entrega é hoje ou depois. */
+async function reabrirPorNovaEntregaTx(tx:PoolClient,negocioId:string,entrega:string){
+ return (await tx.query<{ok:boolean}>(`SELECT (SELECT m.autor_id FROM atendimento_operacao.negocio_movimento m WHERE m.negocio_id=$1 ORDER BY m.criado_em DESC,m.id DESC LIMIT 1) IS NOT DISTINCT FROM $2 AND $3::date>=(now() AT TIME ZONE '${FUSO_QUADRO}')::date AS ok`,[negocioId,IDENTIDADE_PRAZO_QUADRO.id,entrega])).rows[0]?.ok===true;
+}
+/**
+ * Leva para Perdido os orçamentos com a entrega vencida. Só banco: não lê o site, não
+ * envia mensagem. Cada card numa transação, com a mesma trava do pedido que o webhook usa.
+ */
+export async function vencerOrcamentosQuadro(repo:RepositorioOperacaoPg):Promise<{perdidos:number;falhas:number}>{
+ const candidatos=await repo.transacao(async tx=>{
+  if((await etapasQuadro(tx)).size!==ETAPAS_QUADRO.length)return [];
+  return (await tx.query<{id:string;pedido_externo_id:string|null}>(`SELECT n.id,n.pedido_externo_id FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id WHERE ${ORCAMENTO_VENCIDO} ORDER BY n.entrega_em,n.id LIMIT 200`)).rows;
+ });
+ const resultado={perdidos:0,falhas:0};
+ for(const c of candidatos){
+  try{
+   const movido=await repo.transacao(async tx=>{
+    // Mesma ordem de travas do webhook: primeiro o pedido, depois a linha.
+    if(c.pedido_externo_id)await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['pipeline:pedido:'+c.pedido_externo_id]);
+    const perdido=(await etapasQuadro(tx)).get('perdido');if(!perdido)return false;
+    const n=(await tx.query<{etapa_id:string;pedido_externo_id:string|null;status_pedido:string|null}>(`SELECT n.etapa_id,n.pedido_externo_id,n.status_pedido FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id WHERE n.id=$1 AND ${ORCAMENTO_VENCIDO} FOR UPDATE OF n`,[c.id])).rows[0];
+    if(!n)return false;
+    const versao=Number((await tx.query<{versao:string}>('UPDATE atendimento_operacao.negocio SET etapa_id=$2,etapa_desde=now(),versao=versao+1,atualizada_em=now() WHERE id=$1 RETURNING versao',[c.id,perdido])).rows[0].versao);
+    await registrarMovimento(tx,{negocioId:c.id,de:n.etapa_id,para:perdido,origem:'site',autorId:IDENTIDADE_PRAZO_QUADRO.id,pedido:n.pedido_externo_id,status:n.status_pedido});
+    await repo.auditar(tx,IDENTIDADE_PRAZO_QUADRO,c.id,'pipeline_prazo_perder',versao);
+    return true;
+   });
+   if(movido)resultado.perdidos++;
+  }catch{resultado.falhas++;}
+ }
+ return resultado;
+}
+
 export type ResultadoPedidoQuadro={estado:'criado'|'movido'|'atualizado'|'sem_mudanca'|'ignorado';codigo?:string;negocioId?:string};
 /**
  * Leva o pedido do site ao quadro, dentro da transação de quem chama.
@@ -130,7 +174,9 @@ export async function sincronizarPedidoQuadroTx(tx:PoolClient,p:{repo:Repositori
   await p.repo.auditar(tx,IDENTIDADE_AUTOMACAO_WOO,id,'pipeline_site_criar',1);
   return {estado:'criado',negocioId:id};
  }
- const mover=card.etapa_id!==destino&&(ligando||card.status_pedido!==pedido.status);
+ // Perdido pelo prazo volta para Orçamento quando a equipe muda a entrega no site para hoje ou depois.
+ const reabrir=!ligando&&chave==='orcamento'&&card.chave==='perdido'&&!!pedido.entregaEm&&pedido.entregaEm!==card.entrega_em&&await reabrirPorNovaEntregaTx(tx,card.id,pedido.entregaEm);
+ const mover=card.etapa_id!==destino&&(ligando||card.status_pedido!==pedido.status||reabrir);
  const novo={etapa_id:mover?destino:card.etapa_id,valor:pedido.valor??card.valor,status_pedido:pedido.status,origem:card.origem??pedido.origem,cliente:pedido.cliente,itens:pedido.itens,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():pedido.criadoEm,entrega_em:pedido.entregaEm??card.entrega_em,pedido_externo_id:pedido.id,contato_id:contatoId,conversa_id:conversaId};
  const atual={etapa_id:card.etapa_id,valor:card.valor,status_pedido:card.status_pedido,origem:card.origem,cliente:card.cliente,itens:card.itens,orcamento_em:card.orcamento_em?card.orcamento_em.toISOString():null,entrega_em:card.entrega_em,pedido_externo_id:card.pedido_externo_id,contato_id:card.contato_id,conversa_id:card.conversa_id};
  if(hashWoo(novo)===hashWoo(atual))return {estado:'sem_mudanca',negocioId:card.id};
@@ -140,7 +186,7 @@ export async function sincronizarPedidoQuadroTx(tx:PoolClient,p:{repo:Repositori
  return {estado:mover?'movido':'atualizado',negocioId:card.id};
 }
 
-export type CardQuadro={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadro;itens:ItemPedidoQuadro[];orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean};
+export type CardQuadro={id:string;etapaId:string;chave:ChaveEtapaQuadro;titulo:string;valor:string|null;pedido:string|null;pedidoUrl:string|null;statusPedido:string|null;origem:string|null;cliente:ClienteQuadro;itens:ItemPedidoQuadro[];orcamentoEm:string|null;entregaEm:string|null;etapaDesde:string;criadaEm:string;versao:number;notas:string;conversaId:string|null;ficticia:boolean;perdidoPorPrazo:boolean};
 export type QuadroPipeline={etapas:{id:string;chave:ChaveEtapaQuadro;titulo:string}[];cards:CardQuadro[];limite:number;mais:boolean;atualizadoEm:string};
 const LIMITE_CARDS=500;
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():typeof v==='string'?new Date(v).toISOString():null;
@@ -156,12 +202,12 @@ export class ServicoPipelineOperacao{
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'pipeline.visualizar');
    const etapas=(await tx.query<{id:string;chave:ChaveEtapaQuadro;titulo:string}>('SELECT id,chave,titulo FROM atendimento_operacao.etapa WHERE chave IS NOT NULL ORDER BY posicao,id')).rows;
-   const r=(await tx.query(`SELECT n.id,n.etapa_id,e.chave,n.titulo,n.valor::text valor,n.pedido_externo_id,n.status_pedido,n.origem,n.cliente,n.itens,n.orcamento_em,n.entrega_em::text entrega_em,n.etapa_desde,n.criada_em,n.versao,n.notas,n.conversa_id,c.nome contato_nome,c.telefone contato_telefone,v.ficticia FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id AND e.chave IS NOT NULL LEFT JOIN atendimento_operacao.contato c ON c.id=n.contato_id LEFT JOIN atendimento_operacao.conversa v ON v.id=n.conversa_id WHERE NOT(e.chave='entregue' AND n.etapa_desde<now()-make_interval(days=>$1)) AND NOT(e.chave='perdido' AND n.etapa_desde<now()-make_interval(days=>$2)) ORDER BY n.etapa_desde DESC,n.id LIMIT $3`,[DIAS_ENTREGUE_NO_QUADRO,DIAS_PERDIDO_NO_QUADRO,LIMITE_CARDS+1])).rows;
+   const r=(await tx.query(`SELECT n.id,n.etapa_id,e.chave,n.titulo,n.valor::text valor,n.pedido_externo_id,n.status_pedido,n.origem,n.cliente,n.itens,n.orcamento_em,n.entrega_em::text entrega_em,n.etapa_desde,n.criada_em,n.versao,n.notas,n.conversa_id,c.nome contato_nome,c.telefone contato_telefone,v.ficticia,CASE WHEN e.chave='perdido' THEN (SELECT m.autor_id FROM atendimento_operacao.negocio_movimento m WHERE m.negocio_id=n.id ORDER BY m.criado_em DESC,m.id DESC LIMIT 1) IS NOT DISTINCT FROM $4 ELSE false END perdido_por_prazo FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id AND e.chave IS NOT NULL LEFT JOIN atendimento_operacao.contato c ON c.id=n.contato_id LEFT JOIN atendimento_operacao.conversa v ON v.id=n.conversa_id WHERE NOT(e.chave='entregue' AND n.etapa_desde<now()-make_interval(days=>$1)) AND NOT(e.chave='perdido' AND n.etapa_desde<now()-make_interval(days=>$2)) ORDER BY n.etapa_desde DESC,n.id LIMIT $3`,[DIAS_ENTREGUE_NO_QUADRO,DIAS_PERDIDO_NO_QUADRO,LIMITE_CARDS+1,IDENTIDADE_PRAZO_QUADRO.id])).rows;
    const cards=r.slice(0,LIMITE_CARDS).map((n):CardQuadro=>{
     const c=objetoOperacao(n.cliente)?n.cliente as ClienteQuadro:null;
     return {id:n.id,etapaId:n.etapa_id,chave:n.chave,titulo:n.titulo,valor:n.valor??null,pedido:n.pedido_externo_id??null,pedidoUrl:this.pedidoUrl(n.pedido_externo_id??null),statusPedido:n.status_pedido??null,origem:n.origem??null,
      cliente:{nome:c?.nome||n.contato_nome||'',telefone:c?.telefone??n.contato_telefone??null,email:c?.email??null,empresa:c?.empresa??null,cnpj:c?.cnpj??null},
-     itens:Array.isArray(n.itens)?n.itens as ItemPedidoQuadro[]:[],orcamentoEm:iso(n.orcamento_em),entregaEm:n.entrega_em??null,etapaDesde:iso(n.etapa_desde)!,criadaEm:iso(n.criada_em)!,versao:Number(n.versao),notas:n.notas??'',conversaId:n.conversa_id??null,ficticia:n.ficticia===true};
+     itens:Array.isArray(n.itens)?n.itens as ItemPedidoQuadro[]:[],orcamentoEm:iso(n.orcamento_em),entregaEm:n.entrega_em??null,etapaDesde:iso(n.etapa_desde)!,criadaEm:iso(n.criada_em)!,versao:Number(n.versao),notas:n.notas??'',conversaId:n.conversa_id??null,ficticia:n.ficticia===true,perdidoPorPrazo:n.perdido_por_prazo===true};
    });
    return {etapas,cards,limite:LIMITE_CARDS,mais:r.length>LIMITE_CARDS,atualizadoEm:new Date().toISOString()};
   });

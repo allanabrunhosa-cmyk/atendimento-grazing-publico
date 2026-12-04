@@ -1,13 +1,14 @@
 // Prova fora do vitest: PostgreSQL local fictício, sem rede externa e sem envio real.
 // Cobre o quadro do pipeline: webhook assinado → card, ligação com o lead da conversa,
 // arrastar pela equipe, o site vencendo no status seguinte, conferência pelo site,
-// leitura do quadro e a falha do quadro sem derrubar o webhook.
+// leitura do quadro, a falha do quadro sem derrubar o webhook e o orçamento que vence
+// pela data de entrega.
 import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
 import {Pool} from 'pg';
 import {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
 import {ServicoAutomacoesWoo,IDENTIDADE_AUTOMACAO_WOO,type ConfiguracaoAutomacoesWoo,type QuadroPedidoWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
-import {ServicoPipelineOperacao,ConferenciaQuadroWoo,sincronizarPedidoQuadroTx,ETAPAS_QUADRO} from '../../src/lib/atendimento/operacao-pipeline';
+import {ServicoPipelineOperacao,ConferenciaQuadroWoo,sincronizarPedidoQuadroTx,ETAPAS_QUADRO,vencerOrcamentosQuadro,IDENTIDADE_PRAZO_QUADRO} from '../../src/lib/atendimento/operacao-pipeline';
 import type {IdentidadeOperacao} from '../../src/lib/atendimento/operacao-tipos';
 
 const endereco=process.env.OPERACAO_BANCO_TESTE??'',url=new URL(endereco);
@@ -181,6 +182,50 @@ try{
  try{r=await quebrado.receber(raw,{'x-wc-webhook-signature':createHmac('sha256',cfg.segredo).update(raw).digest('base64'),'x-wc-webhook-id':'4501','x-wc-webhook-delivery-id':randomUUID(),'x-wc-webhook-topic':'order.created','x-wc-webhook-source':cfg.site});}finally{console.error=erro;}
  ok(r.estado==='preservado'&&noQuadro(r)?.estado==='falhou'&&JSON.parse(registrado).sqlstate==='22012','falha_do_quadro_preserva_webhook');
  ok((await pool.query('SELECT 1 FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND external_id=$2',[empresaId,'45020'])).rowCount===1&&!await cardDoPedido('45020'),'pedido_gravado_sem_card');
+
+ // 12. Orçamento com a entrega vencida vai para Perdido; no dia da entrega, não.
+ const hojeSP=(await pool.query<{d:string}>("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text d")).rows[0].d;
+ const somarDias=(d:string,n:number)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const ontem=somarDias(hojeSP,-1),amanha=somarDias(hojeSP,1);
+ await receber(pedido(45030,'on-hold',{telefone:'(11) 94444-3030',entrega:ontem}));
+ await receber(pedido(45031,'on-hold',{telefone:'(11) 94444-3131',entrega:hojeSP}));
+ await receber(pedido(45032,'on-hold',{telefone:'(11) 94444-3232',entrega:ontem}));
+ await receber(pedido(45033,'on-hold',{telefone:'(11) 94444-3333',entrega:ontem}));
+ ok((await Promise.all(['45030','45031','45032','45033'].map(cardDoPedido))).every(x=>x.chave==='orcamento'),'prazo_webhook_cria_em_orcamento');
+ // A equipe trouxe o 45032 de volta para Orçamento depois do prazo: o arrastar vale.
+ let c32=await cardDoPedido('45032');
+ await quadro.mover(equipe,{id:c32.id,etapaId:etapa('perdido'),versao:c32.versao,idempotencia:randomUUID()});
+ c32=await cardDoPedido('45032');
+ await quadro.mover(equipe,{id:c32.id,etapaId:etapa('orcamento'),versao:c32.versao,idempotencia:randomUUID()});
+ let v=await vencerOrcamentosQuadro(repo);
+ ok(v.falhas===0&&v.perdidos>=2,'prazo_roda_sem_falha');
+ const c30=await cardDoPedido('45030');
+ ok(c30.chave==='perdido','prazo_entrega_vencida_vai_para_perdido');
+ ok((await cardDoPedido('45031')).chave==='orcamento','prazo_no_dia_da_entrega_fica');
+ ok((await cardDoPedido('45032')).chave==='orcamento','prazo_respeita_arrastar_da_equipe');
+ const m30=(await movimentos(c30.id)).at(-1);
+ ok(m30?.origem==='site'&&m30.autor_id===IDENTIDADE_PRAZO_QUADRO.id&&m30.de==='orcamento'&&m30.para==='perdido'&&m30.status_pedido==='on-hold','prazo_registra_movimento');
+ ok((await auditorias(c30.id)).some(a=>a.acao==='pipeline_prazo_perder'&&a.autor_id===IDENTIDADE_PRAZO_QUADRO.id),'prazo_registra_auditoria');
+ const antes=(await movimentos(c30.id)).length;v=await vencerOrcamentosQuadro(repo);
+ ok(v.perdidos===0&&v.falhas===0&&(await movimentos(c30.id)).length===antes,'prazo_nao_repete');
+ q=await quadro.quadro(leitor);
+ ok(q.cards.find(x=>x.pedido==='45030')?.perdidoPorPrazo===true&&q.cards.find(x=>x.pedido==='45004')?.perdidoPorPrazo===false&&q.cards.find(x=>x.pedido==='45031')?.perdidoPorPrazo===false,'quadro_marca_entrega_vencida');
+ // O mesmo pedido chega de novo sem mudar a entrega: continua em Perdido.
+ await receber(pedido(45030,'on-hold',{telefone:'(11) 94444-3030',entrega:ontem,total:'1900.00'}));
+ c=await cardDoPedido('45030');ok(c.chave==='perdido'&&c.valor==='1900.00','prazo_mesmo_pedido_atualiza_e_nao_volta');
+ // A equipe muda a entrega no site para amanhã: volta para Orçamento.
+ await receber(pedido(45030,'on-hold',{telefone:'(11) 94444-3030',entrega:amanha,total:'1900.00'}));
+ c=await cardDoPedido('45030');const volta=(await movimentos(c30.id)).at(-1);
+ ok(c.chave==='orcamento'&&c.entrega_em===amanha&&volta?.de==='perdido'&&volta.para==='orcamento'&&volta.autor_id===IDENTIDADE_AUTOMACAO_WOO.id,'prazo_nova_entrega_reabre');
+ ok((await quadro.quadro(leitor)).cards.find(x=>x.pedido==='45030')?.perdidoPorPrazo===false,'reaberto_perde_a_marca');
+ // Perdido à mão pela equipe não volta com a nova entrega.
+ let c31=await cardDoPedido('45031');
+ await quadro.mover(equipe,{id:c31.id,etapaId:etapa('perdido'),versao:c31.versao,idempotencia:randomUUID()});
+ await receber(pedido(45031,'on-hold',{telefone:'(11) 94444-3131',entrega:amanha}));
+ c31=await cardDoPedido('45031');ok(c31.chave==='perdido'&&c31.entrega_em===amanha,'perdido_pela_equipe_nao_reabre');
+ // Pago depois do prazo: o status novo do site vence.
+ await receber(pedido(45033,'processing',{telefone:'(11) 94444-3333',entrega:ontem}));
+ ok((await cardDoPedido('45033')).chave==='pago','pago_depois_do_prazo_vai_para_pago');
 
  console.log(JSON.stringify({prova:'pipeline-quadro-banco',verificacoes:provas,enviosExternos:0}));
 }finally{await pool.end();}

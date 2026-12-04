@@ -106,6 +106,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
      <dt>Origem</dt><dd>{aberto.origem??'Não informada'}</dd>
      <dt>Data do orçamento</dt><dd>{aberto.orcamentoEm?diaLocal(aberto.orcamentoEm):'Sem orçamento'}</dd>
      <dt>Data de entrega</dt><dd>{aberto.entregaEm?formatarDiaQuadro(aberto.entregaEm):'Não agendada'}</dd>
+     {aberto.perdidoPorPrazo&&<><dt>Perdido</dt><dd>Automático: a entrega passou com o pedido ainda em orçamento. Se a data mudar no site para hoje ou depois, o card volta para Orçamento.</dd></>}
     </dl>
    </div>
    {aberto.itens.length>0&&<section className="quadro-detalhe-itens" aria-label="Produtos do pedido">
@@ -136,6 +137,7 @@ function CardQuadro({card,agora,arrastavel,arrastando,aoArrastar,aoSoltar,abrir}
   <span className="quadro-card-rodape">
    {card.origem&&<span className="chip">{card.origem}</span>}
    {!card.conversaId&&<span className="chip quadro-sem-conversa">Sem conversa</span>}
+   {card.perdidoPorPrazo&&<span className="chip quadro-vencido" title="Foi para Perdido sozinho: a data de entrega passou com o pedido ainda em orçamento">Entrega vencida</span>}
    <span className={'quadro-card-dias'+(parado?' parado':'')} title="Dias nesta coluna">{dias===0?'Hoje':dias===1?'1 dia':`${dias} dias`}</span>
   </span>
  </button>;

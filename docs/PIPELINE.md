@@ -55,6 +55,20 @@ Novo pedido (`pending`) e rascunho não mexem no quadro.
   verificação: a saída é liberar os IPs do servidor no painel do site. Erro do próprio
   site (5xx) ou tempo esgotado segue o intervalo normal (`pipeline_conferencia_falha`).
   O webhook não depende dessa leitura e continua atualizando o quadro.
+- **Orçamento com a entrega vencida.** A cada 10 minutos (a primeira 1,5 minuto
+  depois de subir), o card que continua em Orçamento depois que o dia da entrega
+  acabou (dia de São Paulo) vai para Perdido. No próprio dia da entrega ainda não vence.
+  Só usa o banco, então funciona mesmo com o site recusando a leitura. O movimento fica
+  com origem `site` e autor `service:donatella-pipeline-prazo`, e a auditoria com
+  `pipeline_prazo_perder`. O card mostra "Entrega vencida".
+  - Se a equipe arrastar o card de volta para Orçamento depois do prazo, ele fica lá.
+    A escrita delegada antiga (`POST /pipeline`) não registra movimento, então não
+    conta como arrastar.
+  - Se a equipe mudar a entrega no site para hoje ou depois, com o pedido ainda em
+    orçamento, o card volta para Orçamento. Isso só vale quando o último movimento foi
+    a perda pelo prazo; perdido à mão continua perdido.
+  - Se o pedido for pago depois, o status novo do site vence, como sempre.
+  - Falhas vão para o log (`pipeline_prazo`, `pipeline_prazo_falha`).
 
 Nada disso envia mensagem, liga IA ou mexe no pedido do site.
 
@@ -89,7 +103,7 @@ já foi feita; não repetir.
 
 Em `woocommerce`, na configuração privada da operação:
 
-- `pipelinePedidos: false` desliga o quadro automático (webhook e conferência). Sem
+- `pipelinePedidos: false` desliga o quadro automático (webhook, conferência e prazo da entrega). Sem
   a chave, fica ligado.
 - A conferência usa `url`, `consumerKey` e `consumerSecret`, as mesmas da consulta de
   pedidos. Sem elas, só o webhook atualiza o quadro.
