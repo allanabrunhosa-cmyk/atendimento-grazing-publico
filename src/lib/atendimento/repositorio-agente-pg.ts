@@ -2,6 +2,7 @@ import 'server-only';
 import {MOTIVO_RESPOSTA_REDIGIDA} from './ia-resposta-fundamentada';
 import {clienteInforma,coletaCorporativa,dadosDeOrcamento,estadoVenda,motivoVendaEquipe,pedidoOrcamento,VENDA_LIVRE,type EstadoVenda,type MotivoVendaEquipe} from './encaminhamento-venda';
 import {SKILL_CONSULTORA_VENDAS} from './skill-consultora-vendas';
+import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './passagem-avisada';
 import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
 import { createHash, randomUUID } from 'node:crypto';
@@ -116,20 +117,14 @@ export const hashConfiguracaoAgente = (v:unknown)=>createHash('sha256').update(J
 export const hashTarefaAgente = (t:TarefaIA)=>hashConfiguracaoAgente(t);
 const hashTarefa=hashTarefaAgente;
 const hashId = (s: string) => { const b=createHash('sha256').update(s).digest('hex'); return `${b.slice(0,8)}-${b.slice(8,12)}-4${b.slice(13,16)}-a${b.slice(17,20)}-${b.slice(20,32)}`; };
-/** Mudar ou cancelar pedido já feito: verbo de mudança e, logo depois na mesma
- * frase, pedido, encomenda ou entrega ("trocar o endereço da entrega", "cancelar
- * meu pedido"). Sem esse complemento ("trocar o salame por queijo", "mudou o
- * horário de atendimento?") a pergunta segue o caminho normal. */
-const MUDANCA_PEDIDO_FEITO = /\b(?:troc|mud|alter|corrig|cancel)[a-zà-ú]*\b[^.?!\n]{0,30}?\b(?:pedido|encomenda|entrega)\b/iu;
 /** Intenção de comprar ("como faço um pedido?", "quero encomendar"). Não é
  * consulta a um pedido existente: vai para o catálogo e a qualificação. */
 const NOVO_PEDIDO = /\b(?:fa[zç](?:er|o|endo)?|fa[cç]o)\s+(?:o\s+|um\s+|uma\s+|meu\s+|minha\s+)?(?:pedido|encomenda)\b|\b(?:novo|nova)\s+(?:pedido|encomenda)\b|\bencomend(?:ar|o)\b|\bquero\s+(?:pedir|encomendar)\b/iu;
 /** Ocasião, número de pessoas e preferência: respostas típicas da qualificação. */
 const QUALIFICACAO_PRODUTO = /anivers|casamento|noivado|\bch[aá]\s+de\s+(?:beb[eê]|panela|revela|cozinha)|confraterniza|happy hour|comemora|\bfesta|piquenique|celebra|formatura|batizado|convidad|vegetarian|vegan|sem carne|\bsomos\s+(?:\d{1,3}|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b/iu;
-/** Alergia, reembolso, reclamação ou mudança de pedido já feito: vão para a
- * equipe pelo próprio assunto, com ou sem venda na conversa. */
-const ALERGIA = /alerg|intoler|anafilax/i, RECLAMACAO = /reembol|estorno|desconto|cancelar pedido|reclama/i;
-const excecaoPropria = (pergunta: string) => ALERGIA.test(pergunta) || RECLAMACAO.test(pergunta) || MUDANCA_PEDIDO_FEITO.test(pergunta);
+/** Alergia, reembolso, reclamação, mudança de pedido já feito ou problema no
+ * pedido recebido: vão para a equipe pelo próprio assunto, com ou sem venda na conversa. */
+const excecaoPropria = (pergunta: string) => ALERGIA.test(pergunta) || RECLAMACAO.test(pergunta) || MUDANCA_PEDIDO_FEITO.test(pergunta) || PROBLEMA_NO_PEDIDO.test(pergunta);
 export function temaPergunta(pergunta: string): TemaIA {
  if (ALERGIA.test(pergunta)) return 'alergia';
  if (excecaoPropria(pergunta)) return 'excecao';
@@ -246,7 +241,7 @@ export class RepositorioAgentePg implements RepositorioIA {
   if(t.empresaId!==this.empresaId)return null;
   return this.tx(async tx=>{const r=await tx.query<{contato_id:string;estado:string;versao:string;modo:string}>(`SELECT c.contato_id,c.estado,c.versao,f.conteudo->>'modo' modo FROM atendimento_operacao.conversa c JOIN atendimento_operacao.agente_tarefa a ON a.conversa_id=c.id JOIN atendimento_operacao.configuracao f ON f.chave='agente' AND f.versao=a.configuracao_versao WHERE c.id=$1 AND a.id=$2 AND a.empresa_id=$3`,[t.conversaId,t.id,this.empresaId]);const c=r.rows[0];return c?{empresaId:this.empresaId,conversaId:t.conversaId,clienteId:c.contato_id,versao:Number(c.versao),estado:c.estado==='ia'?'ia':c.estado==='encerrada'?'encerrada':'humano',modo:c.modo==='automatico'?'automatico':'rascunho'}:null;});
  }
- async proxima():Promise<TarefaIA|null> {return this.tx(async tx=>{const r=await tx.query<{tarefa:TarefaIA}>(`SELECT a.tarefa FROM atendimento_operacao.agente_tarefa a CROSS JOIN atendimento_operacao.configuracao f WHERE a.empresa_id=$1 AND f.chave='agente' AND (a.decisao IS NULL OR a.decisao->>'estado'='apoio_pendente' AND a.atualizada_em<now()-interval '30 seconds' OR a.decisao->>'estado'='rascunho' AND a.automatico_preparado AND a.emitida_em IS NULL AND f.conteudo->>'modo'='automatico' AND f.conteudo->>'autoridadeAutomatica'='true') AND (a.lease_ate IS NULL OR a.lease_ate<=now()) ORDER BY a.criada_em,a.id LIMIT 1`,[this.empresaId]);return r.rows[0]?.tarefa??null;});}
+ async proxima():Promise<TarefaIA|null> {return this.tx(async tx=>{const r=await tx.query<{tarefa:TarefaIA}>(`SELECT a.tarefa FROM atendimento_operacao.agente_tarefa a CROSS JOIN atendimento_operacao.configuracao f WHERE a.empresa_id=$1 AND f.chave='agente' AND (a.decisao IS NULL OR a.decisao->>'estado'='apoio_pendente' AND a.atualizada_em<now()-interval '30 seconds' OR a.decisao->>'estado' IN ('rascunho','aguardando_apoio') AND a.automatico_preparado AND a.emitida_em IS NULL AND f.conteudo->>'modo'='automatico' AND f.conteudo->>'autoridadeAutomatica'='true') AND (a.lease_ate IS NULL OR a.lease_ate<=now()) ORDER BY a.criada_em,a.id LIMIT 1`,[this.empresaId]);return r.rows[0]?.tarefa??null;});}
  async reservar(t:TarefaIA,agora:number,leaseMs:number) {
   if(!contextoAtualIA(t,await this.contexto(t)))return null;
   return this.tx(async tx=>{
@@ -289,7 +284,7 @@ export class RepositorioAgentePg implements RepositorioIA {
    const estilizado=comporTextoAgente([final.texto],cfg.tom??TOM_AGENTE_PADRAO);
    final=estilizado.length<=4096?{...final,texto:estilizado}:{estado:'invalidado',motivo:'AGENTE_ESTILO_LIMITE_EXCEDIDO',fontes:final.fontes,enviosReais:false};
   }
-  await tx.query(`UPDATE atendimento_operacao.agente_tarefa SET decisao=$2::jsonb,automatico_preparado=($2::jsonb->>'estado'='rascunho' AND EXISTS(SELECT 1 FROM atendimento_operacao.configuracao WHERE chave='agente' AND conteudo->>'modo'='automatico' AND conteudo->>'autoridadeAutomatica'='true')),lease=NULL,lease_ate=NULL,atualizada_em=now() WHERE id=$1`,[t.id,JSON.stringify(final)]);return final;
+  await tx.query(`UPDATE atendimento_operacao.agente_tarefa SET decisao=$2::jsonb,automatico_preparado=(($2::jsonb->>'estado'='rascunho' OR $2::jsonb->>'estado'='aguardando_apoio' AND $2::jsonb->>'texto' IS NOT NULL) AND EXISTS(SELECT 1 FROM atendimento_operacao.configuracao WHERE chave='agente' AND conteudo->>'modo'='automatico' AND conteudo->>'autoridadeAutomatica'='true')),lease=NULL,lease_ate=NULL,atualizada_em=now() WHERE id=$1`,[t.id,JSON.stringify(final)]);return final;
  });}
  async invalidarObsoleta(t:TarefaIA) {return this.tx(async tx=>{const cfg=await travarConfiguracaoTx(tx);const r=await tx.query(`UPDATE atendimento_operacao.agente_tarefa a SET decisao_invalidada=coalesce(a.decisao_invalidada,a.decisao),decisao='{"estado":"invalidado","motivo":"CONTEXTO_OU_CONFIGURACAO_INVALIDO","fontes":[],"enviosReais":false}'::jsonb,lease=NULL,lease_ate=NULL,atualizada_em=now() FROM atendimento_operacao.conversa c WHERE a.id=$1 AND a.empresa_id=$2 AND c.id=a.conversa_id AND (c.estado<>'ia' OR c.versao<>a.versao_conversa OR a.configuracao_versao<>$3) AND (a.decisao IS NULL OR a.decisao->>'estado'='apoio_pendente' OR a.decisao->>'estado'='rascunho' AND a.intencao_id IS NULL)`,[t.id,this.empresaId,cfg.versao]);return r.rowCount===1;});}
  async reservarMidia(t:TarefaIA,custoCentavos:number) {return this.tx(async tx=>{

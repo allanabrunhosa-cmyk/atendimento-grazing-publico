@@ -76,8 +76,9 @@ describe('redação com o provedor nativo e fontes controladas',()=>{
   vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({fontes:[{...fonte,tema:'produto',conteudo:'A caixa contém cartão. Preço antigo: R$ 10,00.'}]});
   expect(await orquestrarIA({...tarefa,tema:'produto'},limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'SEM_FONTE_VIGENTE'});expect(a.transporte).not.toHaveBeenCalled();
  });
- it.each(['preco','estoque','frete','agenda','pedido'] as const)('não usa conhecimento antigo para %s',async tema=>{
-  vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({fontes:[{...fonte,tema}]});
+ // O conhecimento entra nesses assuntos (cidades, sinal, horários), mas preço e estoque antigos não.
+ it.each(['preco','estoque','frete','agenda','pedido'] as const)('não usa preço antigo do conhecimento para %s',async tema=>{
+  vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({fontes:[{...fonte,tema,conteudo:'O cartão pode conter uma mensagem. Preço antigo: R$ 10,00.'}]});
   expect(await orquestrarIA({...tarefa,tema},limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'SEM_FONTE_VIGENTE'});expect(a.transporte).not.toHaveBeenCalled();
  });
  it('recusa referência inexistente e texto sem contrato, sem nova chamada',async()=>{

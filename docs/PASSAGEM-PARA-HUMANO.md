@@ -46,15 +46,51 @@ A Donatella continua respondendo o cliente enquanto o chamado espera um humano. 
 
 Com as dúvidas ao consultor ligadas (`docs/DUVIDAS-CONSULTOR.md`), o chamado só abre quando o consultor não responde no prazo, pede `equipe`, não pode ser avisado ou a retomada não consegue responder. Os casos marcados para ir direto à equipe continuam abrindo o chamado na hora.
 
+## Aviso ao cliente nos casos de pedido — 04/12/2026
+
+Antes, toda passagem era silenciosa: o cliente não recebia nada. Agora, nos casos de pedido, a Donatella responde antes de chamar a equipe.
+
+Casos cobertos (`src/lib/atendimento/passagem-avisada.ts`):
+- cancelamento ou mudança de pedido já feito;
+- reclamação, reembolso e estorno;
+- problema no pedido recebido: item que faltou ou não veio, produto errado, trocado, estragado, quebrado ou aberto.
+
+Como fica a resposta:
+- A Donatella lê o Conhecimento e explica a regra em até três frases, sem prometer cancelamento, estorno, reenvio, troca ou vale-compra.
+- O servidor acrescenta o aviso fixo: "Vou acionar o setor responsável, nosso time de suporte, que continua o seu atendimento por aqui."
+- Vai só o aviso quando:
+  - não há regra;
+  - nenhuma skill de exceções consulta o Conhecimento;
+  - o modelo falha ou pede apoio;
+  - o texto traz fato sem fonte.
+
+Como sai:
+- O chamado abre como antes, para o Suporte (tema `excecao`).
+- O aviso só sai depois que o caso abre. Se o caso falhar, o aviso fica guardado na pendência e sai na nova tentativa.
+- A conversa vai para a fila `apoio` antes do envio.
+- O envio usa a mesma fila das respostas, com `automatico_preparado` para retomar se o processo cair. Depois do aviso não há follow-up da Donatella.
+
+Ficam como antes, sem aviso:
+- alergia;
+- desconto;
+- pedido de atendente;
+- venda que já está com a equipe (corporativo, orçamento, dificuldade no site);
+- mídia sem transcrição confiável.
+
+Para a regra entrar na resposta, uma skill precisa ter "exceções" em "Entra quando o cliente fala de" e "Conhecimento aprovado" em "Pode consultar". Sem isso, vai só o aviso.
+
+Na mesma mudança, perguntas de entrega, agenda, pedido, preço e estoque passam a ler o Conhecimento junto da ferramenta. O que cita preço, valor, estoque, disponibilidade, frete ou prazo continua de fora; produto segue a regra anterior, que também exclui entrega. Também aqui a skill do assunto precisa ter "Conhecimento aprovado".
+
 ## Validação
 
 - Testes de unidade: roteamento, etapas dos avisos, variáveis do template, configuração e telefones.
-- Prova PostgreSQL isolada `testes/atendimento/chamado-humano-banco.ts`: 71 verificações, sem chamada ao modelo nem à rede. Cobre:
+- Prova PostgreSQL isolada `testes/atendimento/chamado-humano-banco.ts`: 84 verificações, sem chamada ao modelo nem à rede. Cobre:
   - chamado Comercial com aviso, novo aviso e escalada;
   - chamado Suporte assumido antes do envio;
   - resposta do plantão sem virar tarefa;
   - celular de plantão que já era contato;
   - template retirado;
+  - cancelamento com aviso ao cliente, uma vez só, e conversa na fila da equipe (04/12);
   - encerramento e Donatella desligada.
 - `agente-fluxo-preparado-banco.ts` continua passando.
 - Painel fictício conferido no navegador: faixa, abrir conversa, assumir e configuração.

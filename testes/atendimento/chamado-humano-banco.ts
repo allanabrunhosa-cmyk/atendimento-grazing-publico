@@ -4,6 +4,7 @@ import {Pool} from 'pg';
 import {RepositorioOperacaoPg,materializarEventoOperacao,type RepositorioEntradaPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
 import {ServicoAgenteOperacional,IDENTIDADE_AGENTE,type ConfiguracaoPrivadaAgente} from '../../src/lib/atendimento/operacao-agente';
 import {programarMensagemAgenteTx} from '../../src/lib/atendimento/repositorio-agente-pg';
+import {AVISO_PASSAGEM} from '../../src/lib/atendimento/passagem-avisada';
 import {prepararDonatellaPainel} from '../../src/lib/atendimento/preparacao-donatella';
 import {WorkerOperacao,type IntencaoOperacao,type ConfiguracaoTransporteOperacao} from '../../src/lib/atendimento/operacao-envio';
 import type {AcaoOperacao,IdentidadeOperacao} from '../../src/lib/atendimento/operacao-tipos';
@@ -107,12 +108,27 @@ try{
  igual((await agente.processarProxima()).estado,'sem_pendencias');igual(Number((await pool.query('SELECT count(*)::int total FROM atendimento_operacao.chamado_aviso a JOIN atendimento_operacao.chamado_humano h ON h.id=a.chamado_id WHERE h.conversa_id=$1',[terceiro.conversaId])).rows[0].total),0);
  ok((await agente.chamados(ana)).pendencias.includes('O template escolhido não está aprovado na biblioteca.'));
 
- // 6. Encerrar a conversa fecha o chamado como encerrado; Donatella desligada não processa chamados.
+ // 6. Caso de pedido: cancelamento. Sem regra que a Donatella possa ler (nenhuma skill de exceções
+ // consulta o conhecimento), vai só o aviso, sem chamar o modelo. O chamado abre para o Suporte,
+ // a conversa vai para a fila da equipe e o aviso entra como mensagem da Donatella, uma vez só.
+ const cancelamento=await receber('Quero cancelar meu pedido de sábado');
+ igual((await agente.processarProxima()).estado,'aguardando_apoio');
+ const c4=await chamado(cancelamento.conversaId);igual(c4.equipe,'suporte');igual(c4.motivo,'REVISAO_HUMANA_OBRIGATORIA');
+ const tarefaAviso=(await pool.query('SELECT decisao,intencao_id,automatico_preparado,emitida_em FROM atendimento_operacao.agente_tarefa WHERE conversa_id=$1',[cancelamento.conversaId])).rows[0];
+ igual(tarefaAviso.decisao.estado,'aguardando_apoio');igual(tarefaAviso.decisao.texto,AVISO_PASSAGEM);igual(tarefaAviso.automatico_preparado,true);ok(tarefaAviso.intencao_id);ok(tarefaAviso.emitida_em);
+ igual((await pool.query("SELECT autor,conteudo,tipo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND autor='ia'",[cancelamento.conversaId])).rows,[{autor:'ia',conteudo:AVISO_PASSAGEM,tipo:'text'}]);
+ igual((await intencao(tarefaAviso.intencao_id)).conversa_id,cancelamento.conversaId);
+ igual((await pool.query('SELECT fila FROM atendimento_operacao.conversa WHERE id=$1',[cancelamento.conversaId])).rows[0].fila,'apoio');
+ // Já enviado: a tarefa não volta para a fila de envio nem gera outra mensagem.
+ igual((await agente.processarProxima()).estado,'sem_pendencias');
+ igual(Number((await pool.query("SELECT count(*)::int total FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND autor='ia'",[cancelamento.conversaId])).rows[0].total),1);
+
+ // 7. Encerrar a conversa fecha o chamado como encerrado; Donatella desligada não processa chamados.
  await repo.agir(ana,venda.conversaId,{acao:'encerrar',versao:await versaoConversa(venda.conversaId),idempotencia:randomUUID()});
  igual((await agente.chamadosAbertos(ana)).chamados.some(c=>c.conversaId===venda.conversaId),false);
  await agente.processarProxima();igual((await chamado(venda.conversaId)).estado,'encerrado');
  await agente.controlar(ana,{acao:'pausar',versao:(await atual()).versao,idempotencia:randomUUID()});agente=new ServicoAgenteOperacional({operacao:repo,configuracao:privada,carregarMidia:async()=>null,transporteModelo});
  igual(await agente.processarProxima(),{estado:'desligado'});
  igual(chamadasModelo,0);igual(chamadasExternas,0);
- console.log(JSON.stringify({ensaio:'chamado-humano',assercoes,avisosSimulados:enviados.length,chamadasModelo,chamadasExternas,dados:'ficticios',fluxo:'caso_chamado_aviso_reaviso_escalada_assumir_interno'}));
+ console.log(JSON.stringify({ensaio:'chamado-humano',assercoes,avisosSimulados:enviados.length,chamadasModelo,chamadasExternas,dados:'ficticios',fluxo:'caso_chamado_aviso_reaviso_escalada_assumir_interno_cancelamento_avisado'}));
 }finally{await pool.end();}
