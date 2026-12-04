@@ -7,7 +7,7 @@ import { criarRepositorioDuvidasPg } from './repositorio-duvidas-pg';
 import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA } from './ia-orquestrador';
 import { criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
-import { RepositorioAgentePg, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
+import { RepositorioAgentePg, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,validarRegrasGrazingAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
 import { criarFerramentasWoo, criarLeituraFerramentas, criarVozDireta, type CredenciaisVoz, type CredenciaisWoo } from './operacao-ferramentas';
 import type { RepositorioOperacaoPg } from './operacao-repositorio-pg';
 import type { IdentidadeOperacao,AcaoOperacao } from './operacao-tipos';
@@ -22,6 +22,7 @@ import {estadoPainel,controlarAgente,testarAgente,reconciliarAgente,type PedidoR
 import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidadeDelegada,listarDuvidasAbertasTx,observarDuvidasTx,processarDuvidas,registrarDuvidaTx,retomadaSemRespostaTx,validarEntradaDuvidas,validarEnvioDuvidaTx,variaveisPerguntaDuvida,VALIDADE_CONHECIMENTO_CONSULTOR_MS,type EntradaDuvidas} from './operacao-duvida-consultor';
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
+import {REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import type {ServicoComercialOperacao} from './operacao-comercial';
 
 export type ConfiguracaoPrivadaAgente = {
@@ -208,6 +209,33 @@ export class ServicoAgenteOperacional {
     const s=await tx.query<{versao:string}>("INSERT INTO atendimento_operacao.configuracao(chave,conteudo) VALUES('agente_prompt',$1::jsonb) ON CONFLICT(chave) DO UPDATE SET conteudo=excluded.conteudo,versao=atendimento_operacao.configuracao.versao+1,atualizada_em=now() RETURNING versao",[JSON.stringify(conteudo)]);
     const agente=await tx.query<{versao:string}>("UPDATE atendimento_operacao.configuracao SET versao=versao+1,atualizada_em=now() WHERE chave='agente' RETURNING versao");
     const invalidadas=await invalidarConfiguracaoAgenteTx(tx,this.d.configuracao.empresaId);await this.d.operacao.auditar(tx,i,'agente_prompt','configurar_agente_prompt',Number(s.rows[0].versao));
+    return {versao:Number(s.rows[0].versao),versaoAgente:Number(agente.rows[0].versao),...invalidadas};
+   });
+  });
+ }
+ /** Regras da Grazing: vetos que valem por cima de tudo. Ver exige
+  * ia.visualizar; mudar exige ia.editar, cria versão, fica na auditoria e
+  * descarta respostas pendentes preparadas com a versão anterior. Sem versão
+  * salva, vale a lista padrão. */
+ async regrasGrazing(i:IdentidadeOperacao){
+  return this.d.operacao.transacao(async tx=>{
+   await this.d.operacao.exigir(tx,i,'ia.visualizar');
+   const r=(await tx.query<{conteudo:RegrasGrazingAgente;versao:string}>("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente_regras'")).rows[0];
+   const salvo=typeof r?.conteudo?.texto==='string';
+   return {texto:salvo?r.conteudo.texto:REGRAS_GRAZING_PADRAO.texto,versao:Number(r?.versao??0),padrao:!salvo};
+  });
+ }
+ async configurarRegrasGrazing(i:IdentidadeOperacao,p:{texto:string;versao:number;idempotencia:string}){
+  if(!Number.isSafeInteger(p.versao)||p.versao<0)throw Error('OPERACAO_VERSAO_INVALIDA');
+  const conteudo:RegrasGrazingAgente={texto:typeof p.texto==='string'?p.texto.trim():p.texto};validarRegrasGrazingAgente(conteudo);
+  return this.d.operacao.transacao(async tx=>{
+   await this.d.operacao.exigir(tx,i,'ia.editar');
+   return this.d.operacao.comando(tx,i,p.idempotencia,p,async()=>{
+    const global=await tx.query<{versao:string}>("SELECT versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR UPDATE");if(!global.rows[0])throw Error('AGENTE_CONFIGURACAO_AUSENTE');
+    const atual=await tx.query<{versao:string}>("SELECT versao FROM atendimento_operacao.configuracao WHERE chave='agente_regras' FOR UPDATE");if(Number(atual.rows[0]?.versao??0)!==p.versao)throw Error('OPERACAO_CONFLITO');
+    const s=await tx.query<{versao:string}>("INSERT INTO atendimento_operacao.configuracao(chave,conteudo) VALUES('agente_regras',$1::jsonb) ON CONFLICT(chave) DO UPDATE SET conteudo=excluded.conteudo,versao=atendimento_operacao.configuracao.versao+1,atualizada_em=now() RETURNING versao",[JSON.stringify(conteudo)]);
+    const agente=await tx.query<{versao:string}>("UPDATE atendimento_operacao.configuracao SET versao=versao+1,atualizada_em=now() WHERE chave='agente' RETURNING versao");
+    const invalidadas=await invalidarConfiguracaoAgenteTx(tx,this.d.configuracao.empresaId);await this.d.operacao.auditar(tx,i,'agente_regras','configurar_agente_regras',Number(s.rows[0].versao));
     return {versao:Number(s.rows[0].versao),versaoAgente:Number(agente.rows[0].versao),...invalidadas};
    });
   });
@@ -473,7 +501,7 @@ export class ServicoAgenteOperacional {
   const leitura=this.ferramentas();
   try {
    const tarefa=t;
-   const provedor=criarProvedorEvidenciasDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,respostaRedigida:true,estilo:perfilEstiloAgente(cfg.tom,cfg.skills,tarefa.tema),promptCentral:cfg.prompt.texto,...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
+   const provedor=criarProvedorEvidenciasDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,respostaRedigida:true,estilo:perfilEstiloAgente(cfg.tom,cfg.skills,tarefa.tema),promptCentral:cfg.prompt.texto,regras:cfg.regras.texto,...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
    const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{repositorio:this.repositorio,respostaRedigida:true,cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),

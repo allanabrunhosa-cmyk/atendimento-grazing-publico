@@ -31,6 +31,8 @@ export const FERRAMENTAS_SKILL=[
  {id:'solicitar_apoio',rotulo:'Chamar a equipe'},
 ] as const;
 
+/** Quantas regras numeradas o texto tem, para o resumo do cartão. */
+export const contarRegras=(texto:string)=>(texto.match(/^\s*\d+[.)]\s/gm)??[]).length;
 export const rotuloTema=(id:string)=>TEMAS_SKILL.find(t=>t.id===id)?.rotulo??id;
 export const rotuloFerramenta=(id:string)=>FERRAMENTAS_SKILL.find(f=>f.id===id)?.rotulo??id;
 

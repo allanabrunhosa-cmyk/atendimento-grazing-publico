@@ -10,7 +10,8 @@ import { escolherCatalogo, fonteSiteOficial, fontesProdutosComerciais, podeSuger
 import type { ProdutoHubLeitura } from '../../../src/lib/atendimento/operacao-hub-produtos';
 import type { ProdutoComercial } from '../../../src/lib/atendimento/comercial-tipos';
 import { SKILL_CONSULTORA_VENDAS } from '../../../src/lib/atendimento/skill-consultora-vendas';
-import { SKILLS_AGENTE_PADRAO, TOM_AGENTE_PADRAO, PROMPT_CENTRAL_PADRAO, validarPromptCentralAgente, skillPermiteAgente, classificarNaConversa, temaPergunta, validarConfiguracaoAgente, validarSkillsAgente, validarTomAgente, type ConfiguracaoAgente, type ConfiguracaoSkillsAgente, type FerramentaSkillAgente, type TomAgente } from '../../../src/lib/atendimento/repositorio-agente-pg';
+import { REGRAS_GRAZING_PADRAO } from '../../../src/lib/atendimento/regras-grazing';
+import { SKILLS_AGENTE_PADRAO, TOM_AGENTE_PADRAO, PROMPT_CENTRAL_PADRAO, validarPromptCentralAgente, validarRegrasGrazingAgente, skillPermiteAgente, classificarNaConversa, temaPergunta, validarConfiguracaoAgente, validarSkillsAgente, validarTomAgente, type ConfiguracaoAgente, type ConfiguracaoSkillsAgente, type FerramentaSkillAgente, type TomAgente } from '../../../src/lib/atendimento/repositorio-agente-pg';
 import { validarConfiguracaoFollowup, type ConfiguracaoFollowup } from '../../../src/lib/atendimento/operacao-followup';
 import { statusErroOperacao } from '../../../src/lib/atendimento/operacao-status-erro';
 import { ETAPAS_QUADRO, type ChaveEtapaQuadro } from '../../../src/lib/atendimento/operacao-pipeline';
@@ -118,6 +119,8 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   validarConfiguracaoAgente(configuracaoAgente);
   let skills: ConfiguracaoSkillsAgente = structuredClone(SKILLS_AGENTE_PADRAO), tom: TomAgente = structuredClone(TOM_AGENTE_PADRAO), followup: ConfiguracaoFollowup = { habilitado: false, minutos: 60, texto: '' }, entrega = { texto: '', aprovada: false }, prompt = structuredClone(PROMPT_CENTRAL_PADRAO);
   let versaoAgente = 1, versaoSkills = 1, versaoTom = 1, versaoFollowup = 1, versaoEntrega = 1, versaoPrompt = 0;
+  // Regras da Grazing: sem versão salva, vale a lista padrão, como no servidor.
+  let regras = structuredClone(REGRAS_GRAZING_PADRAO), versaoRegras = 0;
   // Passagem para humano: telefones e template fictícios; os chamados abertos acompanham o estado das conversas.
   let chamadosCfg: ConfiguracaoChamados = { habilitado: false, modeloNome: '', telefones: { comercial: '', suporte: '', gestor: '' } }, versaoChamados = 0;
   const modelosChamado = [{ nome: 'chamado_donatella', categoria: 'UTILITY', variaveis: 3 }, { nome: 'ola', categoria: 'MARKETING', variaveis: 2 }].filter(m => m.variaveis === 0 || m.variaveis === 3);
@@ -267,6 +270,8 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     async configurarFollowup(_i: IdentidadeOperacao, p: { conteudo: ConfiguracaoFollowup; versao: number }) { conferir(versaoFollowup, p.versao); validarConfiguracaoFollowup(p.conteudo); followup = { ...p.conteudo }; return { versao: ++versaoFollowup }; },
     async entrega() { return { versao: versaoEntrega, texto: entrega.texto, aprovada: entrega.aprovada }; },
     async promptCentral() { return { texto: prompt.texto, versao: versaoPrompt }; },
+    async regrasGrazing() { return { texto: regras.texto, versao: versaoRegras, padrao: versaoRegras === 0 }; },
+    async configurarRegrasGrazing(_i: IdentidadeOperacao, p: { texto: string; versao: number }) { const novo = { texto: typeof p.texto === 'string' ? p.texto.trim() : p.texto }; validarRegrasGrazingAgente(novo); conferir(versaoRegras, p.versao); regras = novo; return { versao: ++versaoRegras }; },
     async configurarPromptCentral(_i: IdentidadeOperacao, p: { texto: string; versao: number }) { const novo = { texto: typeof p.texto === 'string' ? p.texto.trim() : p.texto }; validarPromptCentralAgente(novo); conferir(versaoPrompt, p.versao); prompt = novo; return { versao: ++versaoPrompt }; },
     async chamados() {
       const pendencias = [...(!chamadosCfg.modeloNome ? ['Escolha o template do aviso.'] : []), ...(!chamadosCfg.telefones.comercial ? ['Informe o celular do plantão Comercial.'] : []), ...(!chamadosCfg.telefones.suporte ? ['Informe o celular do plantão Suporte.'] : [])];

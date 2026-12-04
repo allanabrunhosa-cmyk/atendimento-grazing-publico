@@ -3,14 +3,15 @@ import {ArrowLeft,Lock,Plus,RotateCcw,X} from 'lucide-react';
 import {BotaoRemoverItem} from '../../src/components/remover-item';
 import {Dialog,DialogClose,DialogContent,DialogDescription,DialogTitle} from '../../src/components/ui/dialog';
 import {SKILL_CONSULTORA_VENDAS} from '../../src/lib/atendimento/skill-consultora-vendas';
-import {limparTextoOperacao,type ClienteOperacao,type PromptCentralOperacao,type SessaoOperacao,type SkillOperacao,type SkillsOperacao,type TomOperacao} from './operacao-api';
+import {limparTextoOperacao,type ClienteOperacao,type PromptCentralOperacao,type RegrasGrazingOperacao,type SessaoOperacao,type SkillOperacao,type SkillsOperacao,type TomOperacao} from './operacao-api';
 import PromptCentralDonatella from './PromptCentral';
+import RegrasGrazingDonatella from './RegrasGrazing';
 import CondicoesEntregaDonatella from './CondicoesEntrega';
 import DuvidasConsultor from './DuvidasConsultor';
 import PassagemHumano from './PassagemHumano';
 import {TomDonatella} from './TomDonatella';
 import type {ResumoDonatella} from './AreaDonatella';
-import {FERRAMENTAS_SKILL,TEMAS_SKILL,etiquetaSkill,preferidoPelaSkill,resumoSkill,rotuloFerramenta,rotuloTema,situacaoConhecimento,skillDeEscalacao,versaoAtual} from './area-donatella-dados';
+import {FERRAMENTAS_SKILL,TEMAS_SKILL,contarRegras,etiquetaSkill,preferidoPelaSkill,resumoSkill,rotuloFerramenta,rotuloTema,situacaoConhecimento,skillDeEscalacao,versaoAtual} from './area-donatella-dados';
 
 type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;resumo:ResumoDonatella;recarregar:()=>void;detalhe:string|null;abrirDetalhe:(d:string|null)=>void;temAlteracoes:(exceto:string[])=>boolean;verConhecimento:()=>void};
 type Conteudo=SkillsOperacao['conteudo'];
@@ -19,7 +20,7 @@ const iguais=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const linha=(s:string,max:number)=>limparTextoOperacao(s,max).replace(/[\r\n\t]/g,'');
 const NOME_FORMALIDADE={informal:'Informal',equilibrada:'Equilibrada',formal:'Formal'};
 /** Cartões de outras áreas que abrem aqui dentro, com o próprio salvar. */
-const DETALHES_EMBUTIDOS=['persona','tom','perguntar','equipe'];
+const DETALHES_EMBUTIDOS=['regras-grazing','persona','tom','perguntar','equipe'];
 
 export default function SkillsArea(p:Props){
  const {cliente,sessao,falhar,avisar,alteracoes,resumo,recarregar,detalhe,abrirDetalhe,temAlteracoes,verConhecimento}=p;
@@ -27,10 +28,11 @@ export default function SkillsArea(p:Props){
  const verSkills=pode('skills.visualizar'),verIA=pode('ia.visualizar'),verTom=pode('tom.visualizar');
  const podeAdicionar=pode('skills.adicionar'),podeEditar=pode('skills.editar'),podeExcluir=pode('skills.excluir');
  const [base,setBase]=useState<SkillsOperacao|null>(null),[draft,setDraft]=useState<Conteudo|null>(null),[ocupado,setOcupado]=useState(false),[remover,setRemover]=useState<string|null>(null),[sair,setSair]=useState<string|null|undefined>(undefined);
- const [prompt,setPrompt]=useState<PromptCentralOperacao|null>(null),[tom,setTom]=useState<TomOperacao|null>(null);
+ const [prompt,setPrompt]=useState<PromptCentralOperacao|null>(null),[tom,setTom]=useState<TomOperacao|null>(null),[regras,setRegras]=useState<RegrasGrazingOperacao|null>(null);
  const carregarSkills=useCallback(async()=>{if(!verSkills)return;setOcupado(true);try{const a=await cliente.skills();setBase(a);setDraft(a.conteudo);}catch(e){falhar(e);}finally{setOcupado(false);}},[cliente,falhar,verSkills]);
  const carregarResumos=useCallback(async()=>{
   if(verIA)void cliente.promptCentral().then(setPrompt).catch(()=>undefined);
+  if(verIA)void cliente.regrasGrazing().then(setRegras).catch(()=>undefined);
   if(verTom)void cliente.tom().then(setTom).catch(()=>undefined);
  },[cliente,verIA,verTom]);
  useEffect(()=>{let vivo=true;queueMicrotask(()=>{if(!vivo)return;void carregarSkills();void carregarResumos();});return()=>{vivo=false;};},[carregarSkills,carregarResumos]);
@@ -63,6 +65,7 @@ export default function SkillsArea(p:Props){
   const voltar=<button type="button" className="btn donatella-voltar" onClick={()=>ir(null)}><ArrowLeft size={16} aria-hidden="true"/>Skills</button>;
   let corpo:ReactNode=null;
   if(skill)corpo=<DetalheSkill skill={skill} salva={base?.conteudo.skills.find(b=>b.id===skill.id)} voltar={voltar} editavel={editavel(skill)&&!ocupado} removivel={removivel(skill)} mudar={f=>mudar(skill.id,f)} remover={()=>setRemover(skill.id)} resumo={resumo} verConhecimento={verConhecimento} entrega={skill.ferramentas.includes('delivery_conditions')&&verIA?<CondicoesEntregaDonatella {...comuns}/>:null}/>;
+  else if(detalhe==='regras-grazing'&&verIA)corpo=<Embutido voltar={voltar} titulo="Regras da Grazing" etiqueta="Regra fixa" tom="regra"><RegrasGrazingDonatella {...comuns}/></Embutido>;
   else if(detalhe==='persona'&&verIA)corpo=<Embutido voltar={voltar} titulo="Quem é a Donatella" etiqueta="Persona" tom="persona"><PromptCentralDonatella {...comuns}/></Embutido>;
   else if(detalhe==='tom'&&verTom)corpo=<Embutido voltar={voltar} titulo="Tom de voz" etiqueta="Persona" tom="persona"><TomDonatella {...comuns}/></Embutido>;
   else if(detalhe==='perguntar'&&verIA)corpo=<Embutido voltar={voltar} titulo="Perguntar a você primeiro" etiqueta="Escalação" tom="escalacao"><DuvidasConsultor {...comuns} bloqueado={false}/></Embutido>;
@@ -85,6 +88,7 @@ export default function SkillsArea(p:Props){
    {verIA&&<Cartao tom="persona" etiqueta="Persona" titulo="Quem é a Donatella" descricao="Identidade, jeito de atender e de vender." meta={prompt?prompt.texto.trim()?`Prompt central · ${prompt.texto.length.toLocaleString('pt-BR')} caracteres · versão ${prompt.versao}`:'Prompt central ainda vazio':'Conferindo…'} estado="Sempre ativa" abrir={()=>ir('persona')}/>}
    {verTom&&<Cartao tom="persona" etiqueta="Persona" titulo="Tom de voz" descricao="Formalidade, emojis e as palavras certas e proibidas." meta={tom?`${NOME_FORMALIDADE[tom.conteudo.formalidade]} · ${tom.conteudo.emojis==='nenhum'?'sem emojis':'emojis moderados'} · ${tom.conteudo.termosPreferidos.length+tom.conteudo.termosProibidos.length} termos`:'Conferindo…'} estado="Sempre ativo" abrir={()=>ir('tom')}/>}
    <Cartao tom="regra" etiqueta="Regra fixa" titulo="Regras do sistema" descricao="Preço, link e prazo só das fontes; nada de dado pessoal." meta="Não mudam por esta tela" fixo abrir={()=>ir('regras')}/>
+   {verIA&&<Cartao tom="regra" etiqueta="Regra fixa" titulo="Regras da Grazing" descricao="Vetos da equipe que valem por cima de tudo." meta={regras?`${regras.padrao?'Lista padrão':`Versão ${regras.versao}`} · ${contarRegras(regras.texto)} regras numeradas`:'Conferindo…'} estado="Sempre ativas" abrir={()=>ir('regras-grazing')}/>}
   </Grupo>}
   {verSkills&&<Grupo titulo="O que ela sabe fazer" descricao="Entram só quando a mensagem é do assunto da skill.">
    {!draft?<p role="status">Conferindo skills…</p>:<>
@@ -151,8 +155,9 @@ function RegrasFixas(){
   <li>Preço, link, prazo e disponibilidade só saem das fontes: catálogo do site, conhecimento aprovado e condições de entrega. Um preço escrito no prompt central não chega ao cliente se não estiver no catálogo.</li>
   <li>Telefone, e-mail e CPF não entram em prompt, skill nem conhecimento.</li>
   <li>Quando falta fonte ou a resposta não tem base, ela chama alguém em vez de inventar.</li>
+  <li>Quando duas fontes se contradizem, vale o site, depois a resposta da equipe a esta conversa e, por último, o conhecimento aprovado. Contradição no mesmo nível vai para a equipe.</li>
   <li>O formato da resposta e o tamanho máximo são conferidos antes do envio.</li>
- </ul><p className="muted">Ordem de cada resposta: regras fixas, quem ela é (prompt central), skills do assunto, tom de voz e, por fim, as fontes da pergunta.</p></section>;
+ </ul><p className="muted">Os vetos escritos pela equipe ficam no cartão “Regras da Grazing”, que dá para editar. Ordem de cada resposta: regras fixas, quem ela é (prompt central), skills do assunto, tom de voz e, por fim, as fontes da pergunta.</p></section>;
 }
 
 function SempreEquipe({abrirPerguntar}:{abrirPerguntar?:()=>void}){

@@ -54,12 +54,16 @@ export type ResultadoImportacaoOperacao = {indice:number;estado:'criado'|'existe
 export type EntregaOperacao = {versao:number;texto:string;aprovada:boolean};
 /** Prompt central da Donatella. Versão 0: ainda não foi salvo. */
 export type PromptCentralOperacao = {versao:number;texto:string};
+/** Regras da Grazing. Versão 0 e padrao: vale a lista padrão do sistema. */
+export type RegrasGrazingOperacao = {versao:number;texto:string;padrao:boolean};
 /** Mesmo limite do servidor: o corpo JSON também precisa caber em 64 KB. */
 export const LIMITE_LOTE_IMPORTACAO = 25;
 /** A Donatella lê no máximo 3.000 caracteres das condições de entrega. */
 export const LIMITE_TEXTO_ENTREGA = 3000;
 /** Mesmo limite do servidor para o prompt central. */
 export const LIMITE_PROMPT_CENTRAL = 8000;
+/** Mesmo limite do servidor para as regras da Grazing. */
+export const LIMITE_REGRAS_GRAZING = 4000;
 export type AgendaOperacao = {id:string;conversaId:string|null;titulo:string;inicio:string;fim:string;responsavelId:string|null;versao:number;ficticia:boolean};
 export type ChaveEtapaQuadro='novo_lead'|'orcamento'|'pago'|'impresso'|'entregue'|'perdido';
 export type EtapaQuadroOperacao={id:string;chave:ChaveEtapaQuadro;titulo:string};
@@ -295,6 +299,8 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
   async importarConhecimentos(dados:{itens:ItemImportacaoConhecimento[];vigenteDe:string;vigenteAte:string;responsavelId:string}):Promise<ResultadoImportacaoOperacao[]>{const d=await pedido('/conhecimento/importar','POST',dados);return registros(d.resultados,LIMITE_LOTE_IMPORTACAO).map(r=>{if(!['criado','existente','recusado'].includes(String(r.estado)))throw new ErroOperacao('INVALIDO');return {indice:inteiro(r.indice),estado:r.estado as ResultadoImportacaoOperacao['estado'],...(r.codigo===undefined?{}:{codigo:texto(r.codigo,80)})};});},
   async entrega():Promise<EntregaOperacao>{const d=await pedido('/agente/entrega');return {versao:inteiro(d.versao),texto:texto(d.texto,LIMITE_TEXTO_ENTREGA),aprovada:booleano(d.aprovada)};},
   async configurarEntrega(dados:{texto:string;aprovada:boolean;versao:number;idempotencia:string}){return pedido('/agente/entrega/configurar','POST',dados);},
+  async regrasGrazing():Promise<RegrasGrazingOperacao>{const d=await pedido('/agente/regras');return {versao:inteiro(d.versao),texto:texto(d.texto,LIMITE_REGRAS_GRAZING),padrao:booleano(d.padrao)};},
+  async configurarRegrasGrazing(dados:{texto:string;versao:number;idempotencia:string}){return pedido('/agente/regras/configurar','POST',dados);},
   async promptCentral():Promise<PromptCentralOperacao>{const d=await pedido('/agente/prompt');return {versao:inteiro(d.versao),texto:texto(d.texto,LIMITE_PROMPT_CENTRAL)};},
   async configurarPromptCentral(dados:{texto:string;versao:number;idempotencia:string}){return pedido('/agente/prompt/configurar','POST',dados);},
   async revisarConhecimento(dados:{id:string;revisao:number;decisao:'aprovar'|'rejeitar';motivo:string;minimizacaoRevisada:boolean;conflitosResolvidos:boolean}){return pedido('/conhecimento/revisar','POST',dados);},
