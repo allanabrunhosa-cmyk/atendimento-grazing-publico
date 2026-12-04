@@ -43,14 +43,30 @@ describe('origem do pedido',()=>{
 describe('dados do pedido no card',()=>{
  it('valor, datas, origem e cliente',()=>{
   const p=pedidoQuadro({id:90011,status:'on-hold',total:'1850.5',date_created_gmt:'2026-12-03T14:05:00',created_via:'admin',billing:{first_name:' Pessoa ',last_name:'Exemplo',company:'Empresa Exemplo Ltda',email:'pessoa@exemplo.test',phone:'(11) 99999-0001',cellphone:'+55 11 99999-0001',cnpj:'12.345.678/0001-00',country:'BR'},meta_data:[{id:1,key:'exwfood_date_deli_unix',value:dia('2026-12-12')}]});
-  expect(p).toEqual({id:'90011',status:'on-hold',valor:'1850.50',criadoEm:'2026-12-03T14:05:00.000Z',entregaEm:'2026-12-12',origem:'Lançado pela equipe',cliente:{nome:'Pessoa Exemplo',telefone:'5511999990001',email:'pessoa@exemplo.test',empresa:'Empresa Exemplo Ltda',cnpj:'12345678000100'},telefones:['5511999990001']});
+  expect(p).toEqual({id:'90011',status:'on-hold',valor:'1850.50',criadoEm:'2026-12-03T14:05:00.000Z',entregaEm:'2026-12-12',origem:'Lançado pela equipe',cliente:{nome:'Pessoa Exemplo',telefone:'5511999990001',email:'pessoa@exemplo.test',empresa:'Empresa Exemplo Ltda',cnpj:'12345678000100'},telefones:['5511999990001'],itens:[]});
+ });
+ it('produtos com quantidade e opções visíveis, sem preço nem campos internos',()=>{
+  const p=pedidoQuadro({id:90015,status:'on-hold',line_items:[
+   {id:1,name:'Mini sanduíches - 20 un',quantity:3,price:99.9,total:'299.70',meta_data:[{id:1,key:'pa_sabor-1',value:'caprese',display_key:'Sabor 1',display_value:'<p>Caprese &amp; pesto</p>'},{id:2,key:'_reduced_stock',value:'3',display_key:'_reduced_stock',display_value:'3'}]},
+   {id:2,name:'Tábua de frios para 10',quantity:'2',meta_data:[{id:3,key:'QUEIJOS',value:'Brie Gouda',display_key:'QUEIJOS',display_value:'Brie Gouda'},{id:4,key:'lista',value:['a'],display_key:'lista',display_value:{x:1}}]},
+   {id:3,name:'',quantity:1},{id:4,name:'Sem quantidade',quantity:0},null,'texto']});
+  expect(p.itens).toEqual([{nome:'Mini sanduíches - 20 un',quantidade:3,opcoes:[{nome:'Sabor 1',valor:'Caprese & pesto'}]},{nome:'Tábua de frios para 10',quantidade:2,opcoes:[{nome:'QUEIJOS',valor:'Brie Gouda'}]}]);
+  expect(JSON.stringify(p.itens)).not.toMatch(/99\.9|299|reduced/);
+ });
+ it('limita a quantidade de produtos e o tamanho guardado',()=>{
+  const opcoes=Array.from({length:10},(_,n)=>({id:n,key:'opcao'+n,value:'x',display_key:'Opção '+n,display_value:'v'.repeat(300)}));
+  const muitos=pedidoQuadro({id:90016,status:'on-hold',line_items:Array.from({length:40},(_,n)=>({id:n,name:'Produto '+n+' '+'n'.repeat(300),quantity:1,meta_data:opcoes}))});
+  expect(muitos.itens).toHaveLength(30);expect(muitos.itens[0].nome.length).toBeLessThanOrEqual(160);
+  expect(Buffer.byteLength(JSON.stringify(muitos.itens))).toBeLessThanOrEqual(24000);
+  const poucos=pedidoQuadro({id:90017,status:'on-hold',line_items:[{id:1,name:'Produto',quantity:1,meta_data:opcoes}]});
+  expect(poucos.itens[0].opcoes).toHaveLength(6);expect(poucos.itens[0].opcoes[0].valor.length).toBe(120);
  });
  it('guarda os dois telefones quando são diferentes',()=>{
   expect(pedidoQuadro({id:'90012',status:'processing',billing:{phone:'11 99999-0002',cellphone:'11 99999-0003'}}).telefones).toEqual(['5511999990002','5511999990003']);
  });
  it('descarta o que não confere em vez de mostrar errado',()=>{
   const p=pedidoQuadro({id:90013,status:'on-hold',total:'abc',date_created_gmt:'ontem',billing:{email:'sem-arroba',cnpj:'123',first_name:'\u0000Nome\nQuebrado'}});
-  expect(p).toMatchObject({valor:null,criadoEm:null,entregaEm:null,origem:'Não informada',cliente:{nome:'Nome Quebrado',telefone:null,email:null,empresa:null,cnpj:null},telefones:[]});
+  expect(p).toMatchObject({valor:null,criadoEm:null,entregaEm:null,origem:'Não informada',cliente:{nome:'Nome Quebrado',telefone:null,email:null,empresa:null,cnpj:null},telefones:[],itens:[]});
   expect(pedidoQuadro({id:90014,status:'on-hold',total:1850}).valor).toBeNull();
  });
  it('recusa pedido sem número ou status válido',()=>{
@@ -88,7 +104,7 @@ describe('conferência pelo site',()=>{
   expect(urls.map(u=>u.origin+u.pathname)).toEqual(['https://loja-ficticia.test/loja/wp-json/wc/v3/orders','https://loja-ficticia.test/loja/wp-json/wc/v3/orders']);
   expect(Object.fromEntries(urls[0].searchParams)).toMatchObject({status:'on-hold',per_page:'50'});
   expect(Object.fromEntries(urls[1].searchParams)).toMatchObject({include:'90001',per_page:'100'});
-  for(const u of urls){const campos=u.searchParams.get('_fields')!.split(',');expect(campos).toContain('meta_data');expect(campos.some(c=>/line_items|shipping/.test(c))).toBe(false);}
+  for(const u of urls){const campos=u.searchParams.get('_fields')!.split(',');expect(campos).toContain('meta_data');expect(campos).toContain('line_items');expect(campos.some(c=>/shipping|billing\.address/.test(c))).toBe(false);}
   for(const i of inits){expect(i.method).toBe('GET');expect(i.redirect).toBe('error');expect((i.headers as Record<string,string>).Authorization).toBe('Basic '+Buffer.from('ck_ficticia:cs_ficticia').toString('base64'));}
   // Cada pedido passa pela mesma trava do webhook.
   expect(consultas.filter(s=>s.includes('pg_advisory_xact_lock')).length).toBeGreaterThanOrEqual(3);

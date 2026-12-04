@@ -31,16 +31,18 @@ const dia=(iso:string)=>String(Date.parse(iso+'T00:00:00Z')/1000);
 const agoraWoo=()=>new Date().toISOString().replace(/Z$/,'');
 // O último conteúdo de cada pedido, como o site responderia na conferência.
 const site_:Map<string,Record<string,unknown>>=new Map();
-function pedido(id:number,status:string,p:{telefone?:string;total?:string;criado?:string;entrega?:string;empresa?:string;utm?:string}={}){
+const ITENS_PADRAO=[{id:1,name:'Tábua de frios para 10',quantity:2,price:500,meta_data:[]},{id:2,name:'Mini sanduíches - 20 un',quantity:3,price:99.9,meta_data:[{id:9,key:'pa_sabor',value:'caprese',display_key:'Sabor',display_value:'Caprese'}]}];
+function pedido(id:number,status:string,p:{telefone?:string;total?:string;criado?:string;entrega?:string;empresa?:string;utm?:string;itens?:unknown[]}={}){
  const v={id,status,total:p.total??'1850.00',created_via:p.utm?'checkout':'admin',date_created_gmt:p.criado??'2026-12-04T12:00:00',date_modified_gmt:new Date(Date.parse('2026-12-04T12:00:00Z')+ ++sequencia*1000).toISOString().replace(/Z$/,''),
   billing:{first_name:'Pessoa',last_name:'Exemplo '+id,company:p.empresa??'',email:`pessoa${id}@exemplo.test`,phone:p.telefone??`+55 (11) 98888-${String(id).slice(-4)}`,country:'BR'},
+  line_items:p.itens??ITENS_PADRAO,
   meta_data:[...p.entrega?[{id:1,key:'exwfood_date_deli_unix',value:dia(p.entrega)}]:[],...p.utm?[{id:2,key:'_wc_order_attribution_utm_source',value:p.utm},{id:3,key:'_wc_order_attribution_source_type',value:'utm'}]:[]]};
  site_.set(String(id),v);return v;
 }
 async function receber(p:unknown,topic='order.updated'){const raw=Buffer.from(JSON.stringify(p));return woo.receber(raw,{'x-wc-webhook-signature':createHmac('sha256',cfg.segredo).update(raw).digest('base64'),'x-wc-webhook-id':topic==='order.created'?'4501':'4502','x-wc-webhook-delivery-id':randomUUID(),'x-wc-webhook-topic':topic,'x-wc-webhook-source':cfg.site});}
 const noQuadro=(r:unknown)=>(r as {pipeline?:{estado:string;codigo?:string;negocioId?:string}}).pipeline;
-type Card={id:string;titulo:string;valor:string|null;status_pedido:string|null;origem:string|null;cliente:Record<string,unknown>|null;orcamento_em:Date|null;entrega_em:string|null;contato_id:string|null;conversa_id:string|null;versao:number;chave:string;pedido_externo_id:string|null;etapa_desde:Date};
-const colunas='n.id,n.titulo,n.valor::text valor,n.status_pedido,n.origem,n.cliente,n.orcamento_em,n.entrega_em::text entrega_em,n.contato_id,n.conversa_id,n.versao::int versao,e.chave,n.pedido_externo_id,n.etapa_desde';
+type Card={id:string;titulo:string;valor:string|null;status_pedido:string|null;origem:string|null;cliente:Record<string,unknown>|null;itens:unknown;orcamento_em:Date|null;entrega_em:string|null;contato_id:string|null;conversa_id:string|null;versao:number;chave:string;pedido_externo_id:string|null;etapa_desde:Date};
+const colunas='n.id,n.titulo,n.valor::text valor,n.status_pedido,n.origem,n.cliente,n.itens,n.orcamento_em,n.entrega_em::text entrega_em,n.contato_id,n.conversa_id,n.versao::int versao,e.chave,n.pedido_externo_id,n.etapa_desde';
 const cardDoPedido=async(id:string)=>(await pool.query<Card>(`SELECT ${colunas} FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id WHERE n.pedido_externo_id=$1`,[id])).rows[0];
 const cardPorId=async(id:string)=>(await pool.query<Card>(`SELECT ${colunas} FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id WHERE n.id=$1`,[id])).rows[0];
 const movimentos=async(negocioId:string)=>(await pool.query<{origem:string;de:string|null;para:string;status_pedido:string|null;autor_id:string}>('SELECT m.origem,ea.chave de,e.chave para,m.status_pedido,m.autor_id FROM atendimento_operacao.negocio_movimento m LEFT JOIN atendimento_operacao.etapa ea ON ea.id=m.etapa_anterior_id JOIN atendimento_operacao.etapa e ON e.id=m.etapa_id WHERE m.negocio_id=$1 ORDER BY m.criado_em,m.id',[negocioId])).rows;
@@ -70,13 +72,17 @@ try{
  ok(c.chave==='orcamento'&&c.valor==='1850.50'&&c.status_pedido==='on-hold'&&c.origem==='Lançado pela equipe'&&c.titulo==='Empresa Exemplo Ltda','card_orcamento_com_valor_status_origem');
  ok(c.entrega_em==='2026-12-12'&&c.orcamento_em?.toISOString()==='2026-12-04T12:00:00.000Z'&&c.contato_id===null&&c.conversa_id===null,'card_orcamento_datas_sem_conversa');
  ok(c.cliente?.nome==='Pessoa Exemplo 45002'&&c.cliente.telefone==='5511988885002'&&c.cliente.email==='pessoa45002@exemplo.test'&&c.cliente.empresa==='Empresa Exemplo Ltda','card_orcamento_dados_do_cliente');
+ ok(JSON.stringify(c.itens)===JSON.stringify([{nome:'Tábua de frios para 10',opcoes:[],quantidade:2},{nome:'Mini sanduíches - 20 un',opcoes:[{nome:'Sabor',valor:'Caprese'}],quantidade:3}]),'card_orcamento_com_produtos_sem_preco');
  ok(JSON.stringify(await movimentos(c.id))===JSON.stringify([{origem:'site',de:null,para:'orcamento',status_pedido:'on-hold',autor_id:IDENTIDADE_AUTOMACAO_WOO.id}]),'movimento_do_site_registrado');
  ok((await auditorias(c.id)).some(a=>a.acao==='pipeline_site_criar'&&a.autor_id===IDENTIDADE_AUTOMACAO_WOO.id),'criacao_auditada');
 
  // 3. O orçamento editado no site atualiza o card sem mudar de coluna.
+ r=await receber(pedido(45002,'on-hold',{empresa:'Empresa Exemplo Ltda',entrega:'2026-12-13',total:'1900.00',itens:[ITENS_PADRAO[0]]}));
+ c=await cardDoPedido('45002');
+ ok(noQuadro(r)?.estado==='atualizado'&&Array.isArray(c.itens)&&c.itens.length===1,'produto_removido_no_site_some_do_card');
  r=await receber(pedido(45002,'on-hold',{empresa:'Empresa Exemplo Ltda',entrega:'2026-12-13',total:'1900.00'}));
  c=await cardDoPedido('45002');
- ok(noQuadro(r)?.estado==='atualizado'&&c.valor==='1900.00'&&c.entrega_em==='2026-12-13'&&c.chave==='orcamento'&&(await movimentos(c.id)).length===1,'orcamento_editado_atualiza_sem_mover');
+ ok(noQuadro(r)?.estado==='atualizado'&&Array.isArray(c.itens)&&c.itens.length===2&&c.valor==='1900.00'&&c.entrega_em==='2026-12-13'&&c.chave==='orcamento'&&(await movimentos(c.id)).length===1,'orcamento_editado_atualiza_sem_mover');
  r=await receber(pedido(45002,'on-hold',{empresa:'Empresa Exemplo Ltda',entrega:'2026-12-13',total:'1900.00'}));
  ok(noQuadro(r)?.estado==='sem_mudanca'&&(await cardDoPedido('45002')).versao===c.versao,'mesmo_conteudo_sem_mudanca');
 
@@ -148,6 +154,7 @@ try{
  const conf=await new ConferenciaQuadroWoo({repo,empresaId,canalNumeroId:canal,woo:{site,chave:'ck_ficticia',segredo:'cs_ficticia'},transporte}).rodar();
  ok(conf.criados===1&&conf.movidos===1&&conf.falhas===0&&conf.conferidos===4,'conferencia_cria_e_move');
  ok((await cardDoPedido('45010')).chave==='orcamento'&&(await cardPorId(criado.id)).chave==='pago','conferencia_resultado_no_banco');
+ ok(Array.isArray((await cardDoPedido('45010')).itens)&&((await cardDoPedido('45010')).itens as unknown[]).length===2,'conferencia_traz_produtos');
  ok(lidos.length===2&&lidos[1].includes('include=')&&!lidos.some(s=>s.includes('45001')),'conferencia_le_so_cards_abertos');
 
  // 10. Entregue some do quadro depois de 7 dias; Perdido continua por 30.
@@ -158,9 +165,9 @@ try{
  let q=await quadro.quadro(leitor);
  ok(q.etapas.length===6&&!q.etapas.some(e=>e.id===antiga),'quadro_so_colunas_novas');
  const visto=q.cards.find(x=>x.pedido==='45002');
- ok(visto?.pedidoUrl==='https://loja-ficticia.test/wp-admin/post.php?post=45002&action=edit'&&visto.cliente.empresa==='Empresa Exemplo Ltda'&&visto.entregaEm==='2026-12-13'&&visto.ficticia===false,'quadro_card_com_link_e_dados');
+ ok(visto?.pedidoUrl==='https://loja-ficticia.test/wp-admin/post.php?post=45002&action=edit'&&visto.cliente.empresa==='Empresa Exemplo Ltda'&&visto.entregaEm==='2026-12-13'&&visto.ficticia===false&&visto.itens.length===2&&visto.itens[1].opcoes[0]?.valor==='Caprese','quadro_card_com_link_e_dados');
  const leadVisto=q.cards.find(x=>x.id===criado.id);
- ok(leadVisto?.conversaId===lead.conversaId&&leadVisto.ficticia===true&&leadVisto.chave==='pago','quadro_card_com_conversa');
+ ok(leadVisto?.conversaId===lead.conversaId&&leadVisto.itens.length===2&&leadVisto.ficticia===true&&leadVisto.chave==='pago','quadro_card_com_conversa');
  await pool.query("UPDATE atendimento_operacao.negocio SET etapa_desde=now()-interval '8 days' WHERE pedido_externo_id='45002'");
  await pool.query("UPDATE atendimento_operacao.negocio SET etapa_desde=now()-interval '8 days' WHERE pedido_externo_id='45004'");
  q=await quadro.quadro(leitor);

@@ -18,14 +18,16 @@ export const formatarDiaQuadro=(v:string|null)=>{if(!v)return '';const [a,m,d]=v
 const diaLocal=(v:string|null)=>v?new Date(v).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'';
 const cnpjFormatado=(v:string)=>v.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
 const telefoneFormatado=(v:string)=>v.replace(/^55(\d{2})(\d{4,5})(\d{4})$/,'($1) $2-$3');
+/** Quantidade como no pedido: 2, 1,5. */
+export const formatarQuantidadeQuadro=(q:number)=>q.toLocaleString('pt-BR',{maximumFractionDigits:3});
 const diasNaEtapa=(desde:string,agora:number)=>Math.max(0,Math.floor((agora-Date.parse(desde))/86400000));
-const ATUALIZAR_A_CADA_MS=60000;
+const ATUALIZAR_A_CADA_MS=60000,ITENS_NO_CARD=3;
 
 /** Soma em centavos para não acumular erro de ponto flutuante. */
 export function totalColunaQuadro(cards:Pick<CardQuadroOperacao,'valor'>[]){return cards.reduce((s,c)=>s+(c.valor===null?0:Math.round(Number(c.valor)*100)),0)/100;}
 export function filtrarCardsQuadro(cards:CardQuadroOperacao[],busca:string){
  const t=busca.trim().toLocaleLowerCase('pt-BR'),digitos=t.replace(/\D/g,'');if(!t)return cards;
- return cards.filter(c=>[c.titulo,c.cliente.nome,c.cliente.empresa??'',c.cliente.email??''].some(v=>v.toLocaleLowerCase('pt-BR').includes(t))||!!digitos&&[c.pedido??'',c.cliente.telefone??'',c.cliente.cnpj??''].some(v=>v.includes(digitos)));
+ return cards.filter(c=>[c.titulo,c.cliente.nome,c.cliente.empresa??'',c.cliente.email??'',...c.itens.map(i=>i.nome)].some(v=>v.toLocaleLowerCase('pt-BR').includes(t))||!!digitos&&[c.pedido??'',c.cliente.telefone??'',c.cliente.cnpj??''].some(v=>v.includes(digitos)));
 }
 
 export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConversa}:Propriedades){
@@ -67,7 +69,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
  const alterado=!!aberto&&!!rascunho&&(rascunho.titulo!==aberto.titulo||rascunho.notas!==aberto.notas||!aberto.pedido&&rascunho.valor!==(aberto.valor??''));
 
  return <section className="panel quadro-pipeline" aria-label="Pipeline comercial">
-  <div className="toolbar quadro-topo"><CampoBusca aria-label="Buscar no pipeline" placeholder="Buscar cliente, empresa, pedido ou telefone…" value={busca} maxLength={80} onChange={setBusca} containerClassName="quadro-busca"/><span className="flex-spacer"/><button className="btn" disabled={ocupado} onClick={()=>void carregar()}><RefreshCw size={16}/>Atualizar</button></div>
+  <div className="toolbar quadro-topo"><CampoBusca aria-label="Buscar no pipeline" placeholder="Buscar cliente, empresa, pedido, produto ou telefone…" value={busca} maxLength={80} onChange={setBusca} containerClassName="quadro-busca"/><span className="flex-spacer"/><button className="btn" disabled={ocupado} onClick={()=>void carregar()}><RefreshCw size={16}/>Atualizar</button></div>
   {podeEditar&&<p className="muted quadro-ajuda">Arraste um card para mudar de coluna. Quando o pedido mudar de status no site, o card segue o site.</p>}
   {quadro===null?<p role="status">Carregando o pipeline…</p>:!etapas.length?<p className="empty-state">O quadro ainda não foi preparado no servidor.</p>:<div className="quadro-colunas" role="list">
    {etapas.map(etapa=>{
@@ -76,7 +78,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
      onDragOver={podeEditar?e=>{e.preventDefault();e.dataTransfer.dropEffect='move';if(alvo!==etapa.id)setAlvo(etapa.id);}:undefined} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setAlvo(a=>a===etapa.id?null:a);}} onDrop={podeEditar?e=>soltar(e,etapa.id):undefined}>
      <header className="quadro-coluna-topo">
       {etapa.chave==='perdido'?<button className="quadro-recolher" aria-expanded={!recolhida} onClick={()=>setPerdidoAberto(v=>!v)} aria-label={recolhida?'Mostrar a coluna Perdido':'Recolher a coluna Perdido'}>{recolhida?<ChevronLeft size={16}/>:<ChevronRight size={16}/>}<h3>{etapa.titulo}</h3></button>:<h3>{etapa.titulo}</h3>}
-      <span className="quadro-contagem" aria-label={`${cards.length} cards`}>{cards.length}</span>
+      <span className="quadro-contagem" aria-label={cards.length===1?'1 card':`${cards.length} cards`}>{cards.length}</span>
       {!recolhida&&total>0&&<span className="quadro-total">{moeda.format(total)}</span>}
      </header>
      {!recolhida&&<ul className="quadro-cards">{cards.map(c=><li key={c.id}><CardQuadro card={c} agora={agora} arrastavel={podeEditar} arrastando={arrastando===c.id} aoArrastar={()=>setArrastando(c.id)} aoSoltar={()=>{setArrastando(null);setAlvo(null);}} abrir={()=>abrirCard(c)}/></li>)}{!cards.length&&<li className="quadro-vazio">{busca.trim()?'Nada encontrado':'Sem cards'}</li>}</ul>}
@@ -95,6 +97,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
      <label>Próxima atividade<textarea className="field" disabled={!podeEditar||salvando} maxLength={8000} rows={3} value={rascunho.notas} onChange={e=>setRascunho(r=>r&&{...r,notas:limparTextoOperacao(e.target.value,8000)})}/></label>
     </div>
     <dl className="quadro-detalhe-dados">
+     {aberto.pedido&&<><dt>Pedido</dt><dd>nº {aberto.pedido}{aberto.statusPedido?` · ${STATUS_PEDIDO[aberto.statusPedido]??aberto.statusPedido}`:''}</dd></>}
      <dt>Cliente</dt><dd>{aberto.cliente.nome||'Sem nome'}</dd>
      {aberto.cliente.empresa&&<><dt>Empresa</dt><dd>{aberto.cliente.empresa}</dd></>}
      {aberto.cliente.cnpj&&<><dt>CNPJ</dt><dd>{cnpjFormatado(aberto.cliente.cnpj)}</dd></>}
@@ -105,6 +108,10 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
      <dt>Data de entrega</dt><dd>{aberto.entregaEm?formatarDiaQuadro(aberto.entregaEm):'Não agendada'}</dd>
     </dl>
    </div>
+   {aberto.itens.length>0&&<section className="quadro-detalhe-itens" aria-label="Produtos do pedido">
+    <h3>Produtos</h3>
+    <ul>{aberto.itens.map((i,n)=><li key={n}><span className="quadro-item-qtd">{formatarQuantidadeQuadro(i.quantidade)}×</span><span><span className="quadro-item-nome">{i.nome}</span>{i.opcoes.length>0&&<span className="quadro-item-opcoes">{i.opcoes.map(o=>`${o.nome}: ${o.valor}`).join(' · ')}</span>}</span></li>)}</ul>
+   </section>}
    <div className="toolbar quadro-detalhe-acoes">
     {aberto.conversaId&&abrirConversa?<button className="btn" onClick={()=>{const id=aberto.conversaId!;fechar();abrirConversa(id);}}><MessageSquare size={16}/>Abrir conversa</button>:<span className="chip">Sem conversa no WhatsApp</span>}
     {aberto.pedidoUrl&&<a className="btn" href={aberto.pedidoUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>Pedido {aberto.pedido} no site</a>}
@@ -118,10 +125,11 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
 function CardQuadro({card,agora,arrastavel,arrastando,aoArrastar,aoSoltar,abrir}:{card:CardQuadroOperacao;agora:number;arrastavel:boolean;arrastando:boolean;aoArrastar:()=>void;aoSoltar:()=>void;abrir:()=>void}){
  const dias=diasNaEtapa(card.etapaDesde,agora),parado=(['orcamento','novo_lead'] as ChaveEtapaQuadro[]).includes(card.chave)&&dias>=3;
  return <button type="button" className={'quadro-card'+(arrastando?' arrastando':'')} draggable={arrastavel} onDragStart={e=>{e.dataTransfer.setData('text/plain',card.id);e.dataTransfer.effectAllowed='move';aoArrastar();}} onDragEnd={aoSoltar} onClick={abrir} aria-label={`${card.titulo}. Abrir card`}>
+  {card.pedido&&<span className="quadro-card-numero">Pedido nº {card.pedido}</span>}
   <span className="quadro-card-titulo">{card.titulo}</span>
   {card.valor!==null&&<span className="quadro-card-valor">{formatarValorQuadro(card.valor)}</span>}
+  {card.itens.length>0&&<span className="quadro-card-itens">{card.itens.slice(0,ITENS_NO_CARD).map((i,n)=><span key={n}>{formatarQuantidadeQuadro(i.quantidade)}× {i.nome}</span>)}{card.itens.length>ITENS_NO_CARD&&<span className="quadro-card-mais">+{card.itens.length-ITENS_NO_CARD} {card.itens.length-ITENS_NO_CARD===1?'item':'itens'}</span>}</span>}
   <span className="quadro-card-linhas">
-   {card.pedido&&<span>Pedido {card.pedido}</span>}
    {card.orcamentoEm&&<span>Orçamento {diaLocal(card.orcamentoEm)}</span>}
    {card.entregaEm&&<span>Entrega {formatarDiaQuadro(card.entregaEm)}</span>}
   </span>

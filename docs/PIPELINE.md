@@ -24,8 +24,10 @@ Novo pedido (`pending`) e rascunho não mexem no quadro.
   conversa" quando o telefone não tem conversa no WhatsApp.
 - **Arrastar à mão vale.** O card fica onde a equipe soltou até o pedido mudar de
   status de novo no site. Aí o site vence.
-- **O card mostra** valor (o total do pedido; no lead sem pedido, o valor digitado),
-  data do orçamento, data de entrega (`exwfood_date_deli_unix`), origem (último
+- **O card mostra** o número do pedido no topo (o mesmo número do site), os
+  produtos (quantidade e nome; os 3 primeiros no card e a lista completa, com as
+  opções escolhidas, como sabor e montagem, no detalhe), valor (o total do pedido;
+  no lead sem pedido, o valor digitado), data do orçamento, data de entrega (`exwfood_date_deli_unix`), origem (último
   clique gravado pelo site; pedido lançado no painel do site aparece como "Lançado
   pela equipe") e os dados do cliente (nome, empresa, CNPJ, telefone e e-mail).
 - **Quanto tempo fica.** Entregue sai do quadro depois de 7 dias e Perdido depois de
@@ -42,8 +44,9 @@ Novo pedido (`pending`) e rascunho não mexem no quadro.
 - **Conferência pelo site.** A cada 10 minutos (a primeira 1 minuto depois de subir),
   o servidor lê pela API REST do Woo, só leitura, os orçamentos em aberto e o status
   atual dos pedidos dos cards em andamento. Isso faz a carga inicial dos orçamentos
-  que já existem e cobre um webhook que não chegou. Lê só os campos do card, sem
-  itens nem endereço. Falhas vão para o log (`pipeline_conferencia_falhas`).
+  que já existem e cobre um webhook que não chegou. Lê só os campos do card e os
+  itens, sem endereço. Os itens vêm inteiros, porque o site não recorta campos
+  dentro da lista; o card guarda só nome, quantidade e opções, sem preço. Falhas vão para o log (`pipeline_conferencia_falhas`).
 
 Nada disso envia mensagem, liga IA ou mexe no pedido do site.
 
@@ -64,8 +67,11 @@ Nada disso envia mensagem, liga IA ou mexe no pedido do site.
   entrega e `etapa_desde`.
 - Tabela `negocio_movimento`.
 
-Aplicar em `donatella_ensaio_operacao` e `donatella_operacao` **antes** de publicar o
-código. Sem o SQL, a tela Pipeline fica indisponível (o webhook continua aceito).
+`scripts/atendimento/sql/046-pipeline-itens-pedido.sql`, manual e aditivo: campo
+`itens` no negócio (produtos do pedido, até 32 KB).
+
+Aplicar os dois em `donatella_ensaio_operacao` e `donatella_operacao` **antes** de
+publicar o código. Sem eles, a tela Pipeline fica indisponível (o webhook continua aceito).
 
 O importador antigo (`importar-operacao.ts`) compara negócios pelo `to_jsonb` da
 linha: depois do 045, repetir a importação acusaria divergência. A importação final
@@ -95,12 +101,13 @@ No escopo de chat humano, as únicas gravações liberadas são `/pipeline/mover
 ## Validação
 
 - `testes/atendimento/pipeline-quadro.test.ts`: status → coluna, origem, dados do
-  pedido, escopo do chat humano e a conferência (campos lidos, só GET, trava).
+  pedido, produtos (opções visíveis, sem preço, com limite de tamanho), escopo do chat humano e a conferência (campos lidos, só GET, trava).
 - `testes/atendimento/pipeline-quadro-interface.test.tsx`: colunas, totais,
+  número do pedido e produtos no card e no detalhe, busca por produto,
   arrastar, conflito, card com e sem pedido, permissão de leitura e "Adicionar ao
   pipeline".
 - `testes/atendimento/pipeline-quadro-banco.ts` (fora do vitest, PostgreSQL local
-  fictício): 46 verificações. Pago sem card fica fora, orçamento cria card, edição
+  fictício): 49 verificações. Pago sem card fica fora, orçamento cria card com os produtos, edição
   atualiza sem mover, pago move, arrastar idempotente e com conflito, o mesmo status
   respeita o arrastar e o seguinte vence, lead ligado pelo telefone sem o nono
   dígito, pedido antigo não puxa lead novo, valor do pedido não muda pela tela,
