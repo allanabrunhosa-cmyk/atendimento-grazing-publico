@@ -4,6 +4,7 @@ import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-vend
 import { pessoasInformadas } from './pessoas-informadas';
 import { AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
 import { ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
+import { confirmacaoSemPedido } from './mensagem-solta';
 
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
 export type ModoIA = "simulacao" | "rascunho" | "automatico";
@@ -58,6 +59,8 @@ export const CONTEUDO_COMERCIAL_MUTAVEL = /(?:R\$|US\$|\b(?:pre[cç]o|valor|esto
 export const CONTEUDO_DA_FERRAMENTA = /(?:R\$|US\$|\b(?:pre[cç]o|valor|estoque|dispon[ií]vel|disponibilidade|frete|prazo)\b)/iu;
 /** Uma composição para grupo cita vários itens; cada fonte escolhida é conferida. */
 export const MAX_FONTES_RESPOSTA = 10;
+/** Só "ok", agradecimento ou emoji, sem fonte para responder: nada a enviar nem a passar à equipe. */
+export const MOTIVO_SEM_RESPOSTA_NECESSARIA = "SEM_RESPOSTA_NECESSARIA";
 const leituraPorTema: Partial<Record<TemaIA, FerramentaIA>> = { produto: "search_products", preco: "search_products", estoque: "search_products", frete: "delivery_conditions", agenda: "available_slots", pedido: "get_order" };
 const temas = new Set<TemaIA>(["produto", "preco", "estoque", "frete", "agenda", "pedido", "procedimento", "alergia", "excecao"]);
 const identidade = /^[A-Za-z0-9_-]{1,100}$/;
@@ -143,6 +146,10 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   // Na retomada o consultor já respondeu: as checagens que mandaram a conversa
   // para apoio (pedido de atendente, revisão, venda e mídia) não se repetem.
   const retomada = t.retomada !== undefined;
+  // "Ok", "obrigado" ou emoji sem pedido: se ela tentou responder e não achou fonte,
+  // não há o que passar à equipe e a conversa fica quieta, sem caso nem dúvida.
+  // Quando o próprio modelo pede apoio (um "ok" a "posso passar para a equipe?"), o caso abre.
+  const semFundamento = (motivo: string, fontes: ReferenciaFonteIA[]) => !retomada && confirmacaoSemPedido(t.pergunta) ? salvar(decisao("invalidado", MOTIVO_SEM_RESPOSTA_NECESSARIA)) : apoio(motivo, fontes);
   if (!retomada && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO");
   if(p.politicaHorario?.foraHorario){
     const texto=p.politicaHorario.resposta;
@@ -198,9 +205,9 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     if(referenciaOperacional!==undefined&&(typeof referenciaOperacional!=='string'||referenciaOperacional.length>65536))return apoio('REFERENCIA_OPERACIONAL_INVALIDA');
     const resposta = await chamar(signal => p.provedor({ sistema, perguntaNaoConfiavel: t.pergunta, fontes: structuredClone(fontes),...(contextoRecente?{contextoRecente}:{}),...(imagem?{imagem}:{}),...(referenciaOperacional?{referenciaOperacional}:{}) }, signal));
     if (resposta.truncada || resposta.pedirApoio) return apoio(resposta.truncada ? "RESPOSTA_TRUNCADA" : "PROVEDOR_SOLICITOU_APOIO", fontes);
-    if (!Array.isArray(resposta.selecoes) || !resposta.selecoes.length || resposta.selecoes.length > MAX_FONTES_RESPOSTA) return apoio("RESPOSTA_SEM_FUNDAMENTO", fontes);
+    if (!Array.isArray(resposta.selecoes) || !resposta.selecoes.length || resposta.selecoes.length > MAX_FONTES_RESPOSTA) return semFundamento("RESPOSTA_SEM_FUNDAMENTO", fontes);
     const escolhidas = resposta.selecoes.map(s => fontes.find(f => f.id === s.id && f.versao === s.versao && fonteVigente(f, t, agora())));
-    if (escolhidas.some(f => !f) || new Set(resposta.selecoes.map(s => s.id)).size !== resposta.selecoes.length) return apoio("RESPOSTA_SEM_FUNDAMENTO", fontes);
+    if (escolhidas.some(f => !f) || new Set(resposta.selecoes.map(s => s.id)).size !== resposta.selecoes.length) return semFundamento("RESPOSTA_SEM_FUNDAMENTO", fontes);
     const fatos = escolhidas as FonteIA[];
     // Produto ou endereço citado sem a fonte indicada: a fonte, já consultada, entra
     // como prova. Item de composição fica com a quantidade da referência.
@@ -208,7 +215,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     if (texto0) for (const f of [...produtosCitados(texto0, fontes), ...fontesDosEnderecos(texto0, fontes), ...(t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : [])]) if (!fatos.includes(f)) fatos.push(f);
     const referencias = fatos.map(f => ({ id: f.id, versao: f.versao }));
     if (!await p.revalidarFontes(t, referencias)) return apoio("FONTES_RETIRADAS_OU_ALTERADAS", fatos);
-    if (p.respostaRedigida && !validarTextoRedigidoIA(texto0, fatos, pessoasInformadas([...(contextoRecente ?? []).filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta]))) return apoio('RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', fatos);
+    if (p.respostaRedigida && !validarTextoRedigidoIA(texto0, fatos, pessoasInformadas([...(contextoRecente ?? []).filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta]))) return semFundamento('RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', fatos);
     const texto = p.respostaRedigida ? incluirLinksCompra(texto0, fatos, t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : []) : fatos.map(f => f.conteudo).join("\n");
     if (texto.length > 4096) return apoio("RESPOSTA_EXCESSIVA", fatos);
     return salvar({ estado: contexto.modo === "simulacao" ? "simulado" : "rascunho", texto, fontes: referencias, ...(p.respostaRedigida ? {motivo:MOTIVO_RESPOSTA_REDIGIDA} : {}), enviosReais: false });
