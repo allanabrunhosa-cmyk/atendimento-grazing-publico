@@ -5,6 +5,7 @@ import {SKILL_CONSULTORA_VENDAS} from './skill-consultora-vendas';
 import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './passagem-avisada';
 import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
+import {LIMITE_REGRAS_GRAZING,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { contextoAtualIA, type ContextoIA, type DecisaoIA, type LimitesIA, type PendenciaApoioIA, type RepositorioIA, type TarefaIA, type TemaIA } from './ia-orquestrador';
@@ -64,6 +65,13 @@ export function validarPromptCentralAgente(c:PromptCentralAgente){
  if(typeof c.texto!=='string'||c.texto.length>LIMITE_PROMPT_CENTRAL||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(c.texto)||/\b(?:sk-ant-|sk_live_|Bearer\s+\S{8,})/i.test(c.texto))throw Error(erro);
  // Telefone, e-mail ou CPF no prompt seriam repetidos a clientes sem fonte.
  if(possuiDadosPessoais(c.texto))throw Error('AGENTE_PROMPT_DADOS_PESSOAIS');
+}
+/** Regras da Grazing: não podem ficar vazias nem carregar telefone, e-mail, CPF
+ * ou chave de acesso. */
+export function validarRegrasGrazingAgente(c:RegrasGrazingAgente){
+ const erro='AGENTE_REGRAS_INVALIDAS';campos(c,['texto'],erro);
+ if(typeof c.texto!=='string'||!c.texto.trim()||c.texto.length>LIMITE_REGRAS_GRAZING||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(c.texto)||/\b(?:sk-ant-|sk_live_|Bearer\s+\S{8,})/i.test(c.texto))throw Error(erro);
+ if(possuiDadosPessoais(c.texto))throw Error('AGENTE_REGRAS_DADOS_PESSOAIS');
 }
 export function skillPermiteAgente(c:ConfiguracaoSkillsAgente,tema:TemaIA,ferramenta:FerramentaSkillAgente){
  // Solicitação humana obrigatória não depende de configuração de estilo/skill.
@@ -230,9 +238,9 @@ export class RepositorioAgentePg implements RepositorioIA {
  private async tx<T>(executar:(tx:PoolClient)=>Promise<T>) {
   const c=await this.pool.connect();try {await c.query('BEGIN');await c.query("SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='5s'"); const b=await c.query<{nome:string}>('SELECT current_database() nome');if(!['donatella_operacao','donatella_ensaio_operacao'].includes(b.rows[0]?.nome))throw Error('DESTINO_AGENTE_RECUSADO');const r=await executar(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}finally{c.release();}
  }
- async configuracao():Promise<{configuracao:ConfiguracaoAgente;versao:number;skills:ConfiguracaoSkillsAgente;tom:TomAgente;prompt:PromptCentralAgente}> {return this.tx(async tx=>{
-  const r=await tx.query<{conteudo:ConfiguracaoAgente;versao:string;skills:ConfiguracaoSkillsAgente;tom:TomAgente;prompt:PromptCentralAgente|null}>(`SELECT a.conteudo,a.versao,s.conteudo skills,t.conteudo tom,p.conteudo prompt FROM atendimento_operacao.configuracao a LEFT JOIN atendimento_operacao.configuracao s ON s.chave='agente_skills' LEFT JOIN atendimento_operacao.configuracao t ON t.chave='agente_tom' LEFT JOIN atendimento_operacao.configuracao p ON p.chave='agente_prompt' WHERE a.chave='agente'`);const c=r.rows[0];if(!c)throw Error('AGENTE_CONFIGURACAO_AUSENTE');
-  const skills=c.skills??SKILLS_AGENTE_PADRAO,tom=c.tom??TOM_AGENTE_PADRAO,prompt=c.prompt??PROMPT_CENTRAL_PADRAO;validarConfiguracaoAgente(c.conteudo);validarSkillsAgente(skills);validarTomAgente(tom);validarPromptCentralAgente(prompt);return {configuracao:normalizarConfiguracaoAgente(c.conteudo),versao:Number(c.versao),skills,tom,prompt};
+ async configuracao():Promise<{configuracao:ConfiguracaoAgente;versao:number;skills:ConfiguracaoSkillsAgente;tom:TomAgente;prompt:PromptCentralAgente;regras:RegrasGrazingAgente}> {return this.tx(async tx=>{
+  const r=await tx.query<{conteudo:ConfiguracaoAgente;versao:string;skills:ConfiguracaoSkillsAgente;tom:TomAgente;prompt:PromptCentralAgente|null;regras:RegrasGrazingAgente|null}>(`SELECT a.conteudo,a.versao,s.conteudo skills,t.conteudo tom,p.conteudo prompt,g.conteudo regras FROM atendimento_operacao.configuracao a LEFT JOIN atendimento_operacao.configuracao s ON s.chave='agente_skills' LEFT JOIN atendimento_operacao.configuracao t ON t.chave='agente_tom' LEFT JOIN atendimento_operacao.configuracao p ON p.chave='agente_prompt' LEFT JOIN atendimento_operacao.configuracao g ON g.chave='agente_regras' WHERE a.chave='agente'`);const c=r.rows[0];if(!c)throw Error('AGENTE_CONFIGURACAO_AUSENTE');
+  const skills=c.skills??SKILLS_AGENTE_PADRAO,tom=c.tom??TOM_AGENTE_PADRAO,prompt=c.prompt??PROMPT_CENTRAL_PADRAO,regras=c.regras??REGRAS_GRAZING_PADRAO;validarConfiguracaoAgente(c.conteudo);validarSkillsAgente(skills);validarTomAgente(tom);validarPromptCentralAgente(prompt);validarRegrasGrazingAgente(regras);return {configuracao:normalizarConfiguracaoAgente(c.conteudo),versao:Number(c.versao),skills,tom,prompt,regras};
  });}
  async configuracaoVigente(t:TarefaIA,versao?:number):Promise<boolean>{return this.tx(async tx=>{
   const r=await tx.query(`SELECT 1 FROM atendimento_operacao.agente_tarefa a JOIN atendimento_operacao.configuracao c ON c.chave='agente' AND c.versao=a.configuracao_versao WHERE a.id=$1 AND a.empresa_id=$2 AND a.hash=$3 AND ($4::bigint IS NULL OR c.versao=$4)`,[t.id,this.empresaId,hashTarefa(t),versao??null]);return r.rowCount===1;

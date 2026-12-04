@@ -26,11 +26,11 @@ export default function PromptCentralDonatella({cliente,sessao,falhar,avisar,alt
   <p className="muted">A base de todas as respostas: quem a Donatella é, como atende e como vende. As skills somam a esta base, cada uma no seu assunto, e o tom de voz define o estilo.</p>
   <details><summary>Como cada resposta é montada</summary>
    <ol>
-    <li><strong>Regras fixas do sistema.</strong> Fatos, preços e links só das fontes aprovadas, formato da resposta e quando chamar a equipe. Elas não mudam por esta tela.</li>
+    <li><strong>Regras fixas.</strong> As do sistema (fatos, preços e links só das fontes aprovadas, formato da resposta e quando chamar a equipe) e as Regras da Grazing, escritas pela equipe.</li>
     <li><strong>Prompt central</strong>, este texto.</li>
     <li><strong>Skills</strong> ligadas para o assunto da mensagem.</li>
     <li><strong>Tom de voz.</strong></li>
-    <li><strong>Fontes da pergunta:</strong> catálogo, conhecimento aprovado e condições de entrega.</li>
+    <li><strong>Fontes da pergunta</strong>, nesta ordem de força: site (catálogo, pedido e condições de entrega), resposta da equipe a esta conversa e conhecimento aprovado.</li>
    </ol>
    <p className="muted">Se o prompt central pedir algo contra as regras fixas, valem as regras fixas. Um preço escrito aqui, por exemplo, só chega ao cliente se estiver no catálogo.</p>
   </details>

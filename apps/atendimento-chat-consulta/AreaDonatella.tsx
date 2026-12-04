@@ -110,11 +110,11 @@ function CabecalhoDonatella({agente,testar,ajustar}:{agente:EstadoAgenteOperacao
 }
 
 const PASSOS=[
- {titulo:'Regras fixas',texto:'Preço, link e prazo só das fontes. Não mudam por aqui.',aba:'skills' as const,detalhe:'regras',fixo:true},
+ {titulo:'Regras fixas',texto:'As do sistema e as da Grazing. Valem por cima de tudo.',aba:'skills' as const,detalhe:'regras-grazing',fixo:true},
  {titulo:'Quem ela é',texto:'O prompt central: identidade e jeito de vender.',aba:'skills' as const,detalhe:'persona'},
  {titulo:'Skills do assunto',texto:'Só as ligadas para o assunto da mensagem.',aba:'skills' as const},
  {titulo:'Tom de voz',texto:'Formalidade, emojis e palavras.',aba:'skills' as const,detalhe:'tom'},
- {titulo:'Fontes',texto:'Catálogo, conhecimento aprovado e entrega.',aba:'conhecimento' as const},
+ {titulo:'Fontes',texto:'Primeiro o site; depois a equipe e o conhecimento.',aba:'conhecimento' as const},
 ];
 
 function VisaoGeral({resumo,pendencias,irPara,atualizar,permite}:{resumo:ResumoDonatella;pendencias:ReturnType<typeof pendenciasDonatella>;irPara:(a:AbaDonatella,d?:string)=>void;atualizar:()=>void;permite:(p:string)=>boolean}){
@@ -137,7 +137,7 @@ function VisaoGeral({resumo,pendencias,irPara,atualizar,permite}:{resumo:ResumoD
   </section>}
   <section className="panel donatella-bloco donatella-montagem" aria-label="Como cada resposta é montada">
    <h2>Como cada resposta é montada</h2>
-   <p className="muted">Nesta ordem. Se algo pedir o contrário das regras fixas, valem as regras fixas.</p>
+   <p className="muted">Nesta ordem. Se algo pedir o contrário das regras fixas, valem as regras fixas. Entre as fontes, o site vale mais que o conhecimento.</p>
    <ol>{PASSOS.map((p,i)=><li key={p.titulo}><button type="button" onClick={()=>irPara(p.aba,p.detalhe)}><span className="donatella-passo">{p.fixo?<Lock size={14} aria-hidden="true"/>:i+1}</span><strong>{p.titulo}</strong><small>{p.texto}</small></button></li>)}</ol>
   </section>
   {motivos.length>0&&<section className="panel donatella-bloco" aria-label="Por que ela passou para a equipe">

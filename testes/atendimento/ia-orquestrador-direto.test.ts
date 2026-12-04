@@ -21,7 +21,8 @@ it('orienta esclarecer preferências com o cliente sem dispensar fatos e dúvida
   expect(corpo.system).toContain('Essa falta de preferência não exige apoio humano');
   expect(corpo.system).toContain('Todo fato da resposta deve estar nas fontes selecionadas');
   expect(corpo.system).toContain('Não invente produto, equivalência ou rendimento');
-  expect(corpo.system).toContain('fontes conflitantes, identidade de produto não confirmada ou condição comercial essencial sem fonte');
+  expect(corpo.system).toContain('vale a de nível mais alto, nesta ordem: site, equipe (resposta da equipe para esta conversa) e conhecimento');
+  expect(corpo.system).toContain('quando a contradição for entre fontes do mesmo nível e importar para a resposta, quando a identidade de produto não estiver confirmada ou quando faltar fonte para uma condição comercial essencial');
   expect(corpo.system).toContain('Preserve as revisões humanas obrigatórias e as ferramentas autorizadas');
   expect(corpo.system).toContain('perfil de estilo ou referência legada como fonte de preços');
   expect(corpo.tools).toBeUndefined();

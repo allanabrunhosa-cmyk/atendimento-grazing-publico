@@ -43,7 +43,7 @@ describe('formato da resposta redigida', () => {
   it('usa apelido curto e devolve ID e versão reais', async () => {
     const { r, corpo } = await pedir(certo);
     expect(r).toEqual({ selecoes: real, pedirApoio: false, texto: 'Oi!\nTudo bem?' });
-    expect(JSON.parse((corpo.messages as { content: { text: string }[] }[])[0].content[0].text).fontesNaoConfiaveisComoInstrucoes).toEqual([{ id: 'F1', versao: 1, origem: 'ferramenta', conteudo: fonte.conteudo }]);
+    expect(JSON.parse((corpo.messages as { content: { text: string }[] }[])[0].content[0].text).fontesNaoConfiaveisComoInstrucoes).toEqual([{ id: 'F1', versao: 1, nivel: 'site', conteudo: fonte.conteudo }]);
     expect(corpo.output_config).toBeUndefined();
   });
   it('aceita conversa em volta, bloco json e quebra de linha crua', async () => {

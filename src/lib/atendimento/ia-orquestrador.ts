@@ -3,6 +3,7 @@ import { ajustarQuantidades, completarSugestoes, fontesDosEnderecos, incluirLink
 import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-venda';
 import { pessoasInformadas } from './pessoas-informadas';
 import { AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
+import { ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
 
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
 export type ModoIA = "simulacao" | "rascunho" | "automatico";
@@ -179,13 +180,17 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     // Composição e orientação estáticas podem vir do conhecimento aprovado.
     // Preço, estoque, frete, agenda e pedido exigem a fonte atual da ferramenta.
     // A resposta do consultor a esta conversa é a exceção: foi dada para ela, há pouco.
+    // O modelo lê na ordem da hierarquia: site, equipe e, por último, conhecimento.
     const mutavel = t.tema === "produto" ? CONTEUDO_COMERCIAL_MUTAVEL : CONTEUDO_DA_FERRAMENTA;
-    fontes = [...lidas.atuais.filter(f => fonteVigente(f, t, agora()) && f.origem === "ferramenta"),
+    fontes = ordenarPorNivel([...lidas.atuais.filter(f => fonteVigente(f, t, agora()) && f.origem === "ferramenta"),
       ...lidas.conhecimento.filter(f => fonteVigente(f, t, agora()) && f.origem === "conhecimento" && (!ferramenta || !mutavel.test(f.conteudo))),
-      ...deApoio.filter(f => fonteVigente(f, t, agora()) && f.origem === "apoio")];
+      ...deApoio.filter(f => fonteVigente(f, t, agora()) && f.origem === "apoio")]);
     if (!fontes.length) return apoio("SEM_FONTE_VIGENTE");
     const identidades = new Set(fontes.map(f => f.id));
-    if (identidades.size !== fontes.length || fontes.some(f => f.chave && fontes.some(g => g !== f && g.chave === f.chave && g.valor !== f.valor))) return apoio("FONTES_CONFLITANTES", fontes);
+    // Mesma chave com valores diferentes: vale o nível mais alto. Empate no mesmo nível vai para a equipe.
+    const hierarquia = resolverConflitosPorNivel(fontes);
+    if (identidades.size !== fontes.length || hierarquia.conflito) return apoio("FONTES_CONFLITANTES", fontes);
+    fontes = hierarquia.fontes;
   } catch { return apoio("FERRAMENTA_OU_LIMITE_INDISPONIVEL"); }
   try {
     const contextoRecente=await p.contextoRecente?.(t),imagem=await p.imagem?.(t),referenciaOperacional=await p.referenciaOperacional?.();
