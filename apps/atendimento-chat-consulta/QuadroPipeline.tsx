@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type DragEvent} from 'react';
-import {ChevronLeft,ChevronRight,ExternalLink,MessageSquare,RefreshCw,X} from 'lucide-react';
+import {AlarmClock,ChevronLeft,ChevronRight,ExternalLink,MessageSquare,RefreshCw,TriangleAlert,X} from 'lucide-react';
 import {Dialog,DialogClose,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '../../src/components/ui/dialog';
 import {CampoBusca} from '../../src/components/campo-busca';
 import {Escolha} from './operacao-ui';
@@ -22,6 +22,37 @@ const telefoneFormatado=(v:string)=>v.replace(/^55(\d{2})(\d{4,5})(\d{4})$/,'($1
 export const formatarQuantidadeQuadro=(q:number)=>q.toLocaleString('pt-BR',{maximumFractionDigits:3});
 const diasNaEtapa=(desde:string,agora:number)=>Math.max(0,Math.floor((agora-Date.parse(desde))/86400000));
 const ATUALIZAR_A_CADA_MS=60000,ITENS_NO_CARD=3;
+
+/** Dia de hoje em São Paulo, AAAA-MM-DD. */
+const DIA_SAO_PAULO=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+export type AlertaEntregaQuadro={nivel:'atencao'|'perto'|'amanha'|'hoje'|'passou';dias:number;texto:string};
+/**
+ * Só orçamentos: quanto mais perto da entrega, mais forte o alerta, para a equipe não
+ * esquecer o follow-up. Até 7 dias, amarelo; até 3, laranja; amanhã, vermelho; hoje,
+ * faixa vermelha. Conta o dia de São Paulo. Pago, Impresso e os outros não têm alerta.
+ */
+export function alertaEntregaQuadro(card:Pick<CardQuadroOperacao,'chave'|'entregaEm'>,agora:number):AlertaEntregaQuadro|null{
+ if(card.chave!=='orcamento'||!card.entregaEm||!/^\d{4}-\d\d-\d\d/.test(card.entregaEm))return null;
+ const dias=Math.round((Date.parse(card.entregaEm.slice(0,10)+'T00:00:00Z')-Date.parse(DIA_SAO_PAULO.format(agora)+'T00:00:00Z'))/86400000);
+ if(!Number.isFinite(dias)||dias>7)return null;
+ // Orçamento vencido vai sozinho para Perdido; fica aqui se a equipe o trouxe de volta.
+ if(dias<0)return {nivel:'passou',dias,texto:'Entrega passou'};
+ if(dias===0)return {nivel:'hoje',dias,texto:'Entrega hoje'};
+ if(dias===1)return {nivel:'amanha',dias,texto:'Entrega amanhã'};
+ return {nivel:dias<=3?'perto':'atencao',dias,texto:`Entrega em ${dias} dias`};
+}
+/** Em Orçamento, a entrega mais próxima fica no topo e o card sem data, no fim. As outras colunas seguem a ordem do servidor. */
+export function ordenarCardsColuna(chave:ChaveEtapaQuadro,cards:CardQuadroOperacao[]){
+ if(chave!=='orcamento')return cards;
+ const data=(c:CardQuadroOperacao)=>c.entregaEm?.slice(0,10)??'9999-99-99';
+ return cards.map((c,i)=>({c,i})).sort((a,b)=>data(a.c)<data(b.c)?-1:data(a.c)>data(b.c)?1:a.i-b.i).map(v=>v.c);
+}
+/** Resumo no topo de Orçamento: só o que pede follow-up já (até 3 dias). */
+export function resumoAlertasOrcamento(cards:CardQuadroOperacao[],agora:number){
+ const n={passou:0,hoje:0,amanha:0,perto:0};
+ for(const c of cards){const a=alertaEntregaQuadro(c,agora);if(a&&a.nivel!=='atencao')n[a.nivel]++;}
+ return [n.passou?`${n.passou} já ${n.passou===1?'passou':'passaram'}`:'',n.hoje?`${n.hoje} hoje`:'',n.amanha?`${n.amanha} amanhã`:'',n.perto?`${n.perto} em até 3 dias`:''].filter(Boolean);
+}
 
 /** Soma em centavos para não acumular erro de ponto flutuante. */
 export function totalColunaQuadro(cards:Pick<CardQuadroOperacao,'valor'>[]){return cards.reduce((s,c)=>s+(c.valor===null?0:Math.round(Number(c.valor)*100)),0)/100;}
@@ -47,7 +78,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
  },[cliente,avisar,falhar,carregar,abrirCard,podeAdicionar]);
  const etapas=useMemo(()=>quadro?.etapas??[],[quadro]);
  const visiveis=useMemo(()=>filtrarCardsQuadro(quadro?.cards??[],busca),[quadro,busca]);
- const aberto=quadro?.cards.find(c=>c.id===abertoId)??null;
+ const aberto=quadro?.cards.find(c=>c.id===abertoId)??null,alertaAberto=aberto?alertaEntregaQuadro(aberto,agora):null;
 
  async function mover(card:CardQuadroOperacao,etapaId:string){
   const etapa=etapas.find(e=>e.id===etapaId);if(!etapa||card.etapaId===etapaId||!podeEditar||movendo.current.has(card.id))return;
@@ -73,13 +104,15 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
   {podeEditar&&<p className="muted quadro-ajuda">Arraste um card para mudar de coluna. Quando o pedido mudar de status no site, o card segue o site.</p>}
   {quadro===null?<p role="status">Carregando o pipeline…</p>:!etapas.length?<p className="empty-state">O quadro ainda não foi preparado no servidor.</p>:<div className="quadro-colunas" role="list">
    {etapas.map(etapa=>{
-    const cards=visiveis.filter(c=>c.etapaId===etapa.id),recolhida=etapa.chave==='perdido'&&!perdidoAberto,total=totalColunaQuadro(cards);
+    const cards=ordenarCardsColuna(etapa.chave,visiveis.filter(c=>c.etapaId===etapa.id)),recolhida=etapa.chave==='perdido'&&!perdidoAberto,total=totalColunaQuadro(cards);
+    const alertas=etapa.chave==='orcamento'?resumoAlertasOrcamento(cards,agora):[];
     return <div role="listitem" key={etapa.id} className={'quadro-coluna'+(recolhida?' recolhida':'')+(alvo===etapa.id?' alvo':'')} data-chave={etapa.chave}
      onDragOver={podeEditar?e=>{e.preventDefault();e.dataTransfer.dropEffect='move';if(alvo!==etapa.id)setAlvo(etapa.id);}:undefined} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setAlvo(a=>a===etapa.id?null:a);}} onDrop={podeEditar?e=>soltar(e,etapa.id):undefined}>
      <header className="quadro-coluna-topo">
       {etapa.chave==='perdido'?<button className="quadro-recolher" aria-expanded={!recolhida} onClick={()=>setPerdidoAberto(v=>!v)} aria-label={recolhida?'Mostrar a coluna Perdido':'Recolher a coluna Perdido'}>{recolhida?<ChevronLeft size={16}/>:<ChevronRight size={16}/>}<h3>{etapa.titulo}</h3></button>:<h3>{etapa.titulo}</h3>}
       <span className="quadro-contagem" aria-label={cards.length===1?'1 card':`${cards.length} cards`}>{cards.length}</span>
       {!recolhida&&total>0&&<span className="quadro-total">{moeda.format(total)}</span>}
+      {alertas.length>0&&<p className="quadro-coluna-alertas" aria-label={'Entregas próximas: '+alertas.join(', ')}><TriangleAlert size={13} aria-hidden/> {alertas.join(' · ')}</p>}
      </header>
      {!recolhida&&<ul className="quadro-cards">{cards.map(c=><li key={c.id}><CardQuadro card={c} agora={agora} arrastavel={podeEditar} arrastando={arrastando===c.id} aoArrastar={()=>setArrastando(c.id)} aoSoltar={()=>{setArrastando(null);setAlvo(null);}} abrir={()=>abrirCard(c)}/></li>)}{!cards.length&&<li className="quadro-vazio">{busca.trim()?'Nada encontrado':'Sem cards'}</li>}</ul>}
     </div>;
@@ -105,7 +138,7 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
      <dt>E-mail</dt><dd>{aberto.cliente.email??'Não informado'}</dd>
      <dt>Origem</dt><dd>{aberto.origem??'Não informada'}</dd>
      <dt>Data do orçamento</dt><dd>{aberto.orcamentoEm?diaLocal(aberto.orcamentoEm):'Sem orçamento'}</dd>
-     <dt>Data de entrega</dt><dd>{aberto.entregaEm?formatarDiaQuadro(aberto.entregaEm):'Não agendada'}</dd>
+     <dt>Data de entrega</dt><dd>{aberto.entregaEm?formatarDiaQuadro(aberto.entregaEm):'Não agendada'}{alertaAberto&&<span className={'quadro-alerta '+(alertaAberto.nivel==='hoje'||alertaAberto.nivel==='passou'?'amanha':alertaAberto.nivel)}>{alertaAberto.texto}</span>}</dd>
      {aberto.perdidoPorPrazo&&<><dt>Perdido</dt><dd>Automático: a entrega passou com o pedido ainda em orçamento. Se a data mudar no site para hoje ou depois, o card volta para Orçamento.</dd></>}
     </dl>
    </div>
@@ -125,7 +158,9 @@ export default function QuadroPipeline({cliente,sessao,falhar,avisar,abrirConver
 
 function CardQuadro({card,agora,arrastavel,arrastando,aoArrastar,aoSoltar,abrir}:{card:CardQuadroOperacao;agora:number;arrastavel:boolean;arrastando:boolean;aoArrastar:()=>void;aoSoltar:()=>void;abrir:()=>void}){
  const dias=diasNaEtapa(card.etapaDesde,agora),parado=(['orcamento','novo_lead'] as ChaveEtapaQuadro[]).includes(card.chave)&&dias>=3;
- return <button type="button" className={'quadro-card'+(arrastando?' arrastando':'')} draggable={arrastavel} onDragStart={e=>{e.dataTransfer.setData('text/plain',card.id);e.dataTransfer.effectAllowed='move';aoArrastar();}} onDragEnd={aoSoltar} onClick={abrir} aria-label={`${card.titulo}. Abrir card`}>
+ const alerta=alertaEntregaQuadro(card,agora),faixa=alerta?.nivel==='hoje'||alerta?.nivel==='passou';
+ return <button type="button" className={'quadro-card'+(arrastando?' arrastando':'')+(alerta?' alerta-'+alerta.nivel:'')} draggable={arrastavel} onDragStart={e=>{e.dataTransfer.setData('text/plain',card.id);e.dataTransfer.effectAllowed='move';aoArrastar();}} onDragEnd={aoSoltar} onClick={abrir} aria-label={`${card.titulo}.${alerta?` ${alerta.texto}.`:''} Abrir card`}>
+  {faixa&&<span className="quadro-alerta-faixa"><AlarmClock size={14} aria-hidden/>{alerta.texto}</span>}
   {card.pedido&&<span className="quadro-card-numero">Pedido nº {card.pedido}</span>}
   <span className="quadro-card-titulo">{card.titulo}</span>
   {card.valor!==null&&<span className="quadro-card-valor">{formatarValorQuadro(card.valor)}</span>}
@@ -134,6 +169,7 @@ function CardQuadro({card,agora,arrastavel,arrastando,aoArrastar,aoSoltar,abrir}
    {card.orcamentoEm&&<span>Orçamento {diaLocal(card.orcamentoEm)}</span>}
    {card.entregaEm&&<span>Entrega {formatarDiaQuadro(card.entregaEm)}</span>}
   </span>
+  {alerta&&!faixa&&<span className={'quadro-alerta '+alerta.nivel}>{alerta.nivel!=='atencao'&&<TriangleAlert size={12} aria-hidden/>}{alerta.texto}</span>}
   <span className="quadro-card-rodape">
    {card.origem&&<span className="chip">{card.origem}</span>}
    {!card.conversaId&&<span className="chip quadro-sem-conversa">Sem conversa</span>}

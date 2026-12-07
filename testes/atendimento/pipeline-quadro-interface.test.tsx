@@ -2,7 +2,7 @@
 import React from 'react';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
-import QuadroPipeline,{filtrarCardsQuadro,formatarDiaQuadro,totalColunaQuadro} from '../../apps/atendimento-chat-consulta/QuadroPipeline';
+import QuadroPipeline,{alertaEntregaQuadro,filtrarCardsQuadro,formatarDiaQuadro,ordenarCardsColuna,resumoAlertasOrcamento,totalColunaQuadro} from '../../apps/atendimento-chat-consulta/QuadroPipeline';
 import {criarClienteOperacao,type CardQuadroOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 
 const em='2026-12-04T13:00:00.000Z';
@@ -19,6 +19,8 @@ function fixture(permissoes=['consultar','pipeline.visualizar','pipeline.editar'
   card('a','e1',{titulo:'Marina Exemplo',valor:'1250.50'}),
   card('b','e2',{titulo:'Empresa Exemplo Ltda',valor:'0.10',pedido:'90001',pedidoUrl:'https://loja-ficticia.test/wp-admin/post.php?post=90001&action=edit',statusPedido:'on-hold',origem:'Lançado pela equipe',cliente:cliente('Carla Exemplo',{empresa:'Empresa Exemplo Ltda',cnpj:'12345678000100',telefone:'5500999990001'}),orcamentoEm:em,entregaEm:'2026-12-12',conversaId:null,itens:[{nome:'Tábua de frios para 10',quantidade:2,opcoes:[]},{nome:'Mini sanduíches - 20 un',quantidade:3,opcoes:[{nome:'Sabor 1',valor:'Caprese'},{nome:'Sabor 2',valor:'Salame'}]},{nome:'Pão de queijo',quantidade:1.5,opcoes:[]},{nome:'Suco de laranja',quantidade:15,opcoes:[]},{nome:'Kit descartáveis',quantidade:3,opcoes:[]}]}),
   card('c','e2',{valor:'0.20'}),
+  card('f','e2',{titulo:'Orçamento para amanhã',pedido:'90010',statusPedido:'on-hold',entregaEm:'2026-12-05'}),
+  card('g','e4',{titulo:'Impresso para hoje',pedido:'90011',statusPedido:'em-producao',entregaEm:'2026-12-04'}),
   card('d','e6',{titulo:'Pedido negado'}),
   card('e','e6',{titulo:'Evento vencido',pedido:'90009',statusPedido:'on-hold',entregaEm:'2026-12-02',perdidoPorPrazo:true}),
  ];
@@ -57,11 +59,45 @@ describe('ajudas do quadro',()=>{
  });
 });
 
+describe('alerta de entrega dos orçamentos',()=>{
+ const agora=Date.parse('2026-12-04T13:00:00Z');
+ const em=(entregaEm:string|null,chave:CardQuadroOperacao['chave']='orcamento',quando=agora)=>alertaEntregaQuadro({chave,entregaEm},quando);
+ it('cresce conforme a entrega chega',()=>{
+  expect(em('2026-12-12')).toBeNull();
+  expect(em('2026-12-11')).toEqual({nivel:'atencao',dias:7,texto:'Entrega em 7 dias'});
+  expect(em('2026-12-08')).toMatchObject({nivel:'atencao',dias:4});
+  expect(em('2026-12-07')).toEqual({nivel:'perto',dias:3,texto:'Entrega em 3 dias'});
+  expect(em('2026-12-06')).toMatchObject({nivel:'perto',dias:2});
+  expect(em('2026-12-05')).toEqual({nivel:'amanha',dias:1,texto:'Entrega amanhã'});
+  expect(em('2026-12-04')).toEqual({nivel:'hoje',dias:0,texto:'Entrega hoje'});
+  expect(em('2026-12-03')).toEqual({nivel:'passou',dias:-1,texto:'Entrega passou'});
+ });
+ it('só vale para Orçamento e com data',()=>{
+  for(const chave of ['novo_lead','pago','impresso','entregue','perdido'] as const)expect(em('2026-12-04',chave)).toBeNull();
+  expect(em(null)).toBeNull();expect(em('data-ruim')).toBeNull();
+ });
+ it('conta o dia de São Paulo, não o de UTC',()=>{
+  // 22h de 04/12 em São Paulo já é 05/12 em UTC: a entrega de 05/12 ainda é amanhã.
+  expect(em('2026-12-05','orcamento',Date.parse('2026-12-05T01:00:00Z'))?.nivel).toBe('amanha');
+  expect(em('2026-12-05','orcamento',Date.parse('2026-12-05T03:30:00Z'))?.nivel).toBe('hoje');
+ });
+ it('ordena Orçamento pela entrega mais próxima e deixa as outras colunas como vieram',()=>{
+  const lista=[card('x','e2',{entregaEm:'2026-12-10'}),card('y','e2'),card('z','e2',{entregaEm:'2026-12-05'}),card('w','e2',{entregaEm:'2026-12-05'})];
+  expect(ordenarCardsColuna('orcamento',lista).map(c=>c.id)).toEqual(['z','w','x','y']);
+  expect(ordenarCardsColuna('pago',lista).map(c=>c.id)).toEqual(['x','y','z','w']);
+ });
+ it('resume só o que pede follow-up já',()=>{
+  const lista=['2026-12-03','2026-12-04','2026-12-04','2026-12-05','2026-12-07','2026-12-09'].map((d,i)=>card('r'+i,'e2',{entregaEm:d}));
+  expect(resumoAlertasOrcamento(lista,agora)).toEqual(['1 já passou','2 hoje','1 amanhã','1 em até 3 dias']);
+  expect(resumoAlertasOrcamento([card('s','e2',{entregaEm:'2026-12-09'})],agora)).toEqual([]);
+ });
+});
+
 describe('quadro do pipeline',()=>{
  it('mostra as colunas com contagem e total, e Perdido recolhida',async()=>{
   const f=fixture();await f.abrir();
   const orcamento=within(coluna('orcamento'));
-  expect(orcamento.getByLabelText('2 cards')).toBeTruthy();expect(orcamento.getByText('R$ 0,30')).toBeTruthy();
+  expect(orcamento.getByLabelText('3 cards')).toBeTruthy();expect(orcamento.getByText('R$ 0,30')).toBeTruthy();
   expect(within(coluna('pago')).getByText('Sem cards')).toBeTruthy();expect(within(coluna('pago')).queryByText(/R\$/)).toBeNull();
   expect(within(coluna('perdido')).getByLabelText('2 cards')).toBeTruthy();expect(screen.queryByRole('button',{name:'Pedido negado. Abrir card'})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Mostrar a coluna Perdido'}));
@@ -110,6 +146,20 @@ describe('quadro do pipeline',()=>{
   const d=within(await screen.findByRole('dialog'));
   expect(d.getByText(/^Automático: a entrega passou com o pedido ainda em orçamento\./)).toBeTruthy();
   expect(d.getByText('02/12/2026')).toBeTruthy();
+ });
+ it('orçamento perto da entrega tem alerta, sobe na coluna e aparece no resumo; outras colunas não',async()=>{
+  const f=fixture();await f.abrir();
+  const orcamento=coluna('orcamento');
+  expect(within(orcamento).getByLabelText('Entregas próximas: 1 amanhã').textContent).toMatch(/1 amanhã/);
+  const nomes=within(orcamento).getAllByRole('button').map(b=>b.getAttribute('aria-label'));
+  expect(nomes[0]).toBe('Orçamento para amanhã. Entrega amanhã. Abrir card');
+  expect(nomes.indexOf('Empresa Exemplo Ltda. Abrir card')).toBeLessThan(nomes.indexOf('Card c. Abrir card'));
+  const amanha=screen.getByRole('button',{name:'Orçamento para amanhã. Entrega amanhã. Abrir card'});
+  expect(amanha.className).toContain('alerta-amanha');expect(within(amanha).getByText('Entrega amanhã')).toBeTruthy();
+  const impresso=screen.getByRole('button',{name:'Impresso para hoje. Abrir card'});
+  expect(impresso.className).not.toContain('alerta');expect(within(coluna('impresso')).queryByLabelText(/Entregas próximas/)).toBeNull();
+  fireEvent.click(amanha);
+  expect(within(await screen.findByRole('dialog')).getByText('Entrega amanhã')).toBeTruthy();
  });
  it('lead sem pedido não mostra número nem produtos',async()=>{
   const f=fixture();await f.abrir();
