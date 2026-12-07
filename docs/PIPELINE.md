@@ -30,6 +30,20 @@ Novo pedido (`pending`) e rascunho não mexem no quadro.
   no lead sem pedido, o valor digitado), data do orçamento, data de entrega (`exwfood_date_deli_unix`), origem (último
   clique gravado pelo site; pedido lançado no painel do site aparece como "Lançado
   pela equipe") e os dados do cliente (nome, empresa, CNPJ, telefone e e-mail).
+- **Alerta de entrega nos orçamentos.** Serve para a equipe não esquecer o follow-up.
+  Só aparece na coluna Orçamento: Pago, Impresso e as outras não têm alerta. Conta
+  os dias até a entrega pelo dia de São Paulo, e o alerta cresce assim:
+  - de 4 a 7 dias, selo amarelo;
+  - de 2 a 3 dias, selo laranja e borda;
+  - amanhã, selo e contorno vermelhos;
+  - hoje, faixa vermelha no topo do card;
+  - data já passada, a mesma faixa com "Entrega passou". Isso só acontece se a
+    equipe trouxe o card de volta, porque o orçamento vencido vai sozinho para Perdido.
+
+  Em Orçamento, a entrega mais próxima fica no topo, e o card sem data fica no fim. O
+  topo da coluna resume o que é para já, por exemplo "1 hoje · 2 amanhã · 1 em até 3
+  dias". Tudo é calculado no painel, sem banco e sem mensagem, e o painel recalcula a
+  cada minuto.
 - **Quanto tempo fica.** Entregue sai do quadro depois de 7 dias e Perdido depois de
   30. Os dois continuam no banco e entram nos números.
 - **Histórico.** Cada mudança de coluna fica em `negocio_movimento`, com quem moveu
