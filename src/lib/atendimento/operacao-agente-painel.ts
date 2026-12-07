@@ -10,6 +10,7 @@ import {objetoOperacao,validarIdOperacao,validarTextoOperacao,validarVersaoOpera
 import {MOTIVO_SEM_RESPOSTA_NECESSARIA,orquestrarIA,type FonteIA,type TarefaIA,type DecisaoIA,type RepositorioIA} from './ia-orquestrador';
 import {criarProvedorEvidenciasDireto} from './ia-orquestrador-direto';
 import type {ObservacaoConsumoIA} from './ia-direta';
+import {motivoFalhaIA,textoFalhaIA} from './ia-falhas';
 import {conferirHorarioAgente,type HorariosAgente} from './operacao-horarios';
 import {AVISO_ENSAIO_DONATELLA,fontesFerramentaEnsaio,fontesConhecimentoEnsaio} from './operacao-agente-ensaio';
 
@@ -145,7 +146,9 @@ export async function testarAgente(d:DependenciasPainel&{configuracao:()=>Promis
   decisao=r;
   // Só "ok", agradecimento ou emoji sem fonte: na operação ela fica quieta e nada vai para a equipe.
   const quieta=r.estado==='invalidado'&&r.motivo===MOTIVO_SEM_RESPOSTA_NECESSARIA;
-  resultado={estado:r.estado==='rascunho'||quieta?'concluido':observacao?.resultado==='incerta'?'incerto':r.estado==='invalidado'?'falha':'apoio',texto:AVISO_ENSAIO_DONATELLA+'\n\n'+(quieta?'A Donatella não responderia: a mensagem só confirma, agradece ou reage, e não há o que passar à equipe.':r.texto?(r.estado==='aguardando_apoio'?r.texto+'\n\nCom esta mensagem, a Donatella também chamaria a equipe.':r.texto):'A Donatella encaminharia esta questão para a equipe. Nenhuma mensagem foi enviada.'),...(r.motivo?{motivo:r.motivo}:{}),fontes:r.fontes,provedor,modelo:c.modelo,versao:p.versao,enviosReais:false,reservaCentavos,...(observacao?{consumo:observacao.consumo}:{})};
+  // A chamada falhou no provedor: o teste diz o motivo em vez de "encaminharia à equipe".
+  const falhou=observacao?.resultado==='recusada'||observacao?.resultado==='incerta'?textoFalhaIA(motivoFalhaIA(observacao.consumo),observacao.provedor):null;
+  resultado={estado:observacao?.resultado==='recusada'?'falha':r.estado==='rascunho'||quieta?'concluido':observacao?.resultado==='incerta'?'incerto':r.estado==='invalidado'?'falha':'apoio',texto:AVISO_ENSAIO_DONATELLA+'\n\n'+(falhou?`A chamada à IA falhou: ${falhou.motivo}. ${falhou.acao}`:quieta?'A Donatella não responderia: a mensagem só confirma, agradece ou reage, e não há o que passar à equipe.':r.texto?(r.estado==='aguardando_apoio'?r.texto+'\n\nCom esta mensagem, a Donatella também chamaria a equipe.':r.texto):'A Donatella encaminharia esta questão para a equipe. Nenhuma mensagem foi enviada.'),...(r.motivo?{motivo:r.motivo}:{}),fontes:r.fontes,provedor,modelo:c.modelo,versao:p.versao,enviosReais:false,reservaCentavos,...(observacao?{consumo:observacao.consumo}:{})};
  }catch{resultado={estado:observacao?.resultado==='incerta'?'incerto':'falha',texto:'Não foi possível confirmar a resposta. O teste não foi repetido e não enviou WhatsApp.',motivo:decisao?.motivo??'PROVEDOR_OU_LIMITE_INDISPONIVEL',fontes:[],provedor,modelo:c.modelo,versao:p.versao,enviosReais:false,reservaCentavos,...(observacao?{consumo:observacao.consumo}:{})};}
  await d.operacao.transacao(tx=>tx.query('UPDATE atendimento_operacao.agente_teste SET estado=$2,resultado=$3::jsonb,concluida_em=now() WHERE id=$1 AND resultado IS NULL',[p.idempotencia,resultado.estado,JSON.stringify(resultado)]));
  return resultado;

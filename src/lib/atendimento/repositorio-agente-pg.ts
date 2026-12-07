@@ -7,6 +7,7 @@ import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
 import {LIMITE_REGRAS_GRAZING,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
+import {falhaSeguidaIA,type ChamadaIARegistrada} from './ia-falhas';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { contextoAtualIA, type ContextoIA, type DecisaoIA, type LimitesIA, type PendenciaApoioIA, type RepositorioIA, type TarefaIA, type TemaIA } from './ia-orquestrador';
@@ -338,6 +339,12 @@ export class RepositorioAgentePg implements RepositorioIA {
   const r=await tx.query(`SELECT count(*)::int total,count(*) FILTER(WHERE decisao IS NULL)::int pendentes,count(*) FILTER(WHERE decisao->>'estado' IN ('apoio_pendente','aguardando_apoio'))::int apoio,count(*) FILTER(WHERE decisao->>'estado'='rascunho')::int rascunhos,count(*) FILTER(WHERE decisao->>'motivo' IN ('PROVEDOR_OU_LIMITE_INDISPONIVEL','FERRAMENTA_OU_LIMITE_INDISPONIVEL') OR decisao->>'falha'='APOIO_INDISPONIVEL')::int falhas,max(atualizada_em) ultima_atividade_em FROM atendimento_operacao.agente_tarefa WHERE empresa_id=$1`,[this.empresaId]);
   const motivos=await tx.query(`SELECT decisao->>'motivo' motivo,count(*)::int total FROM atendimento_operacao.agente_tarefa WHERE empresa_id=$1 AND decisao->>'estado' IN ('apoio_pendente','aguardando_apoio') AND decisao->>'motivo' ~ '^[A-Z_]{1,100}$' GROUP BY decisao->>'motivo' ORDER BY total DESC LIMIT 10`,[this.empresaId]);return {...r.rows[0],motivos:motivos.rows};
  });}
+ /** Chamadas à IA da última semana, da mais nova para a mais antiga, até a última
+  * resposta. Só as concluídas: uma chamada em curso não conta como falha. */
+ async falhaIA(agora=Date.now()){return this.tx(async tx=>{
+  const r=await tx.query<{resultado:ChamadaIARegistrada['resultado'];em:Date;provedor:string;consumo:Record<string,unknown>}>(`SELECT resultado,concluida_em em,provedor,consumo FROM atendimento_operacao.agente_consumo WHERE empresa_id=$1 AND operacao='inferencia' AND concluida_em IS NOT NULL AND concluida_em>now()-interval '7 days' ORDER BY concluida_em DESC,id DESC LIMIT 500`,[this.empresaId]);
+  return falhaSeguidaIA(r.rows.map(v=>({resultado:v.resultado,em:v.em,provedor:v.provedor,...(typeof v.consumo?.statusHttp==='number'?{statusHttp:v.consumo.statusHttp}:{}),...(typeof v.consumo?.erroTipo==='string'?{erroTipo:v.consumo.erroTipo}:{}),...(typeof v.consumo?.erroCodigo==='string'?{erroCodigo:v.consumo.erroCodigo}:{})})),agora);
+ });}
  async evento(tarefaId:string|null,codigo:string) {if(!/^[A-Z_]{1,100}$/.test(codigo))throw Error('AGENTE_EVENTO_INVALIDO');return this.tx(tx=>tx.query('INSERT INTO atendimento_operacao.agente_evento(id,tarefa_id,codigo) VALUES($1,$2,$3)',[randomUUID(),tarefaId,codigo]));}
  async iniciarInferencia(t:TarefaIA,versao:number,provedor:ProvedorAgente,modelo:string){return this.tx(async tx=>{
   const cfg=await travarConfiguracaoTx(tx);
@@ -352,6 +359,9 @@ export class RepositorioAgentePg implements RepositorioIA {
   const consumo:Record<string,string|number|boolean>={observado:o.consumo.observado};
   for(const k of ['tokensEntrada','tokensSaida','tokensTotal','tokensCacheLeitura','tokensCacheGravacao','tokensRaciocinio','tokensFerramentas'] as const){const v=o.consumo[k];if(v!==undefined){if(!Number.isSafeInteger(v)||v<0||v>1_000_000_000)throw Error('AGENTE_CONSUMO_INVALIDO');consumo[k]=v;}}
   for(const k of ['modeloObservado','respostaId','requisicaoId'] as const){const v=o.consumo[k];if(v!==undefined){if(typeof v!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(v))throw Error('AGENTE_CONSUMO_INVALIDO');consumo[k]=v;}}
+  // Motivo da falha, sem o texto do erro: status HTTP, tipo e código do provedor.
+  if(o.consumo.statusHttp!==undefined){if(!Number.isSafeInteger(o.consumo.statusHttp)||o.consumo.statusHttp<100||o.consumo.statusHttp>599)throw Error('AGENTE_CONSUMO_INVALIDO');consumo.statusHttp=o.consumo.statusHttp;}
+  for(const k of ['erroTipo','erroCodigo'] as const){const v=o.consumo[k];if(v!==undefined){if(typeof v!=='string'||!/^[A-Za-z0-9_.:-]{1,80}$/.test(v))throw Error('AGENTE_CONSUMO_INVALIDO');consumo[k]=v;}}
   return this.tx(async tx=>{
    // A reserva permanece mesmo quando a configuração mudou em plena chamada.
    // Metadados do fornecedor são preservados sem conteúdo, prompt ou credencial.

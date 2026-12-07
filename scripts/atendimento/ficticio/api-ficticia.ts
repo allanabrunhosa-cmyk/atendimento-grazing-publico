@@ -22,6 +22,7 @@ import type { IdentidadeOperacao } from '../../../src/lib/atendimento/operacao-t
 import { CAPACIDADES_ATENDIMENTO } from '../../../src/lib/permissoes/atendimento';
 import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
 import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
+import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../../src/lib/atendimento/ia-falhas';
 import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
 
 /** API do painel para o ambiente fictício local (npm run dev:ficticio).
@@ -128,7 +129,14 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   // Teto fictício do limite diário (o real vem da configuração privada do servidor).
   const TETO_DIA_FICTICIO = 1000;
   const reiniciaDiaUTC = () => { const d = agora(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString(); };
-  const estadoAgente = () => ({ ...configuracaoAgente, provedor: configuracaoAgente.provedor ?? 'anthropic', versao: versaoAgente, moedaOrcamento: 'USD', consumo: { moeda: 'USD' as const, reservaDiaCentavos: 0, totalReservadoCentavos: 0, limiteDiaCentavos: configuracaoAgente.custoCentavosDia, tetoDiaCentavos: TETO_DIA_FICTICIO, reiniciaDiaEm: reiniciaDiaUTC(), cobrancaConciliada: false as const }, inferenciaHabilitada: false, credenciais: { anthropic: false, woo: false, voz: false }, enviosReais: false, prontoParaLigar: false, pendencias: ['Ambiente fictício: a Donatella não chama a IA, não consulta o site e não envia mensagens.'], estadoEfetivo: 'desligada', enviosHumanosHabilitados: false, idioma: 'pt-BR', fusoHorario: 'America/Sao_Paulo', horario: null, controle: { habilitada: false, ativadaEm: null }, teste: { disponivel: true, pendencias: [], limiteTotalCentavos: 0, reservadoCentavos: 0 } });
+  /** Para ver o aviso de IA falhando no painel fictício: DONATELLA_FICTICIA_FALHA_IA=chave_recusada (ou outro motivo). */
+  const falhaIAFicticia = (): FalhaSeguidaIA | null => {
+    const motivo = process.env.DONATELLA_FICTICIA_FALHA_IA as MotivoFalhaIA | undefined;
+    if (!motivo || !MOTIVOS_FALHA_IA.includes(motivo)) return null;
+    const ultima = agora().getTime();
+    return { motivo, provedor: 'anthropic', falhas: 3, desde: new Date(ultima - 3600000).toISOString(), ultimaEm: new Date(ultima).toISOString() };
+  };
+  const estadoAgente = () => ({ falhaIA: falhaIAFicticia(), ...configuracaoAgente, provedor: configuracaoAgente.provedor ?? 'anthropic', versao: versaoAgente, moedaOrcamento: 'USD', consumo: { moeda: 'USD' as const, reservaDiaCentavos: 0, totalReservadoCentavos: 0, limiteDiaCentavos: configuracaoAgente.custoCentavosDia, tetoDiaCentavos: TETO_DIA_FICTICIO, reiniciaDiaEm: reiniciaDiaUTC(), cobrancaConciliada: false as const }, inferenciaHabilitada: false, credenciais: { anthropic: false, woo: false, voz: false }, enviosReais: false, prontoParaLigar: false, pendencias: ['Ambiente fictício: a Donatella não chama a IA, não consulta o site e não envia mensagens.'], estadoEfetivo: 'desligada', enviosHumanosHabilitados: false, idioma: 'pt-BR', fusoHorario: 'America/Sao_Paulo', horario: null, controle: { habilitada: false, ativadaEm: null }, teste: { disponivel: true, pendencias: [], limiteTotalCentavos: 0, reservadoCentavos: 0 } });
 
   /** "Testar pergunta" sem IA: mostra o assunto e as fontes que a Donatella
    * receberia, seguindo a mesma escolha de fonte por assunto. */
@@ -427,7 +435,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     if (metodo === 'GET') {
       if (path === '/ficticio/conversa') return conversaIA.estado();
       if (path === '/sessao') return { usuario: { id: identidade.id, nome: identidade.nome, perfilId: identidade.perfilId, permissoes: identidade.permissoes }, csrf, modo: 'homologacao', escritasReais: false };
-      if (path === '/status') return { modo: 'homologacao', enviosReais: false, receptor: 'ficticio', fila: { pendentes: 0, incertos: 0, falhas: 0 }, backup: { ultimoSucessoEm: null, falha: 'AMBIENTE_FICTICIO' }, agente: { modo: configuracaoAgente.modo, modelo: configuracaoAgente.modelo, disponivel: false }, woocommerce: null, meta: null, atualizadoEm: agora().toISOString(), importadoEm: null };
+      if (path === '/status') return { modo: 'homologacao', enviosReais: false, receptor: 'ficticio', fila: { pendentes: 0, incertos: 0, falhas: 0 }, backup: { ultimoSucessoEm: null, falha: 'AMBIENTE_FICTICIO' }, agente: { modo: configuracaoAgente.modo, modelo: configuracaoAgente.modelo, disponivel: false, falha: falhaIAFicticia() }, woocommerce: null, meta: null, atualizadoEm: agora().toISOString(), importadoEm: null };
       if (path === '/configuracao') return configuracao;
       if (path === '/conversas') return listarConversas(u);
       if (path === '/historico') return historico(u);

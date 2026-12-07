@@ -42,19 +42,35 @@ export function lerConsumoIA(provedor:ProvedorIA,v:Record<string,unknown>,reques
  const ferramentas=numeroConsumoIA(provedor==='google'?u?.toolUsePromptTokenCount:undefined);
  return completarConsumoIA({observado:entrada!==undefined&&saida!==undefined,...(entrada!==undefined?{tokensEntrada:entrada}:{}),...(saida!==undefined?{tokensSaida:saida}:{}),...(total!==undefined?{tokensTotal:total}:{}),...(cache!==undefined?{tokensCacheLeitura:cache}:{}),...(cacheGravacao!==undefined?{tokensCacheGravacao:cacheGravacao}:{}),...(raciocinio!==undefined?{tokensRaciocinio:raciocinio}:{}),...(ferramentas!==undefined?{tokensFerramentas:ferramentas}:{})},provedor==='google'?v.modelVersion:v.model,provedor==='google'?v.responseId:v.id,requestId);
 }
+const idErroIA=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,80}$/.test(v)?v:undefined;
+/** Do corpo de erro do provedor, só o tipo e o código: Anthropic e OpenAI usam
+ * error.type e error.details.error_code ou error.code; o Google usa error.status.
+ * A mensagem fica de fora. Corpo acima de 16 KB ou fora do formato não traz nada. */
+export async function lerErroProvedorIA(r:Response):Promise<Pick<ConsumoIA,'erroTipo'|'erroCodigo'>>{
+ try{
+  if(!r.body)return {};
+  const reader=r.body.getReader(),partes:Uint8Array[]=[];let tamanho=0;
+  try{for(;;){const q=await reader.read();if(q.done)break;tamanho+=q.value.byteLength;if(tamanho>16*1024){await reader.cancel();return {};}partes.push(q.value);}}finally{reader.releaseLock();}
+  const v:unknown=JSON.parse(Buffer.concat(partes).toString('utf8'));
+  const e=objetoIA(v)&&objetoIA(v.error)?v.error:null;if(!e)return {};
+  const tipo=idErroIA(e.type)??idErroIA(e.status),codigo=idErroIA(objetoIA(e.details)?e.details.error_code:undefined)??idErroIA(e.code);
+  return {...(tipo?{erroTipo:tipo}:{}),...(codigo?{erroCodigo:codigo}:{})};
+ }catch{return {};}
+}
 /** Uma única tentativa, sem retry ou fallback. Após o POST, timeout/rede/5xx,
- * corpo inválido e truncamento de transporte são resultados incertos. */
+ * corpo inválido e truncamento de transporte são resultados incertos. A falha
+ * guarda o status HTTP e o tipo do erro, para o painel dizer o motivo. */
 export async function postJsonIA<T>(p:PedidoIADireta,provedor:ProvedorIA,url:string,headers:Record<string,string>,payload:unknown,fetchImpl:typeof fetch,parse:(v:Record<string,unknown>,requestId?:string)=>T):Promise<T>{
  let body:string;try{body=JSON.stringify(payload);if(Buffer.byteLength(body)>(p.imagem||p.mensagens.some(m=>m.imagem)?4*1024*1024:512*1024))throw Error();}catch{throw Error('IA_PEDIDO_INVALIDO');}
  if(p.signal?.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
- let requestId:string|undefined,consumo:ConsumoIA={observado:false};
+ let requestId:string|undefined,consumo:ConsumoIA={observado:false},status:number|undefined;
  try{
   const r=await fetchImpl(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body,redirect:'error',signal:p.signal?AbortSignal.any([p.signal,AbortSignal.timeout(45000)]):AbortSignal.timeout(45000),cache:'no-store'});
-  requestId=idConsumoIA(r.headers.get('x-request-id')??r.headers.get('request-id'));
-  if(!r.ok){await r.body?.cancel().catch(()=>undefined);throw new FalhaProvedorIA(provedor,p.modelo,r.status>=400&&r.status<500&&r.status!==408?'recusado':'incerto',{observado:false,...(requestId?{requisicaoId:requestId}:{})});}
+  status=r.status;requestId=idConsumoIA(r.headers.get('x-request-id')??r.headers.get('request-id'));
+  if(!r.ok){const erro=await lerErroProvedorIA(r);throw new FalhaProvedorIA(provedor,p.modelo,r.status>=400&&r.status<500&&r.status!==408?'recusado':'incerto',{observado:false,statusHttp:r.status,...erro,...(requestId?{requisicaoId:requestId}:{})});}
   if(!r.body)throw Error();const reader=r.body.getReader(),partes:Uint8Array[]=[];let tamanho=0;
   try{for(;;){const q=await reader.read();if(q.done)break;tamanho+=q.value.byteLength;if(tamanho>2*1024*1024){await reader.cancel();throw Error();}partes.push(q.value);}}finally{reader.releaseLock();}
   const v:unknown=JSON.parse(Buffer.concat(partes).toString('utf8'));if(!objetoIA(v))falharRespostaIA();consumo=lerConsumoIA(provedor,v,requestId);return parse(v,requestId);
- }catch(e){if(e instanceof FalhaProvedorIA)throw e;throw new FalhaProvedorIA(provedor,p.modelo,'incerto',{...consumo,...(requestId?{requisicaoId:requestId}:{})});}
+ }catch(e){if(e instanceof FalhaProvedorIA)throw e;throw new FalhaProvedorIA(provedor,p.modelo,'incerto',{...consumo,...(status!==undefined?{statusHttp:status}:{}),...(requestId?{requisicaoId:requestId}:{})});}
 }
 export function completarConsumoIA(base:ConsumoIA,modelo:unknown,id:unknown,requestId?:string):ConsumoIA{return {...base,...(idConsumoIA(modelo)?{modeloObservado:idConsumoIA(modelo)}:{}),...(idConsumoIA(id)?{respostaId:idConsumoIA(id)}:{}),...(requestId?{requisicaoId:requestId}:{})};}
