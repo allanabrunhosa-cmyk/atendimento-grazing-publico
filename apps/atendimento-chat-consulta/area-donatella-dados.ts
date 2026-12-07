@@ -150,9 +150,11 @@ const SAUDACAO=/^(?:\s*(?:ol[aá]+|oi+|opa|e a[ií]|bom dia|boa tarde|boa noite|
 const SAUDACAO_RESPOSTA=/^(?:\s*(?:ol[aá]+|oi+|bom dia|boa tarde|boa noite)\s*[!,.]+\s*)+/iu;
 /** O servidor guarda a pergunta em minúsculas (é assim que ele compara repetidas); a tela mostra com a primeira maiúscula. */
 export const primeiraMaiuscula=(s:string)=>s.charAt(0).toLocaleUpperCase('pt-BR')+s.slice(1);
-/** Pergunta como fica guardada: sem saudação, com maiúscula e ponto de interrogação. */
+/** Pergunta como fica guardada: sem saudação, com maiúscula e ponto de interrogação.
+ * Dúvida com várias mensagens (uma por linha) vira uma frase por mensagem. */
 export function perguntaLimpa(texto:string){
- const original=texto.replace(/\s+/g,' ').trim(),t=original.replace(SAUDACAO,'').trim()||original;
+ const linhas=texto.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+ const original=linhas.map((l,i)=>i<linhas.length-1&&!/[?!.…,;:]$/.test(l)?l+'.':l).join(' '),t=original.replace(SAUDACAO,'').trim()||original;
  return primeiraMaiuscula(/[?!.…]$/.test(t)?t:t+'?');
 }
 /** Resposta como fica guardada: tira só a saudação solta do começo ("Olá!", "Bom dia,"). */

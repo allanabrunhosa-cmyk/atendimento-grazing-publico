@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 vi.mock('server-only', () => ({}));
-import { ServicoDuvidas, extrairCorrelacaoDuvida, ordenarCasosParaLista, LIMITE_LISTA_CASOS, type CasoDuvida, type AtorDuvidas, type ContextoConversa, type PedidoApoio, type PermissaoDuvidas, type RespostaGrupo } from '../../src/lib/atendimento/duvidas-aprendizagem';
+import { ServicoDuvidas, extrairCorrelacaoDuvida, juntarPerguntasDuvida, ordenarCasosParaLista, LIMITE_LISTA_CASOS, type CasoDuvida, type AtorDuvidas, type ContextoConversa, type PedidoApoio, type PermissaoDuvidas, type RespostaGrupo } from '../../src/lib/atendimento/duvidas-aprendizagem';
 import { repositorioDuvidasFicticio } from './duvidas-fixture';
 
 const ator: AtorDuvidas = { id: 'hub-ficticio', empresaId: 'empresa-ficticia', versaoSessao: 1 };
@@ -18,7 +18,9 @@ async function casoRespondido() { const c = await s.solicitarApoio(ator, p); ret
 async function candidatoAprovado() { const c = await casoRespondido(), k = await s.sugerirConhecimento(ator, sugestao(c.id)); return s.revisarConhecimento(ator, { id: k.id, revisao: k.revisao, decisao: 'aprovar', motivo: 'Procedimento fictício conferido', minimizacaoRevisada: true, conflitosResolvidos: true }); }
 describe('lista de casos do painel', () => {
   it('manda no máximo o limite, do mais novo ao mais antigo', async () => {
-    for (let i = 0; i < LIMITE_LISTA_CASOS + 5; i++) { horario = new Date(Date.parse('2026-10-09T12:00:00.000Z') + i * 1000); await s.solicitarApoio(ator, { ...p, pergunta: `Pergunta fictícia número ${i}?`, mensagemOrigemId: `msg-lista-${i}` }); }
+    // Uma conversa por dúvida: na mesma conversa, as perguntas entrariam na dúvida aberta.
+    const varias = new ServicoDuvidas({ repositorio: banco.repositorio, autorizar: async () => true, contextoConversa: async (_tx, _empresa, conversaId) => ({ ...atual, conversaId }), agora: () => horario });
+    for (let i = 0; i < LIMITE_LISTA_CASOS + 5; i++) { horario = new Date(Date.parse('2026-10-09T12:00:00.000Z') + i * 1000); await varias.solicitarApoio(ator, { ...p, conversaId: `conversa-lista-${i}`, pergunta: `Pergunta fictícia número ${i}?`, mensagemOrigemId: `msg-lista-${i}` }); }
     const lista = await s.listarCasos(ator);
     expect(lista).toHaveLength(LIMITE_LISTA_CASOS);
     expect(lista[0].pergunta).toBe(`Pergunta fictícia número ${LIMITE_LISTA_CASOS + 4}?`);
@@ -34,6 +36,49 @@ describe('lista de casos do painel', () => {
       caso('aberto-novo', 'revisao', '2026-12-02T10:00:00.000Z', '2026-12-03T10:00:00.000Z'),
     ], agora).map(c => c.id);
     expect(ordem).toEqual(['aberto-novo', 'aberto-antigo', 'encerrado-novo', 'vencido-novo']);
+  });
+});
+// Rajada fictícia: o cliente manda várias mensagens seguidas, cada uma processada
+// antes da próxima chegar, e cada uma pede apoio.
+describe('rajada de mensagens vira uma dúvida só', () => {
+  const rajada = ['Quero que entregue às 17h', 'Rua Fictícia 100 nesse endereço', 'Ela mora sozinha'];
+  async function receberRajada() {
+    const casos: CasoDuvida[] = [];
+    for (const [i, pergunta] of rajada.entries()) { atual.versao = i + 2; horario = new Date(Date.parse('2026-10-09T12:00:00.000Z') + i * 30000); casos.push(await s.solicitarApoio(ator, { ...p, versaoConversa: atual.versao, pergunta, mensagemOrigemId: `msg-rajada-${i}`, prioridade: i === 1 ? 'alta' : 'normal', fontes: [{ id: `fonte-${i}`, versao: 1 }] })); }
+    return casos;
+  }
+  it('junta as mensagens na dúvida aberta, que passa a valer para a versão atual', async () => {
+    const [primeiro, , ultimo] = await receberRajada();
+    expect(ultimo.id).toBe(primeiro.id); expect(ultimo.codigo).toBe(primeiro.codigo); expect(ultimo.criadaEm).toBe(primeiro.criadaEm);
+    expect(ultimo).toMatchObject({ pergunta: rajada.join('\n'), versaoConversa: 4, mensagemOrigemId: 'msg-rajada-2', perguntasCount: 3, prioridade: 'alta', estado: 'aguardando', revisao: 3, lembretes: primeiro.lembretes });
+    expect(ultimo.fontes.map(f => f.id)).toEqual(['fonte-0', 'fonte-1', 'fonte-2']);
+    expect(await s.listarCasos(ator)).toHaveLength(1);
+    expect(banco.auditoria.map(a => a.acao)).toEqual(['caso_criado', 'caso_ampliado', 'caso_ampliado']);
+  });
+  it('a resposta da equipe chega ao cliente em vez de ficar tardia', async () => {
+    const [primeiro] = await receberRajada();
+    const r = await s.receberRespostaGrupo(ator, mensagem(primeiro.codigo, { mensagemId: 'resposta-rajada' }));
+    expect(r.resultado).toBe('reservada');
+  });
+  it('a mesma mensagem de novo não muda a dúvida', async () => {
+    const [, , ultimo] = await receberRajada();
+    const repetida = await s.solicitarApoio(ator, { ...p, versaoConversa: atual.versao, pergunta: rajada[2], mensagemOrigemId: 'msg-rajada-2' });
+    expect(repetida).toEqual(ultimo); expect(banco.auditoria).toHaveLength(3);
+  });
+  it('regras novas, outra equipe ou dúvida já respondida abrem dúvida nova', async () => {
+    const aberta = await s.solicitarApoio(ator, p);
+    atual.versao = 2; const outraEquipe = await s.solicitarApoio(ator, { ...p, versaoConversa: 2, pergunta: 'Outra pergunta fictícia?', mensagemOrigemId: 'msg-equipe', equipeId: 'outra-equipe-ficticia' });
+    expect(outraEquipe.id).not.toBe(aberta.id);
+    atual.revisaoRegras++; atual.versao = 3; const regras = await s.solicitarApoio(ator, { ...p, versaoConversa: 3, pergunta: 'Mais uma pergunta fictícia?', mensagemOrigemId: 'msg-regras' });
+    expect([aberta.id, outraEquipe.id]).not.toContain(regras.id);
+    await s.responder(ator, { casoId: regras.id, revisao: regras.revisao, mensagemId: 'resposta-regras', texto: 'Resposta fictícia.' });
+    atual.versao = 4; const depois = await s.solicitarApoio(ator, { ...p, versaoConversa: 4, pergunta: 'Pergunta fictícia depois da resposta?', mensagemOrigemId: 'msg-depois' });
+    expect([aberta.id, outraEquipe.id, regras.id]).not.toContain(depois.id);
+  });
+  it('junta uma mensagem por linha, sem repetir e sem passar do limite', () => {
+    expect(juntarPerguntasDuvida('Vocês entregam em Cajamar,', 'Vocês entregam em Cajamar,\n?')).toEqual({ pergunta: 'Vocês entregam em Cajamar,\n?', acrescentou: true });
+    expect(juntarPerguntasDuvida('Olá?\nTem tábua?', 'Olá?')).toEqual({ pergunta: 'Olá?\nTem tábua?', acrescentou: false });
+    expect(juntarPerguntasDuvida('a'.repeat(15), 'b'.repeat(15), 20).pergunta).toBe('b'.repeat(15));
   });
 });
 describe('dúvidas: escopo, deduplicação e primeira resposta', () => {
@@ -58,12 +103,13 @@ describe('dúvidas: escopo, deduplicação e primeira resposta', () => {
     expect((await s.prepararResposta(ator, { casoId: valida.id, revisao: valida.revisao, textoCliente: valida.resposta!.texto, revisaoHumana: true })).estado).toBe('preparada');
     expect(await s.listarCasos(ator)).toHaveLength(2);
   });
-  it('resposta tardia do caso anterior não ocupa a nova dúvida de contexto v3', async () => {
+  it('conversa que andou sem novo pedido de apoio: a resposta à dúvida antiga fica tardia', async () => {
     atual.versao = 2; const anterior = await s.solicitarApoio(ator, { ...p, versaoConversa: 2 }); atual.versao = 3;
-    const nova = await s.solicitarApoio(ator, { ...p, versaoConversa: 3, mensagemOrigemId: 'nova-pergunta-v3' });
     const tardia = await s.receberRespostaGrupo(ator, mensagem(anterior.codigo, { mensagemId: 'resposta-tardia-v2' })); expect(tardia.resultado).toBe('tardia');
     if ('caso' in tardia) await expect(s.prepararResposta(ator, { casoId: anterior.id, revisao: tardia.caso.revisao, textoCliente: tardia.caso.resposta!.texto, revisaoHumana: true })).rejects.toThrow('CONTEXTO_ALTERADO');
-    expect((await s.listarCasos(ator)).find(c => c.id === nova.id)?.resposta).toBeUndefined();
+    // Já respondida, ela não recebe o pedido seguinte: ele abre outra dúvida.
+    const nova = await s.solicitarApoio(ator, { ...p, versaoConversa: 3, mensagemOrigemId: 'nova-pergunta-v3' });
+    expect(nova.id).not.toBe(anterior.id); expect(nova.resposta).toBeUndefined();
     expect((await s.receberRespostaGrupo(ator, mensagem(nova.codigo, { mensagemId: 'resposta-v3' }))).resultado).toBe('reservada');
   });
   it('hash legado mantém a repetição no mesmo contexto sem regravar; mudança cria outro caso', async () => {
@@ -73,7 +119,7 @@ describe('dúvidas: escopo, deduplicação e primeira resposta', () => {
     atual.revisaoRegras++; const nova = await s.solicitarApoio(ator, { ...p, mensagemOrigemId: 'regras-atualizadas' });
     expect(nova.id).not.toBe(anterior.id); expect((await s.listarCasos(ator)).find(c => c.id === anterior.id)?.dedupe).toBe(legado);
   });
-  it('colisão não aceita código de caso diferente', async () => { const gerador = vi.fn(() => '#DNT-AAAAAA'), outro = new ServicoDuvidas({ repositorio: banco.repositorio, autorizar: async () => true, contextoConversa: async () => atual, agora: () => horario, gerarCodigo: gerador }); await outro.solicitarApoio(ator, p); await expect(outro.solicitarApoio(ator, { ...p, pergunta: 'Outra pergunta fictícia' })).rejects.toThrow('COLISAO_CODIGO'); expect(gerador).toHaveBeenCalledTimes(9); });
+  it('colisão não aceita código de caso diferente', async () => { const gerador = vi.fn(() => '#DNT-AAAAAA'), outro = new ServicoDuvidas({ repositorio: banco.repositorio, autorizar: async () => true, contextoConversa: async () => atual, agora: () => horario, gerarCodigo: gerador }); await outro.solicitarApoio(ator, p); await expect(outro.solicitarApoio(ator, { ...p, pergunta: 'Outra pergunta fictícia', equipeId: 'outra-equipe-ficticia' })).rejects.toThrow('COLISAO_CODIGO'); expect(gerador).toHaveBeenCalledTimes(9); });
   it('normaliza código/espaços e ignora correlação ambígua', () => { expect(extrairCorrelacaoDuvida(' # dnt - AB2CDE\nTexto')).toEqual({ codigo: '#DNT-AB2CDE', resposta: 'Texto' }); expect(extrairCorrelacaoDuvida('#DNT-AB2CDE #DNT-ZZ2CDE sim')).toBeNull(); });
   it('código não autentica; grupo errado e membro removido recusados', async () => { const c = await s.solicitarApoio(ator, p); await expect(s.receberRespostaGrupo(ator, mensagem(c.codigo, { grupoId: 'outro' }))).rejects.toThrow('CORRELACAO_RECUSADA'); removido = true; await expect(s.receberRespostaGrupo(ator, mensagem(c.codigo))).rejects.toThrow('REMETENTE_NAO_AUTENTICADO'); expect((await s.listarCasos(ator))[0].resposta).toBeUndefined(); });
   it('ignore echo, aviso de sistema, áudio não confiável e texto sem código', async () => { const c = await s.solicitarApoio(ator, p); for (const e of [{ propriaDonatella: true }, { sistema: true }, { tipo: 'audio' as const, transcricaoConfiavel: false }, { texto: 'sim sem correlação' }]) expect(await s.receberRespostaGrupo(ator, mensagem(c.codigo, e))).toEqual({ resultado: 'ignorada' }); });

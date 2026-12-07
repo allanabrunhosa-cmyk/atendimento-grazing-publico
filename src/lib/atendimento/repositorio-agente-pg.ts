@@ -135,6 +135,10 @@ const QUALIFICACAO_PRODUTO = /anivers|casamento|noivado|\bch[aá]\s+de\s+(?:beb[
 /** Alergia, reembolso, reclamação, mudança de pedido já feito ou problema no
  * pedido recebido: vão para a equipe pelo próprio assunto, com ou sem venda na conversa. */
 const excecaoPropria = (pergunta: string) => ALERGIA.test(pergunta) || RECLAMACAO.test(pergunta) || MUDANCA_PEDIDO_FEITO.test(pergunta) || PROBLEMA_NO_PEDIDO.test(pergunta);
+/** "Quero que entregue às 17h", "preciso que seja entregue no sábado", "para ser
+ * entregue amanhã": é a entrega que o cliente quer, não a situação de um pedido feito
+ * ("já foi entregue?", "quando vai ser entregue?"). Vai para entrega. */
+const ENTREGA_DESEJADA = /\bque\s+(?:(?:seja|sejam|fosse|fossem|me|nos|voc[eê]s?|vcs?|ela|ele)\s+)?entreguem?\b|\b(?:pra|para)\s+ser(?:em)?\s+entregues?\b/iu;
 export function temaPergunta(pergunta: string): TemaIA {
  if (ALERGIA.test(pergunta)) return 'alergia';
  if (excecaoPropria(pergunta)) return 'excecao';
@@ -145,8 +149,8 @@ export function temaPergunta(pergunta: string): TemaIA {
  // "Como faço um pedido?" é dúvida de procedimento (o caminho pelo site);
  // "quero fazer um pedido" já é a compra, que segue para o catálogo.
  if (NOVO_PEDIDO.test(pergunta)) return /\bcomo\b/iu.test(pergunta) ? 'procedimento' : 'produto';
- if (/\bpedido\b|rastre|entregue|status/i.test(pergunta)) return 'pedido';
- if (/frete|entrega|bairro|endere[cç]o|cep/i.test(pergunta)) return 'frete';
+ if (/\bpedido\b|rastre|status/i.test(pergunta) || /\bentregues?\b/i.test(pergunta) && !ENTREGA_DESEJADA.test(pergunta)) return 'pedido';
+ if (/frete|entreg|bairro|endere[cç]o|cep/i.test(pergunta)) return 'frete';
  if (/agenda|agendar|hor[aá]rio|reserva/i.test(pergunta)) return 'agenda';
  if (/pre[cç]o|custa|valor|quanto/i.test(pergunta)) return 'preco';
  if (/estoque|dispon[ií]vel|disponibilidade/i.test(pergunta)) return 'estoque';

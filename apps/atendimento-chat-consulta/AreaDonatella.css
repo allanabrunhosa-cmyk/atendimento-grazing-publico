@@ -148,7 +148,7 @@
 .donatella-duvidas-topo .donatella-intro{color:var(--muted-foreground);line-height:1.5}
 .donatella-duvidas-esperando .donatella-secao-titulo{color:var(--primary)}
 .donatella-duvidas-lista{display:grid;gap:8px;margin:0;padding:0;list-style:none}
-.donatella-duvida .donatella-item-cabeca strong{overflow-wrap:anywhere}
+.donatella-duvida .donatella-item-cabeca strong{overflow-wrap:anywhere;white-space:pre-line}
 .donatella-situacao[data-situacao=espera]{background:color-mix(in srgb,var(--primary) 12%,var(--card));color:var(--primary)}
 .donatella-situacao[data-situacao=nao_guardado]{background:var(--warning-bg);color:var(--warning)}
 .donatella-duvidas-grupo{gap:12px}

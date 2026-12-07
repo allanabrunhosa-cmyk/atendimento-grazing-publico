@@ -110,7 +110,11 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       return await servico.solicitarApoio(donatella, { empresaId: EMPRESA_FICTICIA, conversaId: c.id, versaoConversa: c.versao, mensagemOrigemId: mensagem, pergunta, contextoFactual: `Tema: ${tema}. Motivo: PROVEDOR_SOLICITOU_APOIO. Contexto disponível no histórico da conversa.`, dadosNecessarios: 'Resposta humana conferida para este atendimento.', fontes: [], motivo: 'fonte_insuficiente', equipeId: EQUIPE_FICTICIA.id, prioridade: 'normal', expiraEm: new Date(agora().getTime() - dias * 86400000 + 2 * 86400000).toISOString() });
     } finally { c.estado = estado; }
   };
-  await semear(0, 'carla', 'Olá bom dia Tem encomenda para o dia 31/12', 'demo-msg-carla-1', 'procedimento');
+  // Rajada: as três mensagens da Carla pedem apoio uma depois da outra e viram uma dúvida só.
+  for (const [i, [pergunta, tema]] of [['Olá bom dia Tem encomenda para o dia 31/12', 'procedimento'], ['Somos 12 pessoas', 'produto'], ['Vocês entregam em Moema?', 'frete']].entries()) {
+    if (i) conversa('demo-conversa-carla').versao++;
+    await semear(0, 'carla', pergunta, `demo-msg-carla-${i + 1}`, tema);
+  }
   await semear(0, 'marina', 'É no centro. Dá para receber até as 11h?', 'demo-msg-marina-3', 'frete');
   await semear(3, 'bruno', 'Vocês aceitam vale-refeição?', 'demo-msg-bruno-1', 'procedimento');
   const notaFiscal = await semear(2, 'joana', 'Vocês emitem nota fiscal?', 'demo-msg-joana-1', 'procedimento');

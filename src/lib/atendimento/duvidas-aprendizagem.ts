@@ -48,6 +48,15 @@ function idMensagem(s: string) { if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Z
 function numero(n: number) { if (!Number.isSafeInteger(n) || n < 0) falha('DUVIDAS_VERSAO_INVALIDA'); }
 function data(s: string) { if (typeof s !== 'string' || s.length > 40 || !/^\d{4}-\d{2}-\d{2}T/.test(s) || !Number.isFinite(Date.parse(s))) falha('DUVIDAS_DATA_INVALIDA'); }
 export function possuiDadosPessoais(s: string) { return /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\+?55\s*)?\(?\d{2}\)?[\s.-]*\d{4,5}[\s.-]*\d{4}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(s); }
+/** Uma mensagem por linha, na ordem em que chegaram, sem repetir linha igual. Se
+ * passar do limite, saem as mais antigas. */
+export function juntarPerguntasDuvida(anterior: string, nova: string, limite = 2000): { pergunta: string; acrescentou: boolean } {
+  const linhas = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean);
+  const todas = linhas(anterior); let acrescentou = false;
+  for (const l of linhas(nova)) if (!todas.includes(l)) { todas.push(l); acrescentou = true; }
+  while (todas.length > 1 && todas.join('\n').length > limite) todas.shift();
+  return { pergunta: acrescentou ? todas.join('\n').slice(0, limite) : anterior, acrescentou };
+}
 export function extrairCorrelacaoDuvida(s: string): { codigo: string; resposta: string } | null {
   texto(s, 8000, true);
   const encontrados = [...s.matchAll(/#\s*DNT\s*-\s*([A-Z2-9]{6})\b/gi)];
@@ -94,12 +103,40 @@ export class ServicoDuvidas {
         const existente = await tx.buscar<CasoDuvida>('casos', 'dedupe', chave);
         if (existente && existente.empresaId === p.empresaId && existente.conversaId === p.conversaId && existente.versaoConversa === atual.versao && existente.revisaoRegras === atual.revisaoRegras && normalizar(existente.pergunta) === perguntaNormalizada && !estadosFinais.includes(existente.estado) && existente.expiraEm > em) return existente;
       }
+      const aberta = await this.duvidaAbertaDaConversa(tx, p, atual, em);
+      if (aberta) return this.ampliarDuvida(tx, ator, aberta, p, atual);
       let codigo = '';
       for (let tentativa = 0; tentativa < 8; tentativa++) { const candidato = this.d.gerarCodigo?.() || '#DNT-' + [...randomBytes(6)].map(n => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n % 32]).join(''); if (!/^#DNT-[A-Z2-9]{6}$/.test(candidato)) falha('DUVIDAS_CODIGO_INVALIDO'); if (await tx.codigoDisponivel(candidato)) { codigo = candidato; break; } }
       if (!codigo) falha('DUVIDAS_COLISAO_CODIGO');
       const c: CasoDuvida = { ...p, id: randomUUID(), codigo, dedupe, revisao: 1, criadaEm: em, revisaoRegras: atual.revisaoRegras, estado: 'aguardando', exigirRevisao: p.exigirRevisao || ['conflito', 'excecao_comercial'].includes(p.motivo), lembretes: { lembreteEm: new Date(Date.parse(em) + 300000).toISOString(), escalarEm: new Date(Date.parse(em) + 900000).toISOString(), lembretePreparado: false, escalacaoPreparada: false }, envio: { estado: 'nao_enfileirado' } };
       await tx.salvar('casos', c); await this.auditoria(tx, ator, c.id, 'caso_criado', c.revisao); return c;
     });
+  }
+  /** Dúvida desta conversa que ainda espera a primeira resposta da equipe, sob as
+   * mesmas regras, equipe e grupo. Regras novas abrem dúvida nova. */
+  private async duvidaAbertaDaConversa(tx: TransacaoDuvidas, p: PedidoApoio, atual: ContextoConversa, em: string) {
+    return (await tx.listar<CasoDuvida>('casos'))
+      .filter(c => c.empresaId === p.empresaId && c.conversaId === p.conversaId && (c.grupoId ?? null) === (p.grupoId ?? null) && c.equipeId === p.equipeId && ['aguardando', 'esclarecimento'].includes(c.estado) && !c.resposta && c.expiraEm > em && c.revisaoRegras === atual.revisaoRegras && c.versaoConversa <= atual.versao)
+      .sort((a, b) => b.criadaEm.localeCompare(a.criadaEm))[0] ?? null;
+  }
+  /** O cliente mandou várias mensagens seguidas e cada uma pediu apoio: elas entram
+   * na mesma dúvida, que passa a valer para a versão atual da conversa. A equipe vê
+   * uma dúvida só, com todas as mensagens, e a resposta dela chega ao cliente. Os
+   * avisos já marcados (lembrete e escalação) e o código continuam os mesmos. */
+  private async ampliarDuvida(tx: TransacaoDuvidas, ator: AtorDuvidas, aberta: CasoDuvida, p: PedidoApoio, atual: ContextoConversa) {
+    if (aberta.mensagemOrigemId === p.mensagemOrigemId && aberta.versaoConversa === atual.versao) return aberta;
+    const { pergunta, acrescentou } = juntarPerguntasDuvida(aberta.pergunta, p.pergunta);
+    const fontes = [...new Map([...aberta.fontes, ...p.fontes].map(f => [f.id, f])).values()].slice(-30);
+    const c: CasoDuvida = {
+      ...aberta, pergunta, fontes, versaoConversa: atual.versao, mensagemOrigemId: p.mensagemOrigemId,
+      contextoFactual: p.contextoFactual, dadosNecessarios: p.dadosNecessarios, motivo: p.motivo,
+      prioridade: aberta.prioridade === 'alta' || p.prioridade === 'alta' ? 'alta' : 'normal',
+      exigirRevisao: !!(aberta.exigirRevisao || p.exigirRevisao) || ['conflito', 'excecao_comercial'].includes(p.motivo),
+      expiraEm: p.expiraEm > aberta.expiraEm ? p.expiraEm : aberta.expiraEm,
+      perguntasCount: Math.min(20, (aberta.perguntasCount ?? 1) + (acrescentou ? 1 : 0)),
+      revisao: aberta.revisao + 1,
+    };
+    await tx.salvar('casos', c); await this.auditoria(tx, ator, c.id, 'caso_ampliado', c.revisao); return c;
   }
   /** No máximo LIMITE_LISTA_CASOS: primeiro os que ainda dá para responder (abertos e no
    * prazo), do mais novo ao mais antigo; depois os demais, também do mais novo. Os casos
