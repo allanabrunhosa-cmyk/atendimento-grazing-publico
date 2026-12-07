@@ -24,6 +24,7 @@ import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fun
 import {pessoasInformadas} from './pessoas-informadas';
 import {REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {saudacaoSimples} from './mensagem-solta';
+import type {FalhaSeguidaIA} from './ia-falhas';
 import type {ServicoComercialOperacao} from './operacao-comercial';
 
 export type ConfiguracaoPrivadaAgente = {
@@ -111,6 +112,13 @@ export class ServicoAgenteOperacional {
   if(!Number.isSafeInteger(d.configuracao.orcamentoMaximoCentavosDia)||d.configuracao.orcamentoMaximoCentavosDia<0)throw Error('AGENTE_ORCAMENTO_INVALIDO');
  }
  duvidas(i:IdentidadeOperacao){return criarServicoDuvidasOperacional(this.d.operacao,this.d.configuracao.empresaId,i);}
+ private leituraFalhaIA?:{em:number;valor:Promise<FalhaSeguidaIA|null>};
+ /** Chamadas à IA falhando em sequência. Cada aba do painel pergunta a cada 15 s
+  * pelo estado: a leitura vale 30 s. Uma falha na leitura não derruba o estado. */
+ falhaIA(agora=Date.now()){
+  if(!this.leituraFalhaIA||agora-this.leituraFalhaIA.em>30000||agora<this.leituraFalhaIA.em)this.leituraFalhaIA={em:agora,valor:this.repositorio.falhaIA(agora).catch(()=>null)};
+  return this.leituraFalhaIA.valor;
+ }
  async followup(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'followup.visualizar');return configuracaoFollowupTx(tx);});}
  async configurarFollowup(i:IdentidadeOperacao,p:{conteudo:ConfiguracaoFollowup;versao:number;idempotencia:string}){
   validarConfiguracaoFollowup(p.conteudo);
@@ -245,7 +253,7 @@ export class ServicoAgenteOperacional {
   if(!await this.d.operacao.autorizar(i,'ia.visualizar'))throw Error('OPERACAO_ACESSO_NEGADO');
   const {configuracao,versao}=await this.repositorio.configuracao();
   const painel=await estadoPainel(this.painel(),configuracao);
-  return {...configuracao,versao,...painel,inferenciaHabilitada:this.d.configuracao.inferenciaHabilitada===true,observacao:await this.repositorio.observar(),plantao:await this.d.operacao.transacao(tx=>observarAlertaApoioTx(tx,this.d.configuracao.empresaId)),credenciais:{anthropic:!!this.credencial('anthropic')?.chave,google:!!this.credencial('google')?.chave,openai:!!this.credencial('openai')?.chave,woo:!!this.d.configuracao.woo,voz:!!this.d.configuracao.voz},enviosReais:this.d.operacao.modo()==='operacao'&&painel.estadoEfetivo==='ligada'};
+  return {...configuracao,versao,...painel,inferenciaHabilitada:this.d.configuracao.inferenciaHabilitada===true,observacao:await this.repositorio.observar(),falhaIA:await this.falhaIA(),plantao:await this.d.operacao.transacao(tx=>observarAlertaApoioTx(tx,this.d.configuracao.empresaId)),credenciais:{anthropic:!!this.credencial('anthropic')?.chave,google:!!this.credencial('google')?.chave,openai:!!this.credencial('openai')?.chave,woo:!!this.d.configuracao.woo,voz:!!this.d.configuracao.voz},enviosReais:this.d.operacao.modo()==='operacao'&&painel.estadoEfetivo==='ligada'};
  }
  private painel(){return {operacao:this.d.operacao,privada:this.d.configuracao,autorizada:(c:ConfiguracaoAgente)=>this.configuracaoAutorizada(c)};}
  controlar(i:IdentidadeOperacao,p:{acao:'ligar'|'pausar';versao:number;idempotencia:string}){return controlarAgente(this.painel(),i,p);}

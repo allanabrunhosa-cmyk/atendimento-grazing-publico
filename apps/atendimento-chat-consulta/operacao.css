@@ -376,8 +376,8 @@
 .operacao-chat .estado-mensagem.mensagem-nao-enviada.envio-incerto{color:var(--warning)}
 .operacao-chat .balao p.mensagem-motivo-falha{margin:4px 0 0;font-size:12px;line-height:1.4;font-weight:500;color:var(--danger);text-align:right;overflow-wrap:anywhere}
 .operacao-chat .balao p.mensagem-motivo-falha.envio-incerto{color:var(--warning)}
-.operacao-chat .aviso.aviso-bloqueio-envio{display:flex;gap:10px;align-items:flex-start;border-color:var(--danger);color:var(--foreground);font-size:13px;line-height:1.45}
-.operacao-chat .aviso.aviso-bloqueio-envio>svg{flex:none;margin-top:2px;color:var(--danger)}
+.operacao-chat .aviso:is(.aviso-bloqueio-envio,.aviso-falha-ia){display:flex;gap:10px;align-items:flex-start;border-color:var(--danger);color:var(--foreground);font-size:13px;line-height:1.45}
+.operacao-chat .aviso:is(.aviso-bloqueio-envio,.aviso-falha-ia)>svg{flex:none;margin-top:2px;color:var(--danger)}
 .estado-mensagem.mensagem-nao-enviada:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
 .operacao-chat .mensagem-tentativa{display:grid;justify-items:end;gap:8px;margin-top:8px;min-width:0}
 .operacao-chat .mensagem-tentativa .btn{max-width:100%;white-space:normal}

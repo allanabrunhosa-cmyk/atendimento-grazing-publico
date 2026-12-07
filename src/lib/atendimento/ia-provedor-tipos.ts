@@ -10,7 +10,10 @@ export type ContinuidadeIA={provedor:ProvedorIA;modelo:string;itens:Record<strin
 export type MensagemIA={role:'user'|'assistant'|'tool';content:string|null;tool_calls?:ChamadaIA[];tool_call_id?:string;continuidade?:ContinuidadeIA;imagem?:ImagemIA};
 export type FerramentaIA={type:'function';function:{name:string;description:string;parameters:Record<string,unknown>}};
 export type PedidoIADireta={provedor?:ProvedorIA;chave:string;modelo:string;sistema:string;mensagens:MensagemIA[];ferramentas?:FerramentaIA[];maxTokens:number;imagem?:ImagemIA;signal?:AbortSignal;/** Formato obrigatório da resposta, nos modelos que o garantem. */esquema?:Record<string,unknown>;/** Ignorado nos modelos que não aceitam. */esforco?:EsforcoIA};
-export type ConsumoIA={observado:boolean;tokensEntrada?:number;tokensSaida?:number;tokensTotal?:number;tokensCacheLeitura?:number;tokensCacheGravacao?:number;tokensRaciocinio?:number;tokensFerramentas?:number;modeloObservado?:string;respostaId?:string;requisicaoId?:string};
+/** Nas falhas, `statusHttp`, `erroTipo` e `erroCodigo` dizem por que o provedor recusou
+ * (ex.: 401 authentication_error, 429 enforced_spend_limit_reached). O texto do erro
+ * nunca é guardado: pode trazer trechos do pedido e muda sem aviso. */
+export type ConsumoIA={observado:boolean;tokensEntrada?:number;tokensSaida?:number;tokensTotal?:number;tokensCacheLeitura?:number;tokensCacheGravacao?:number;tokensRaciocinio?:number;tokensFerramentas?:number;modeloObservado?:string;respostaId?:string;requisicaoId?:string;statusHttp?:number;erroTipo?:string;erroCodigo?:string};
 export type ObservacaoConsumoIA={provedor:ProvedorIA;modelo:string;resultado:'concluida'|'truncada'|'incerta'|'recusada';consumo:ConsumoIA};
 export type RegistrarConsumoIA=(observacao:ObservacaoConsumoIA)=>Promise<void>|void;
 export type RespostaIADireta={conteudo:string;chamadas:ChamadaIA[];truncada:boolean;modelo:string;provedor:ProvedorIA;consumo:ConsumoIA;continuidade?:ContinuidadeIA};
