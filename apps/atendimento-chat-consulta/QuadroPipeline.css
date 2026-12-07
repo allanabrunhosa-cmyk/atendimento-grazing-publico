@@ -3,7 +3,7 @@
 .quadro-topo h2{margin:0}
 .quadro-busca{flex:1 1 240px;max-width:380px}
 .quadro-ajuda{margin:0}
-/* --danger só existe no tema escuro do painel; --destructive cobre o claro. */
+/* Cores do quadro num lugar só; --destructive fica de reserva se --danger faltar. */
 .quadro-colunas,.quadro-detalhe{--quadro-perigo:var(--danger,var(--destructive));--quadro-laranja:color-mix(in srgb,var(--warning) 50%,var(--quadro-perigo))}
 .quadro-colunas{display:flex;gap:12px;align-items:flex-start;min-width:0;overflow-x:auto;padding-bottom:8px}
 .quadro-coluna{display:grid;flex:1 0 196px;gap:8px;align-content:start;max-width:320px;min-height:240px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface);transition:border-color .15s,box-shadow .15s}
