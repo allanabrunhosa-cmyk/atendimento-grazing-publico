@@ -76,6 +76,12 @@ it('mudança ou cancelamento de pedido já feito vai para a equipe; dúvida pare
  for(const p of ['Posso trocar o endereço da entrega?','Quero mudar o horário do meu pedido','Dá para alterar a data e o horário da minha entrega?','Quero cancelar meu pedido','Preciso corrigir o endereço do pedido','Mudança de endereço da encomenda'])expect(temaPergunta(p),p).toBe('excecao');
  for(const p of ['Dá para trocar o salame por queijo?','Posso escolher o horário da entrega?','Mudou o horário de atendimento?','Dá para trocar itens da tábua antes de fazer o pedido?','Altera o valor se eu trocar o queijo?'])expect(temaPergunta(p),p).not.toBe('excecao');
 });
+// Mensagens fictícias. "Quero que entregue às 17h" é a entrega que o cliente quer;
+// "já foi entregue?" é a situação de um pedido feito.
+it('entrega que o cliente quer vai para entrega; situação de pedido feito continua em pedido',()=>{
+ for(const p of ['Não quero café da manhã, quero que entregue as 17hrs','Preciso que seja entregue no sábado','Gostaria que fosse entregue às 9h','Dá para ser entregue amanhã?','Vocês conseguem que entreguem no meu prédio?','Vocês entregam nesse local?'])expect(temaPergunta(p),p).toBe('frete');
+ for(const p of ['Meu pedido foi entregue?','Ainda não foi entregue','Já foi entregue?','Quando vai ser entregue?','Os itens foram entregues?','Qual o status da minha encomenda?'])expect(temaPergunta(p),p).toBe('pedido');
+});
 it('configuração exige orçamento positivo e classificador não ignora revisão humana',()=>{
  expect(temaPergunta('Preciso de um reembolso')).toBe('excecao');expect(temaPergunta('Tenho alergia')).toBe('alergia');expect(temaPergunta('Quanto custa a tábua?')).toBe('preco');
  expect(()=>validarConfiguracaoAgente({modo:'automatico',modelo:'claude-sonnet-4-5',maxTokens:512,equipeApoio:'apoio',limites:{maxChamadas:3,custoPorChamadaCentavos:0,maxCustoCentavos:0,maxDuracaoMs:5000,timeoutChamadaMs:1000},custoCentavosDia:0,autoridadeAutomatica:false,grupoExterno:'indisponivel'})).toThrow('AGENTE_ORCAMENTO_NAO_AUTORIZADO');

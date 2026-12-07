@@ -20,6 +20,7 @@ it('orienta esclarecer preferências com o cliente sem dispensar fatos e dúvida
   expect(corpo.system).toContain('pergunte ao próprio cliente e continue com as opções confirmadas');
   expect(corpo.system).toContain('Essa falta de preferência não exige apoio humano');
   expect(corpo.system).toContain('Todo fato da resposta deve estar nas fontes selecionadas');
+  expect(corpo.system).toContain('Fora a quantidade de pessoas, não repita números que o cliente escreveu e que não estão nas fontes');
   expect(corpo.system).toContain('Não invente produto, equivalência ou rendimento');
   expect(corpo.system).toContain('vale a de nível mais alto, nesta ordem: site, equipe (resposta da equipe para esta conversa) e conhecimento');
   expect(corpo.system).toContain('quando a contradição for entre fontes do mesmo nível e importar para a resposta, quando a identidade de produto não estiver confirmada ou quando faltar fonte para uma condição comercial essencial');

@@ -102,3 +102,17 @@ describe('redação com o provedor nativo e fontes controladas',()=>{
   expect(await orquestrarIA(tarefa,limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'PROVEDOR_OU_LIMITE_INDISPONIVEL'});expect(a.transporte).toHaveBeenCalledTimes(1);
  });
 });
+
+// Endereço, horário e idade fictícios. A proteção continua recusando o número que o
+// cliente escreveu e as fontes não trazem; a instrução pede para falar dele com palavras.
+describe('número que veio do cliente', () => {
+  const entrega: FonteIA = { ...fonte, id: 'entrega_ficticia', tema: 'frete', conteudo: 'Entregamos na cidade fictícia todos os dias, das 8h às 18h. O horário exato é combinado no pedido pelo site.' };
+  it.each([
+    ['Entregamos sim! Às 17h fica ótimo, o horário exato é combinado no pedido pelo site.', false],
+    ['Entregamos sim, das 8h às 18h. O horário exato é combinado no pedido pelo site.', true],
+    ['Entregamos na Rua Fictícia 100, apto 12. O horário exato é combinado no pedido pelo site.', false],
+    ['Entregamos no endereço que você mandou. O horário exato é combinado no pedido pelo site.', true],
+    ['Para uma tia de 80 anos, entregamos das 8h às 18h.', false],
+    ['Para a sua tia, entregamos das 8h às 18h.', true],
+  ] as const)('%s → %s', (texto, aceito) => expect(validarTextoRedigidoIA(texto, [entrega])).toBe(aceito));
+});

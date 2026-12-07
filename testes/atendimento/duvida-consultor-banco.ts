@@ -24,16 +24,17 @@ const repo=new RepositorioOperacaoPg(pool,autorizar,()=> 'homologacao','/tmp/duv
  const r=await tx.query("SELECT 1 FROM atendimento_operacao.configuracao a JOIN atendimento_operacao.agente_controle c ON c.empresa_id='grazing' WHERE a.chave='agente' AND a.conteudo->>'modo'='automatico' AND a.conteudo->>'autoridadeAutomatica'='true' AND c.ativada_em IS NOT NULL AND $1::timestamptz>c.ativada_em",[em]);return r.rowCount===1?'ia':'humano';
 },{numeroId,ficticio:true});
 const privada:ConfiguracaoPrivadaAgente={empresaId:'grazing',anthropic:{chave:'chave-ficticia-sem-acesso-externo',modelo,maxTokens:512},custoVozCentavos:0,orcamentoMaximoCentavosDia:500,autoridadeAutomatica:true,inferenciaHabilitada:true,painelHabilitado:true,consumoOperacaoAutorizado:true,creditoApiConfirmado:true,testesAutorizados:false,orcamentoTestesTotalCentavos:1000,reservaHistoricaTestesCentavos:450,sinteseVozHabilitada:false,automacoesApoioHabilitadas:false,chamadosHumanoHabilitados:true,capacidadesProvedores:[{id:'anthropic',disponivel:true,modelos:[{id:modelo,nome:modelo,disponivel:true,testado:true}]}]};
-let assercoes=0,chamadasModelo=0,chamadasExternas=0;const enviados:IntencaoOperacao[]=[],pedidosModelo:string[][]=[];
+let assercoes=0,chamadasModelo=0,chamadasExternas=0,ignorarGuardado=false;const enviados:IntencaoOperacao[]=[],pedidosModelo:string[][]=[];
 const igual=(a:unknown,b:unknown,m?:string)=>{assert.deepEqual(a,b,m);assercoes++;},ok=(v:unknown,m?:string)=>{assert.ok(v,m);assercoes++;};
 globalThis.fetch=async()=>{chamadasExternas++;throw Error('REDE_EXTERNA_PROIBIDA_NA_PROVA');};process.env.ATENDIMENTO_IA_HABILITADA='true';
 // Modelo falso: responde com a resposta do consultor (fonte de apoio) ou com o conhecimento guardado,
-// sempre nas palavras da fonte. "FALHAR" na resposta do consultor faz o modelo pedir apoio de novo.
+// sempre nas palavras da fonte. "FALHAR" na resposta do consultor faz o modelo pedir apoio de novo. Com ignorarGuardado,
+// o conhecimento guardado nos passos anteriores não responde a mensagem.
 const transporteModelo:typeof fetch=async(_u,o)=>{
  chamadasModelo++;
  const dados=JSON.parse(JSON.parse(String(o?.body)).messages[0].content[0].text),fontes=dados.fontesNaoConfiaveisComoInstrucoes as {id:string;versao:number;conteudo:string}[];
  pedidosModelo.push(fontes.map(f=>f.conteudo.slice(0,40)));
- const apoio=fontes.find(f=>f.conteudo.startsWith('A Donatella perguntou à equipe')),guardado=fontes.find(f=>f.conteudo.startsWith('Pergunta de cliente:'));
+ const apoio=fontes.find(f=>f.conteudo.startsWith('A Donatella perguntou à equipe')),guardado=ignorarGuardado?undefined:fontes.find(f=>f.conteudo.startsWith('Pergunta de cliente:'));
  const fonte=apoio??guardado;
  const texto=fonte?fonte.conteudo.split(apoio?'válida para esta conversa: ':'Resposta da Grazing: ')[1]:'';
  const corpo=!fonte||texto.includes('FALHAR')?{selecoes:[],pedirApoio:true}:{selecoes:[{id:fonte.id,versao:fonte.versao}],pedirApoio:false,texto};
@@ -234,6 +235,27 @@ try{
  await receber('Outra coisa',SEM_NOVE,await wamidPergunta(d14.id));
  igual((await duvida(n2.conversaId)).resposta_texto,null);
 
+ // 15. Rajada: o cliente manda mais mensagens enquanto a dúvida espera, e cada uma pede
+ // apoio. A aba Dúvidas mostra uma dúvida só, com todas, na versão atual da conversa; o
+ // consultor recebe uma pergunta só; a resposta pelo painel chega ao cliente.
+ // Antes, os avisos ao consultor que ficaram na fila saem.
+ for(let r=await agente.processarProxima() as {estado:string;intencaoId?:string};r.estado==='duvida_mensagem_enfileirada';r=await agente.processarProxima() as {estado:string;intencaoId?:string})await enviar(r.intencaoId!);
+ ignorarGuardado=true;
+ const rj=await receber('Quero falar com um atendente sobre a embalagem para presente');await rodada('aguardando_apoio');
+ await enviar((await rodada('duvida_mensagem_enfileirada')).intencaoId!);igual((await duvida(rj.conversaId)).estado,'enviada');
+ await receber('É para uma tia, mensagem fictícia',rj.telefone);await rodada('aguardando_apoio');
+ await receber('Ela mora sozinha',rj.telefone);await rodada('aguardando_apoio');
+ const casosRj=(await pool.query("SELECT conteudo FROM atendimento_apoio.casos WHERE conteudo->>'conversaId'=$1",[rj.conversaId])).rows.map(r=>r.conteudo);
+ igual(casosRj.length,1,'UMA_DUVIDA_NA_RAJADA');igual(casosRj[0].pergunta.split('\n'),['Quero falar com um atendente sobre a embalagem para presente','É para uma tia, mensagem fictícia','Ela mora sozinha']);
+ igual(casosRj[0].versaoConversa,await versaoConversa(rj.conversaId));igual(await duvidas(rj.conversaId),1);
+ await rodada('sem_pendencias');
+ ignorarGuardado=false;
+ await agente.duvidas(ana).responder({id:ana.id,empresaId:'grazing',versaoSessao:ana.sessaoVersao},{casoId:casosRj[0].id,revisao:casosRj[0].revisao,mensagemId:'painel-'+randomUUID(),texto:'Embrulhamos em papel kraft com laço de cetim.'});
+ igual((await pool.query('SELECT conteudo FROM atendimento_apoio.casos WHERE id=$1',[casosRj[0].id])).rows[0].conteudo.estado,'revisao','RESPOSTA_RESERVADA_NAO_TARDIA');
+ ok(!(await pool.query('SELECT conteudo FROM atendimento_apoio.casos WHERE id=$1',[casosRj[0].id])).rows[0].conteudo.motivoRevisao,'SEM_CONTEXTO_EXPIRADO');
+ await rodada('duvida_retomada');await rodada('rascunho');igual((await ultimaIntencao(rj.conversaId)).conteudo.texto,'Embrulhamos em papel kraft com laço de cetim.');await enviar((await ultimaIntencao(rj.conversaId)).id);
+ await rodada('duvida_concluida');await enviar((await rodada('duvida_mensagem_enfileirada')).intencaoId!);
+
  // 12. Desligar as perguntas: o próximo pedido vai direto ao plantão.
  const v=(await agente.duvidasConsultor(ana)).versao;
  await agente.configurarDuvidasConsultor(ana,{conteudo:{habilitado:false,telefone:CONSULTOR,modeloNome:MODELO_DUVIDA.nome,esperaMin:10,diretoEquipe:['revisao']},versao:v,idempotencia:randomUUID()});
@@ -245,5 +267,5 @@ try{
  await agente.controlar(ana,{acao:'pausar',versao:(await atual()).versao,idempotencia:randomUUID()});agente=new ServicoAgenteOperacional({operacao:repo,configuracao:privada,carregarMidia:async()=>null,transporteModelo});
  igual(await agente.processarProxima(),{estado:'desligado'});
  igual(chamadasExternas,0);
- console.log(JSON.stringify({ensaio:'duvida-consultor',assercoes,enviosSimulados:enviados.length,chamadasModelo,chamadasExternas,dados:'ficticios',fluxo:'duvida_resposta_retomada_proposta_guardar_prazo_equipe_assumo_ambigua_tardia_alergia_falha_janela'}));
+ console.log(JSON.stringify({ensaio:'duvida-consultor',assercoes,enviosSimulados:enviados.length,chamadasModelo,chamadasExternas,dados:'ficticios',fluxo:'duvida_resposta_retomada_proposta_guardar_prazo_equipe_assumo_ambigua_tardia_alergia_falha_janela_rajada'}));
 }finally{await pool.end();}

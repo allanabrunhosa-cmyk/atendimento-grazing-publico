@@ -100,6 +100,7 @@ const caso=(c:Partial<CasoDuvida>={}):CasoDuvida=>({id:'caso-1',codigo:'#DNT-FIC
 describe('dúvidas: o que a tela decide sozinha',()=>{
  it('limpa a pergunta e a resposta que ficam guardadas',()=>{
   expect(perguntaLimpa('Olá bom dia Tem encomenda para o dia 31/12')).toBe('Tem encomenda para o dia 31/12?');
+  expect(perguntaLimpa('Olá bom dia Tem encomenda para o dia 31/12\nSomos 12 pessoas\nVocês entregam em Moema?')).toBe('Tem encomenda para o dia 31/12. Somos 12 pessoas. Vocês entregam em Moema?');
   expect(perguntaLimpa('oi, tudo bem? vocês entregam em Osasco?')).toBe('Vocês entregam em Osasco?');
   expect(perguntaLimpa('Bom dia')).toBe('Bom dia?');
   expect(respostaLimpa('Olá! No dia 31/12 entregamos até 14h.')).toBe('No dia 31/12 entregamos até 14h.');
