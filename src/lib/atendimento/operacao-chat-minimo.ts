@@ -31,7 +31,7 @@ export function conferirEnvioChat(c:EscopoChat,autor:string,telefone:string,i:Id
 }
 
 export function escritaChatPermitida(path:string,corpo:Record<string,unknown>){
- return /^\/conversa\/[a-f0-9-]{36}\/abertura$/i.test(path)||['/contatos/editar','/contatos/criar','/contatos/iniciar-conversa','/templates/salvar','/templates/excluir','/templates/sincronizar','/atalhos/salvar','/atalhos/excluir','/automacoes/pedidos/configurar','/pipeline/mover','/pipeline/editar','/pipeline/criar'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/(leitura|lembrete)$/i.test(path)||['/mensagens/envio','/mensagens/tentar-novamente','/anexos','/rascunho'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/acao$/i.test(path)&&['assumir','transferir','encerrar','reabrir','nota','etiquetas','pausar'].includes(String(corpo.acao));
+ return /^\/conversa\/[a-f0-9-]{36}\/abertura$/i.test(path)||['/contatos/editar','/contatos/criar','/contatos/iniciar-conversa','/templates/salvar','/templates/excluir','/templates/sincronizar','/atalhos/salvar','/atalhos/excluir','/automacoes/pedidos/configurar','/pipeline/mover','/pipeline/editar','/pipeline/criar','/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/regras'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/(leitura|lembrete)$/i.test(path)||['/mensagens/envio','/mensagens/tentar-novamente','/anexos','/rascunho'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/acao$/i.test(path)&&['assumir','transferir','encerrar','reabrir','nota','etiquetas','pausar'].includes(String(corpo.acao));
 }
 
 /** Amplia somente a administração da agente e o apoio interno existente. */

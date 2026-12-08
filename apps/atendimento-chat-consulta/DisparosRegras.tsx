@@ -1,22 +1,30 @@
 import {useRef,useState} from 'react';
 import {Ban,Clock,MessageSquare,Save,ShieldCheck,ShoppingBag,Users,Zap} from 'lucide-react';
-import type {RegrasDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {LIMITE_NUMEROS_EQUIPE_DISPARO,chaveTelefoneDisparo,formatarTelefoneDisparo,telefoneDisparo,type RegrasDisparo} from '../../src/lib/atendimento/operacao-disparos';
 import {ErroOperacao,limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
 
 type Propriedades={cliente:ClienteOperacao;regras:RegrasDisparo;versao:number;pode:boolean;falhar:(e:unknown)=>void;avisar:(s:string)=>void;salvas:()=>void};
 const HORAS=Array.from({length:18},(_,i)=>i+6);
 const palavrasDoTexto=(t:string)=>[...new Set(t.split(',').map(p=>p.trim()).filter(Boolean))].slice(0,30);
+/** Um número por linha. Devolve os válidos sem repetição e as linhas que não são telefone. */
+function numerosDoTexto(t:string){
+ const linhas=t.split(/[\n;]+/).map(l=>l.trim()).filter(Boolean),validos=new Map<string,string>(),invalidos:string[]=[];
+ for(const l of linhas){const n=telefoneDisparo(l);if(!n)invalidos.push(l);else if(!validos.has(chaveTelefoneDisparo(n)))validos.set(chaveTelefoneDisparo(n),n);}
+ return {numeros:[...validos.values()],invalidos};
+}
+const textoDosNumeros=(n:string[])=>n.map(formatarTelefoneDisparo).join('\n');
 
 /** Regras que valem para toda campanha. Elas protegem o número, que é o mesmo do atendimento. */
 export default function DisparosRegras({cliente,regras,versao,pode,falhar,avisar,salvas}:Propriedades){
- const [r,setR]=useState(regras),[palavras,setPalavras]=useState(regras.palavras.join(', ')),[ocupado,setOcupado]=useState(false),[erro,setErro]=useState('');
+ const [r,setR]=useState(regras),[palavras,setPalavras]=useState(regras.palavras.join(', ')),[equipe,setEquipe]=useState(textoDosNumeros(regras.numerosEquipe)),[ocupado,setOcupado]=useState(false),[erro,setErro]=useState('');
  const idempotencia=useRef<string|null>(null);
- const alterado=JSON.stringify({...r,palavras:palavrasDoTexto(palavras)})!==JSON.stringify(regras);
+ const numeros=numerosDoTexto(equipe),demais=numeros.numeros.length>LIMITE_NUMEROS_EQUIPE_DISPARO;
+ const alterado=JSON.stringify({...r,palavras:palavrasDoTexto(palavras),numerosEquipe:numeros.numeros})!==JSON.stringify(regras);
  const mudar=(m:Partial<RegrasDisparo>)=>{setR(v=>({...v,...m}));idempotencia.current=null;};
  const horarioInvalido=r.fim<=r.inicio;
  async function salvar(){
   idempotencia.current??=crypto.randomUUID();setOcupado(true);setErro('');
-  try{await cliente.salvarRegrasDisparo({regras:{...r,palavras:palavrasDoTexto(palavras)},versao,idempotencia:idempotencia.current});idempotencia.current=null;avisar('Regras salvas.');salvas();}
+  try{await cliente.salvarRegrasDisparo({regras:{...r,palavras:palavrasDoTexto(palavras),numerosEquipe:numeros.numeros},versao,idempotencia:idempotencia.current});idempotencia.current=null;avisar('Regras salvas.');salvas();}
   catch(e){if(e instanceof ErroOperacao&&e.codigo==='LOGIN')falhar(e);else setErro(e instanceof ErroOperacao&&e.codigo==='CONFLITO'?'Alguém mudou as regras enquanto você editava. Atualize a tela para ver a versão nova.':mensagemErroOperacao(e));}
   finally{setOcupado(false);}
  }
@@ -50,6 +58,10 @@ export default function DisparosRegras({cliente,regras,versao,pode,falhar,avisar
     {marcar('excluirOrcamentoAberto','Orçamento aberto no Pipeline')}
     {marcar('excluirAtendimentoHumano','Conversa com humano ou chamado aberto')}
     {marcar('excluirEquipeInterna','Equipe interna e números de teste')}
+    <label className="disparos-ajuda" htmlFor="disparos-equipe">Números da equipe e de teste, um por linha. Os do plantão de chamados já contam.</label>
+    <textarea id="disparos-equipe" className="field" rows={3} aria-label="Números da equipe" placeholder={'(11) 98765-4321'} value={equipe} disabled={!pode||!r.excluirEquipeInterna} onChange={e=>{setEquipe(e.target.value.slice(0,2000));idempotencia.current=null;}}/>
+    {numeros.invalidos.length>0&&<p className="disparos-falha" style={{margin:0}}>Não é telefone: {numeros.invalidos.slice(0,3).join(', ')}{numeros.invalidos.length>3?'…':''}</p>}
+    {demais&&<p className="disparos-falha" style={{margin:0}}>No máximo {LIMITE_NUMEROS_EQUIPE_DISPARO} números.</p>}
    </section>
    <section className="panel disparos-regra"><h3><MessageSquare size={17} aria-hidden="true"/>Palavras que descadastram</h3><p>Além do botão “Parar promoções” do template. Separe por vírgula.</p>
     <textarea className="field" rows={3} aria-label="Palavras que descadastram" maxLength={1200} value={palavras} disabled={!pode} onChange={e=>{setPalavras(limparTextoOperacao(e.target.value,1200));idempotencia.current=null;}}/>
@@ -60,6 +72,6 @@ export default function DisparosRegras({cliente,regras,versao,pode,falhar,avisar
     {marcar('contarUtm','Também pela marcação do link do botão (utm_campaign)')}
    </section>
   </div>
-  {pode&&<div className="disparos-rodape"><span className="flex-spacer"/>{alterado&&<span className="muted">Alterações não salvas</span>}<button type="button" className="btn" disabled={!alterado||ocupado} onClick={()=>{setR(regras);setPalavras(regras.palavras.join(', '));setErro('');}}>Desfazer</button><button type="button" className="btn primary" disabled={!alterado||ocupado||horarioInvalido||!palavrasDoTexto(palavras).length} onClick={()=>void salvar()}><Save size={15} aria-hidden="true"/>Salvar regras</button></div>}
+  {pode&&<div className="disparos-rodape"><span className="flex-spacer"/>{alterado&&<span className="muted">Alterações não salvas</span>}<button type="button" className="btn" disabled={!alterado||ocupado} onClick={()=>{setR(regras);setPalavras(regras.palavras.join(', '));setEquipe(textoDosNumeros(regras.numerosEquipe));setErro('');}}>Desfazer</button><button type="button" className="btn primary" disabled={!alterado||ocupado||horarioInvalido||!palavrasDoTexto(palavras).length||numeros.invalidos.length>0||demais} onClick={()=>void salvar()}><Save size={15} aria-hidden="true"/>Salvar regras</button></div>}
  </>;
 }

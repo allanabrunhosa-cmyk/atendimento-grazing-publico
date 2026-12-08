@@ -1,5 +1,5 @@
 import {
-  AMOSTRA_FORA_DISPARO, LIMITE_LISTA_DISPARO, chaveTelefoneDisparo, formatarTelefoneDisparo, telefoneDisparo,
+  AMOSTRA_FORA_DISPARO, REGRAS_DISPARO_PADRAO, formatarTelefoneDisparo, validarListaDisparo, validarRegrasDisparo,
   type AcaoCampanhaDisparo, type CampanhaDisparo, type ConferenciaListaDisparo, type DescadastroDisparo, type EnvioDisparo,
   type FeedDisparos, type ForaListaDisparo, type ListaDisparo, type ModeloDisparo, type MotivoExclusaoDisparo, type NumerosDisparo,
   type PainelDisparos, type RegrasDisparo, type SituacaoEnvioDisparo,
@@ -19,13 +19,6 @@ export const MODELOS_DISPARO_FICTICIOS: ModeloDisparo[] = [
   { id: 'modelo-retirado', nome: 'pedido_retirado_exemplo', categoria: 'UTILITY', imagem: false, variaveis: 2, corpo: 'Olá {{1}}, seu pedido {{2}} saiu para entrega.', botoes: [] },
 ];
 
-export const REGRAS_DISPARO_PADRAO: RegrasDisparo = {
-  dias: 'seg_sab', inicio: 9, fim: 20, maxPorCliente: 1, intervaloDias: 7, ritmo: 30, pausarFalhasPct: 10,
-  pausarQualidade: true, pausarDescadastroPct: 3, limiteInicial: 500,
-  excluirPedidoAndamento: true, excluirOrcamentoAberto: true, excluirAtendimentoHumano: true, excluirEquipeInterna: true,
-  palavras: ['parar', 'sair', 'descadastrar', 'não quero mais', 'pare de mandar', 'remover'], confirmarSaida: true, janelaPedidoDias: 3, contarUtm: true,
-};
-
 /** Final do telefone → motivo, para a conferência fictícia ser previsível. */
 export const FORA_POR_FINAL: Record<string, MotivoExclusaoDisparo> = { '00': 'descadastrado', '01': 'descadastrado', '13': 'recebeu_recente', '27': 'pedido_andamento', '42': 'orcamento_aberto', '58': 'atendimento_humano', '99': 'equipe_interna' };
 
@@ -38,7 +31,8 @@ const somar = (lista: NumerosDisparo[]): NumerosDisparo => lista.reduce((s, n) =
 /** "Entregue" inclui quem já leu; "Enviado", quem chegou a sair. Igual aos números do topo. */
 const ALCANCE: Record<SituacaoEnvioDisparo, SituacaoEnvioDisparo[]> = { na_fila: ['na_fila'], enviado: ['enviado', 'entregue', 'lido'], entregue: ['entregue', 'lido'], lido: ['lido'], falhou: ['falhou'] };
 
-export function criarDisparosFicticios(agora: () => Date) {
+/** envio: false imita o servidor de hoje, que só guarda rascunhos (DONATELLA_FICTICIA_DISPAROS_ENVIO=desligado). */
+export function criarDisparosFicticios(agora: () => Date, { envio = true }: { envio?: boolean } = {}) {
   const minutos = (m: number) => new Date(agora().getTime() - m * 60000).toISOString();
   const dias = (d: number, hora = 10) => { const x = new Date(agora().getTime() - d * 86400000); x.setHours(hora, 0, 0, 0); return x.toISOString(); };
   const futuro = (d: number, hora: number) => { const x = new Date(agora().getTime() + d * 86400000); x.setHours(hora, 0, 0, 0); return x.toISOString(); };
@@ -97,7 +91,7 @@ export function criarDisparosFicticios(agora: () => Date) {
   ];
   const DESCADASTRADOS_ANTIGOS = 32;
 
-  let regras = { ...REGRAS_DISPARO_PADRAO, palavras: [...REGRAS_DISPARO_PADRAO.palavras] }, versaoRegras = 1;
+  let regras: RegrasDisparo = { ...REGRAS_DISPARO_PADRAO, palavras: [...REGRAS_DISPARO_PADRAO.palavras], numerosEquipe: [] }, versaoRegras = 1;
   const testes = new Map<string, number>();
   const idempotencias = new Map<string, { id: string; versao: number }>();
 
@@ -106,21 +100,8 @@ export function criarDisparosFicticios(agora: () => Date) {
     pedido_andamento: () => regras.excluirPedidoAndamento, orcamento_aberto: () => regras.excluirOrcamentoAberto,
     atendimento_humano: () => regras.excluirAtendimentoHumano, equipe_interna: () => regras.excluirEquipeInterna,
   };
-  /** Confere a lista como o servidor vai fazer: telefone válido, sem repetição, e as regras da casa. */
-  function lista(v: unknown): ListaDisparo {
-    const o = (v && typeof v === 'object' ? v : falha('DISPARO_LISTA_INVALIDA')) as Record<string, unknown>;
-    const contatos = Array.isArray(o.contatos) && o.contatos.length <= LIMITE_LISTA_DISPARO ? o.contatos as unknown[] : falha('DISPARO_LISTA_INVALIDA');
-    const inteiro = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 ? n as number : falha('DISPARO_LISTA_INVALIDA'));
-    const nome = typeof o.nome === 'string' && o.nome.trim() && o.nome.length <= 120 ? o.nome.trim() : falha('DISPARO_LISTA_INVALIDA');
-    const vistos = new Set<string>();
-    const lidos = contatos.map(c => {
-      const x = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
-      if (typeof x.telefone !== 'string' || telefoneDisparo(x.telefone) !== x.telefone || typeof x.nome !== 'string' || x.nome.length > 30) falha('DISPARO_LISTA_INVALIDA');
-      const chave = chaveTelefoneDisparo(x.telefone as string); if (vistos.has(chave)) falha('DISPARO_LISTA_INVALIDA'); vistos.add(chave);
-      return { telefone: x.telefone as string, nome: x.nome as string };
-    });
-    return { nome, contatos: lidos, invalidos: inteiro(o.invalidos), repetidos: inteiro(o.repetidos) };
-  }
+  /** Confere a lista como o servidor faz: mesma validação, regras decididas pelo final do telefone. */
+  const lista = validarListaDisparo;
   function conferir(l: ListaDisparo): ConferenciaListaDisparo {
     const fora: ForaListaDisparo[] = [], quantos = new Map<MotivoExclusaoDisparo, number>([['telefone_invalido', l.invalidos], ['repetido', l.repetidos]]);
     for (const c of l.contatos) {
@@ -154,6 +135,7 @@ export function criarDisparosFicticios(agora: () => Date) {
     const nome = typeof p.nome === 'string' && p.nome.trim() && p.nome.length <= 120 ? p.nome.trim() : falha('DISPARO_NOME_INVALIDO');
     const modelo = MODELOS_DISPARO_FICTICIOS.find(m => m.id === p.modeloId && m.categoria === 'MARKETING') ?? falha('DISPARO_MODELO_INVALIDO');
     const l = lista(p.lista), c = conferir(l), enviar = p.enviar === true;
+    if (enviar && !envio) falha('DISPARO_ENVIO_DESLIGADO');
     const ritmo = Number(p.ritmo); if (![10, 20, 30, 40, 50, 60].includes(ritmo)) falha('DISPARO_RITMO_INVALIDO');
     const inicio = p.inicio === null ? null : typeof p.inicio === 'string' && Number.isFinite(Date.parse(p.inicio)) ? p.inicio : falha('DISPARO_INICIO_INVALIDO');
     if (enviar) {
@@ -170,6 +152,7 @@ export function criarDisparosFicticios(agora: () => Date) {
   }
 
   function agir(p: Record<string, unknown>) {
+    if (p.acao === 'retomar' && !envio) falha('DISPARO_ENVIO_DESLIGADO');
     const c = campanha(p.id); if (p.versao !== c.versao) falha('DISPARO_CAMPANHA_CONFLITO');
     const acao = p.acao as AcaoCampanhaDisparo;
     const proxima = acao === 'pausar' && c.situacao === 'enviando' ? 'pausada' : acao === 'retomar' && c.situacao === 'pausada' ? 'enviando' : acao === 'cancelar' && ['agendada', 'enviando', 'pausada', 'rascunho'].includes(c.situacao) ? 'cancelada' : falha('DISPARO_ACAO_INVALIDA');
@@ -179,15 +162,7 @@ export function criarDisparosFicticios(agora: () => Date) {
 
   function salvarRegras(p: Record<string, unknown>) {
     if (p.versao !== versaoRegras) falha('DISPARO_REGRAS_CONFLITO');
-    const r = (p.regras && typeof p.regras === 'object' ? p.regras : falha('DISPARO_REGRAS_INVALIDAS')) as RegrasDisparo;
-    const inteiro = (v: unknown, min: number, max: number) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
-    const sim = (v: unknown) => typeof v === 'boolean';
-    if (!['seg_sab', 'seg_sex', 'todos'].includes(r.dias) || !inteiro(r.inicio, 6, 22) || !inteiro(r.fim, 7, 23) || r.fim <= r.inicio
-      || !inteiro(r.maxPorCliente, 1, 3) || !inteiro(r.intervaloDias, 1, 30) || !inteiro(r.ritmo, 10, 60) || !inteiro(r.pausarFalhasPct, 1, 50)
-      || !inteiro(r.pausarDescadastroPct, 1, 20) || !inteiro(r.limiteInicial, 50, 5000) || !inteiro(r.janelaPedidoDias, 1, 14)
-      || ![r.pausarQualidade, r.excluirPedidoAndamento, r.excluirOrcamentoAberto, r.excluirAtendimentoHumano, r.excluirEquipeInterna, r.confirmarSaida, r.contarUtm].every(sim)
-      || !Array.isArray(r.palavras) || r.palavras.length > 30 || r.palavras.some(w => typeof w !== 'string' || !w.trim() || w.length > 40)) falha('DISPARO_REGRAS_INVALIDAS');
-    regras = { ...r, palavras: r.palavras.map(w => w.trim().toLocaleLowerCase('pt-BR')) }; versaoRegras++;
+    regras = validarRegrasDisparo(p.regras); versaoRegras++;
     return { versao: versaoRegras };
   }
 
@@ -196,7 +171,7 @@ export function criarDisparosFicticios(agora: () => Date) {
     rota(metodo: string, path: string, u: URL, corpo: Record<string, unknown>): unknown {
       if (metodo === 'GET' && path === '/disparos') {
         const painel: PainelDisparos = {
-          numero: { nome: 'Donatella', telefone: '(00) 0••••-0000', qualidade: 'alta', limiteDia: 2000, usadosHoje: campanhas.filter(c => c.inicio && Date.parse(c.inicio) > agora().getTime() - 86400000 && Date.parse(c.inicio) <= agora().getTime()).reduce((s, c) => s + c.numeros.enviados, 0) },
+          envio, numero: { nome: 'Donatella', telefone: '(00) 0••••-0000', qualidade: 'alta', limiteDia: 2000, usadosHoje: campanhas.filter(c => c.inicio && Date.parse(c.inicio) > agora().getTime() - 86400000 && Date.parse(c.inicio) <= agora().getTime()).reduce((s, c) => s + c.numeros.enviados, 0) },
           campanhas, modelos: MODELOS_DISPARO_FICTICIOS, regras, versaoRegras,
           descadastros: { total: descadastros.length + DESCADASTRADOS_ANTIGOS, registros: descadastros },
         };
@@ -205,6 +180,7 @@ export function criarDisparosFicticios(agora: () => Date) {
       if (metodo === 'GET' && path === '/disparos/feed') return feed(u);
       if (metodo === 'POST' && path === '/disparos/lista') return conferir(lista(corpo.lista));
       if (metodo === 'POST' && path === '/disparos/teste') {
+        if (!envio) falha('DISPARO_TESTE_DESLIGADO');
         const m = MODELOS_DISPARO_FICTICIOS.find(v => v.id === corpo.modeloId && v.categoria === 'MARKETING') ?? falha('DISPARO_MODELO_INVALIDO');
         testes.set(m.id, agora().getTime());
         return { enviadoEm: agora().toISOString(), ficticio: true };
