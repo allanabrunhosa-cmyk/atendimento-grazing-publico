@@ -5,7 +5,7 @@ import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/r
 import Disparos from '../../apps/atendimento-chat-consulta/Disparos';
 import {criarClienteOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 import {criarDisparosFicticios} from '../../scripts/atendimento/ficticio/disparos-ficticios';
-import {duracaoDisparo,falhaDisparo,marcacaoCampanhaDisparo,porcentagemDisparo,slugCampanhaDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {chaveTelefoneDisparo,colunasListaDisparo,contatosListaDisparo,duracaoDisparo,falhaDisparo,formatarTelefoneDisparo,marcacaoCampanhaDisparo,porcentagemDisparo,primeiroNomeDisparo,slugCampanhaDisparo,tabelaListaDisparo,telefoneDisparo,type ListaDisparo} from '../../src/lib/atendimento/operacao-disparos';
 
 const agora=new Date('2026-12-07T19:40:00.000Z');
 const json=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
@@ -26,8 +26,9 @@ function fixture(permissoes=['consultar','configuracao.visualizar','configurar']
 }
 afterEach(()=>{cleanup();vi.useRealTimers();});
 const aba=(nome:RegExp)=>fireEvent.click(screen.getByRole('tab',{name:nome}));
-/** Quantos recebem com os filtros do Natal passado, pela própria central fictícia. */
-const recebemNatal=()=>(criarDisparosFicticios(()=>new Date(agora)).rota('GET','/disparos/publico',new URL('https://x.invalid/?base=clientes&ultimaCompra=natal_passado&tipo=todos'),{}) as {recebem:number}).recebem;
+/** Lista colada no teste: o final do telefone decide quem sai na central fictícia (00 descadastrado, 27 pedido em andamento). */
+const COLADA='Maria Silva; (11) 98765-4321\nJOÃO; 21 99876-5400\nAna; 11 8765-4321\nZé; 123\nCarla; 31 98888-7727\nBruno; 41 99999-1234';
+const lista=(contatos:ListaDisparo['contatos'],extra:Partial<ListaDisparo>={}):ListaDisparo=>({nome:'teste.csv',contatos,invalidos:0,repetidos:0,...extra});
 
 describe('contas da central de disparos',()=>{
  it('estima o tempo, a porcentagem e a marcação do link',()=>{
@@ -40,6 +41,40 @@ describe('contas da central de disparos',()=>{
   expect(marcacaoCampanhaDisparo('Natal!')).toBe('utm_source=whatsapp&utm_medium=disparo&utm_campaign=natal');
   expect(falhaDisparo('131049')).toMatch(/limite de marketing/);
   expect(falhaDisparo('999')).toMatch(/código 999/);
+ });
+
+ it('lê telefones do Brasil com e sem DDI, e de fora só com +',()=>{
+  expect(telefoneDisparo('(11) 98765-4321')).toBe('5511987654321');
+  expect(telefoneDisparo('+55 11 98765-4321')).toBe('5511987654321');
+  expect(telefoneDisparo('011 98765-4321')).toBe('5511987654321');
+  expect(telefoneDisparo('11 8765-4321')).toBe('551187654321');
+  expect(telefoneDisparo('+1 415 555 2671')).toBe('14155552671');
+  expect(telefoneDisparo('5511887654321')).toBeNull();
+  expect(telefoneDisparo('123')).toBeNull();
+  expect(telefoneDisparo('maria@exemplo.com')).toBeNull();
+  expect(chaveTelefoneDisparo('5511987654321')).toBe(chaveTelefoneDisparo('551187654321'));
+  expect(formatarTelefoneDisparo('5511987654321')).toBe('(11) 98765-4321');
+  expect(primeiroNomeDisparo('MARIA DA SILVA')).toBe('Maria');
+  expect(primeiroNomeDisparo('joão')).toBe('João');
+  expect(primeiroNomeDisparo('Buffet Exemplo Ltda')).toBe('');
+  expect(primeiroNomeDisparo('maria@exemplo.com')).toBe('');
+ });
+
+ it('acha as colunas pelo título, respeita aspas e tira repetidos e inválidos',()=>{
+  const linhas=tabelaListaDisparo('\uFEFFE-mail;Cliente;Celular\r\na@x.invalid;"Silva; Maria";(11) 98765-4321\r\n\r\nb@x.invalid;Ana;11 8765-4321\nc@x.invalid;Zé;sem número\n');
+  expect(linhas).toHaveLength(4);
+  expect(linhas[1][1]).toBe('Silva; Maria');
+  const colunas=colunasListaDisparo(linhas)!;
+  expect(colunas).toMatchObject({cabecalho:true,telefone:2,nome:1});
+  const l=contatosListaDisparo(linhas,colunas);
+  expect(l).toMatchObject({linhas:3,repetidos:1,invalidos:['sem número'],contatos:[{telefone:'5511987654321',nome:'Silva'}]});
+ });
+
+ it('lê números colados com o nome na mesma coluna',()=>{
+  const linhas=tabelaListaDisparo('Maria 11 98765-4321\nJoão (21) 99876-5432');
+  const l=contatosListaDisparo(linhas,colunasListaDisparo(linhas)!);
+  expect(l.contatos).toEqual([{telefone:'5511987654321',nome:'Maria'},{telefone:'5521998765432',nome:'João'}]);
+  expect(colunasListaDisparo(tabelaListaDisparo('Nome;Cidade\nMaria;Santos'))).toBeNull();
  });
 });
 
@@ -67,13 +102,55 @@ describe('tela Disparos',()=>{
   expect(screen.getAllByText(/limite de marketing para esta pessoa/).length).toBeGreaterThan(0);
  });
 
+ it('confere a lista colada e mostra quem fica de fora',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Nova campanha/);
+  expect(screen.getByText('Suba a lista para contar.')).toBeTruthy();
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:COLADA}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  await waitFor(()=>expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe('2 contatos'));
+  const conta=document.querySelector('.disparos-contagem') as HTMLElement;
+  expect(within(conta).getByText('de 6 linhas da lista')).toBeTruthy();
+  for(const [motivo,n] of [['Telefone inválido','1'],['Repetido na lista','1'],['Descadastrados','1'],['Pedido em andamento','1']])expect(within(within(conta).getByText('− '+motivo).closest('li')!).getByText(n)).toBeTruthy();
+  expect(screen.getByRole('cell',{name:'Maria'})).toBeTruthy();
+  fireEvent.click(screen.getByText('Ver quem fica de fora'));
+  const fora=within(screen.getByText('Ver quem fica de fora').closest('details')!);
+  expect(within(fora.getByText('(21) 99876-5400').closest('tr')!).getByText('Descadastrados')).toBeTruthy();
+  expect(within(fora.getByText('123').closest('tr')!).getByText('Telefone inválido')).toBeTruthy();
+  const envio=f.buscar.mock.calls.find(([u])=>String(u).endsWith('/disparos/lista'));
+  expect(JSON.parse(String(envio?.[1]?.body)).lista).toMatchObject({nome:'Números colados',invalidos:1,repetidos:1,contatos:[{telefone:'5511987654321',nome:'Maria'},{telefone:'5521998765400',nome:'João'},{telefone:'5531988887727',nome:'Carla'},{telefone:'5541999991234',nome:'Bruno'}]});
+ });
+
+ it('lê o .csv salvo pelo Excel em Latin-1',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Nova campanha/);
+  const bytes=Uint8Array.from([...'Nome;Telefone\nJos\u00e9;(11) 98765-4321\n'].map(c=>c.charCodeAt(0)));
+  fireEvent.change(screen.getByLabelText('Arquivo da lista'),{target:{files:[new File([bytes],'clientes.csv',{type:'text/csv'})]}});
+  expect(await screen.findByRole('cell',{name:'José'})).toBeTruthy();
+  expect(screen.getByText('clientes.csv')).toBeTruthy();
+ });
+
+ it('recusa planilha do Excel e lista sem telefone',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Nova campanha/);
+  fireEvent.change(screen.getByLabelText('Arquivo da lista'),{target:{files:[new File(['x'],'clientes.xlsx')]}});
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Salve como \.csv/);
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:'Maria;Santos'}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Não achei uma coluna com telefones/);
+ });
+
  it('só agenda a campanha depois do teste e da confirmação com o número de contatos',async()=>{
   const f=fixture();await f.abrir();
   aba(/Nova campanha/);
   const nome=screen.getByRole('textbox',{name:'Nome da campanha'});
   fireEvent.change(nome,{target:{value:'Réveillon · clientes de 2025'}});
-  fireEvent.click(screen.getByRole('radio',{name:/No Natal ou Réveillon passado/}));
-  const n=recebemNatal();
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:COLADA}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  const n=2;
   await waitFor(()=>expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe(n+' contatos'));
   fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
   const confirmar=screen.getByRole('button',{name:/Agendar disparo/}) as HTMLButtonElement;
@@ -89,6 +166,7 @@ describe('tela Disparos',()=>{
   await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Disparo agendado.'));
   const nova=await screen.findByRole('region',{name:'Campanha Réveillon · clientes de 2025'});
   expect(within(nova).getByText('Agendada')).toBeTruthy();
+  expect(screen.getByText(/Números colados · 2 contatos/)).toBeTruthy();
   expect(f.falhar).not.toHaveBeenCalled();
  });
 
@@ -131,15 +209,28 @@ describe('tela Disparos',()=>{
 });
 
 describe('central fictícia',()=>{
+ it('confere a lista pelas regras da casa e devolve quem fica de fora',()=>{
+  const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/');
+  const l=lista([{telefone:'5511987654321',nome:'Maria'},{telefone:'5521998765400',nome:'João'},{telefone:'5531988887727',nome:'Carla'}],{invalidos:2,repetidos:1});
+  expect(c.rota('POST','/disparos/lista',url,{lista:l})).toEqual({linhas:6,recebem:1,exclusoes:[{motivo:'telefone_invalido',quantidade:2},{motivo:'repetido',quantidade:1},{motivo:'descadastrado',quantidade:1},{motivo:'pedido_andamento',quantidade:1}],fora:[{nome:'João',telefone:'(21) 99876-5400',motivo:'descadastrado'},{nome:'Carla',telefone:'(31) 98888-7727',motivo:'pedido_andamento'}]});
+  c.rota('POST','/disparos/regras',url,{versao:1,regras:{...(c.rota('GET','/disparos',url,{}) as {regras:object}).regras,excluirPedidoAndamento:false}});
+  expect((c.rota('POST','/disparos/lista',url,{lista:l}) as {recebem:number}).recebem).toBe(2);
+  expect(()=>c.rota('POST','/disparos/lista',url,{lista:lista([{telefone:'123',nome:''}])})).toThrow('DISPARO_LISTA_INVALIDA');
+  expect(()=>c.rota('POST','/disparos/lista',url,{lista:lista([{telefone:'5511987654321',nome:''},{telefone:'551187654321',nome:''}])})).toThrow('DISPARO_LISTA_INVALIDA');
+ });
+
  it('recusa disparo sem teste, com confirmação errada ou acima do limite inicial',()=>{
-  const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/'),n=recebemNatal();
-  const todos=(c.rota('GET','/disparos/publico',new URL('https://x.invalid/?base=todos&ultimaCompra=qualquer&tipo=todos'),{}) as {recebem:number}).recebem;
-  const base={id:'abcdef12-0000',nome:'Teste',filtros:{base:'clientes',ultimaCompra:'natal_passado',produtos:[],tipo:'todos'},modeloId:'modelo-natal',variavel:'primeiro_nome',quemResponde:'donatella',inicio:null,ritmo:30,enviar:true,idempotencia:'k1'};
-  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,confirmacao:n})).toThrow('DISPARO_TESTE_PENDENTE_INVALIDO');
+  const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/');
+  const pequena=lista([{telefone:'5511987654321',nome:'Maria'},{telefone:'5541999991234',nome:'Bruno'}]);
+  const grande=lista(Array.from({length:600},(_,i)=>({telefone:'55119'+String(10000000+i*3+5).slice(-8),nome:''})).filter(x=>!['00','01','13','27','42','58','99'].includes(x.telefone.slice(-2))).slice(0,501));
+  const base={id:'abcdef12-0000',nome:'Teste',lista:pequena,modeloId:'modelo-natal',variavel:'primeiro_nome',quemResponde:'donatella',inicio:null,ritmo:30,enviar:true,idempotencia:'k1'};
+  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,confirmacao:2})).toThrow('DISPARO_TESTE_PENDENTE_INVALIDO');
   c.rota('POST','/disparos/teste',url,{modeloId:'modelo-natal'});
   expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,confirmacao:1})).toThrow('DISPARO_CONFIRMACAO_INVALIDA');
-  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,filtros:{...base.filtros,base:'todos',ultimaCompra:'qualquer'},confirmacao:todos})).toThrow('DISPARO_LIMITE_INICIAL_INVALIDO');
-  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,modeloId:'modelo-retirado',confirmacao:n})).toThrow('DISPARO_MODELO_INVALIDO');
-  expect(c.rota('POST','/disparos/campanhas',url,{...base,confirmacao:n})).toMatchObject({situacao:'enviando'});
+  const n=(c.rota('POST','/disparos/lista',url,{lista:grande}) as {recebem:number}).recebem;
+  expect(n).toBeGreaterThan(500);
+  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,lista:grande,confirmacao:n})).toThrow('DISPARO_LIMITE_INICIAL_INVALIDO');
+  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,modeloId:'modelo-retirado',confirmacao:2})).toThrow('DISPARO_MODELO_INVALIDO');
+  expect(c.rota('POST','/disparos/campanhas',url,{...base,confirmacao:2})).toMatchObject({situacao:'enviando'});
  });
 });

@@ -1,8 +1,9 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,CalendarClock,Clock,FlaskConical,Link2,Reply,Save,Send,ShieldCheck,TriangleAlert} from 'lucide-react';
-import {FILTROS_PUBLICO_PADRAO,MOTIVOS_EXCLUSAO,PRODUTOS_FILTRO_DISPARO,duracaoDisparo,marcacaoCampanhaDisparo,type ContagemPublicoDisparo,type FiltrosPublicoDisparo,type ModeloDisparo,type NovaCampanhaDisparo,type PainelDisparos,type QuemRespondeDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {MOTIVOS_EXCLUSAO,contatosListaDisparo,duracaoDisparo,marcacaoCampanhaDisparo,type ConferenciaListaDisparo,type ListaDisparo,type ModeloDisparo,type NovaCampanhaDisparo,type PainelDisparos,type QuemRespondeDisparo} from '../../src/lib/atendimento/operacao-disparos';
 import {ErroOperacao,limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
 import {CUSTO_REFERENCIA_MENSAGEM} from './DisparosCampanhas';
+import DisparosLista,{type EntradaListaDisparo} from './DisparosLista';
 import {qtd,quando,reais} from './disparos-ui';
 
 type Propriedades={cliente:ClienteOperacao;painel:PainelDisparos;pode:boolean;falhar:(e:unknown)=>void;avisar:(s:string)=>void;criada:(id:string)=>void};
@@ -12,6 +13,8 @@ const NOME_EXEMPLO='Marina';
 const amanhaDezHoras=()=>{const d=new Date(Date.now()+86400000);d.setHours(10,0,0,0);return d;};
 const doisDigitos=(n:number)=>String(n).padStart(2,'0');
 const diaInput=(d:Date)=>`${d.getFullYear()}-${doisDigitos(d.getMonth()+1)}-${doisDigitos(d.getDate())}`;
+/** Resumo curto da lista para a chave de idempotência, sem guardar a lista inteira como chave. */
+function assinaturaLista(l:ListaDisparo|null){if(!l)return '';let h=2166136261;for(const c of l.contatos)for(const ch of c.telefone+c.nome+'|'){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}return `${l.nome}:${l.contatos.length}:${l.invalidos}:${l.repetidos}:${(h>>>0).toString(36)}`;}
 
 /** Prévia como o cliente vê no WhatsApp, com a variável destacada. */
 export function PreviaWhatsapp({modelo,variavel}:{modelo:ModeloDisparo;variavel:NovaCampanhaDisparo['variavel']}){
@@ -24,37 +27,40 @@ export function PreviaWhatsapp({modelo,variavel}:{modelo:ModeloDisparo;variavel:
 
 export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:Propriedades){
  const marketing=painel.modelos.filter(m=>m.categoria==='MARKETING');
- const [etapa,setEtapa]=useState(0),[nome,setNome]=useState('Nova campanha'),[filtros,setFiltros]=useState<FiltrosPublicoDisparo>(FILTROS_PUBLICO_PADRAO);
- const [contagem,setContagem]=useState<ContagemPublicoDisparo|null>(null),[contando,setContando]=useState(false);
+ const [etapa,setEtapa]=useState(0),[nome,setNome]=useState('Nova campanha'),[entrada,setEntrada]=useState<EntradaListaDisparo|null>(null);
+ const [conferencia,setConferencia]=useState<ConferenciaListaDisparo|null>(null),[conferindo,setConferindo]=useState(false);
  const [modeloId,setModeloId]=useState(marketing[0]?.id??''),[variavel,setVariavel]=useState<NovaCampanhaDisparo['variavel']>('primeiro_nome'),[quem,setQuem]=useState<QuemRespondeDisparo>('donatella');
  const [agendar,setAgendar]=useState(true),[dia,setDia]=useState(()=>diaInput(amanhaDezHoras())),[hora,setHora]=useState('10:00'),[ritmo,setRitmo]=useState(RITMOS.includes(painel.regras.ritmo)?painel.regras.ritmo:30);
  const [testeEm,setTesteEm]=useState<string|null>(null),[confirmacao,setConfirmacao]=useState(''),[ocupado,setOcupado]=useState(false),[erro,setErro]=useState('');
  const id=useRef(crypto.randomUUID()),idempotencia=useRef(new Map<string,string>());
- // A contagem vem do servidor e espera os filtros pararem de mudar.
- useEffect(()=>{const c=new AbortController(),t=setTimeout(async()=>{setContando(true);try{const r=await cliente.publicoDisparo(filtros,c.signal);if(!c.signal.aborted)setContagem(r);}catch(e){if(!c.signal.aborted)falhar(e);}finally{if(!c.signal.aborted)setContando(false);}},250);return()=>{clearTimeout(t);c.abort();};},[cliente,filtros,falhar]);
- const modelo=marketing.find(m=>m.id===modeloId),recebem=contagem?.recebem??0;
+ const leitura=useMemo(()=>entrada&&contatosListaDisparo(entrada.linhas,entrada.colunas),[entrada]);
+ const lista=useMemo<ListaDisparo|null>(()=>entrada&&leitura&&leitura.contatos.length?{nome:entrada.nome,contatos:leitura.contatos,invalidos:leitura.invalidos.length,repetidos:leitura.repetidos}:null,[entrada,leitura]);
+ const assinatura=useMemo(()=>assinaturaLista(lista),[lista]);
+ // O servidor confere a lista (descadastros, pedidos, orçamentos) cada vez que ela muda.
+ useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(c.signal.aborted)return;setConferencia(null);if(!lista)return;setConferindo(true);cliente.conferirListaDisparo(lista,c.signal).then(r=>{if(!c.signal.aborted)setConferencia(r);},e=>{if(!c.signal.aborted)falhar(e);}).finally(()=>{if(!c.signal.aborted)setConferindo(false);});});return()=>c.abort();},[cliente,lista,falhar]);
+ const modelo=marketing.find(m=>m.id===modeloId),recebem=conferencia?.recebem??0;
  const inicio=agendar?new Date(`${dia}T${hora}:00`):null,inicioValido=!agendar||!!inicio&&Number.isFinite(inicio.getTime())&&inicio.getTime()>Date.now();
  const acimaDoInicial=recebem>painel.regras.limiteInicial;
  const livreHoje=painel.numero.limiteDia===null?null:Math.max(0,painel.numero.limiteDia-painel.numero.usadosHoje);
- const prontoPara=[recebem>0&&!acimaDoInicial,!!modelo,inicioValido&&!!testeEm];
+ const prontoPara=[!!conferencia&&recebem>0&&!acimaDoInicial,!!modelo,inicioValido&&!!testeEm];
  const podeConfirmar=pode&&prontoPara.every(Boolean)&&Number(confirmacao)===recebem&&!!nome.trim()&&!ocupado;
- const mudarFiltros=(m:Partial<FiltrosPublicoDisparo>)=>{setFiltros(f=>({...f,...m}));setConfirmacao('');};
- function chave(tipo:string){const k=tipo+JSON.stringify({nome,filtros,modeloId,variavel,quem,agendar,dia,hora,ritmo});let v=idempotencia.current.get(k);if(!v){v=crypto.randomUUID();idempotencia.current.set(k,v);}return v;}
+ const mudarEntrada=(e:EntradaListaDisparo|null)=>{setEntrada(e);setConfirmacao('');};
+ function chave(tipo:string){const k=tipo+JSON.stringify({nome,assinatura,modeloId,variavel,quem,agendar,dia,hora,ritmo});let v=idempotencia.current.get(k);if(!v){v=crypto.randomUUID();idempotencia.current.set(k,v);}return v;}
  function erroDe(e:unknown){if(e instanceof ErroOperacao&&e.codigo==='LOGIN'){falhar(e);return;}setErro(mensagemErroOperacao(e));}
  async function testar(){if(!modelo)return;setOcupado(true);setErro('');try{const r=await cliente.testarDisparo({modeloId:modelo.id,variavel,idempotencia:chave('teste')});setTesteEm(r.enviadoEm);avisar('Teste enviado para o seu WhatsApp.');}catch(e){erroDe(e);}finally{setOcupado(false);}}
  async function salvar(enviar:boolean){
-  if(!modelo||!pode)return;setOcupado(true);setErro('');
-  const dados:NovaCampanhaDisparo={id:id.current,nome:nome.trim(),filtros,modeloId:modelo.id,variavel,quemResponde:quem,inicio:inicio?inicio.toISOString():null,ritmo,enviar,confirmacao:enviar?Number(confirmacao):0,idempotencia:chave(enviar?'enviar':'rascunho')};
+  if(!modelo||!pode||!lista)return;setOcupado(true);setErro('');
+  const dados:NovaCampanhaDisparo={id:id.current,nome:nome.trim(),lista,modeloId:modelo.id,variavel,quemResponde:quem,inicio:inicio?inicio.toISOString():null,ritmo,enviar,confirmacao:enviar?Number(confirmacao):0,idempotencia:chave(enviar?'enviar':'rascunho')};
   try{const r=await cliente.salvarCampanhaDisparo(dados);avisar(r.situacao==='rascunho'?'Rascunho salvo.':r.situacao==='agendada'?'Disparo agendado.':'Disparo começou.');criada(r.id);}
   catch(e){erroDe(e);}finally{setOcupado(false);}
  }
  const opcao=(nomeGrupo:string,valor:string,marcado:boolean,rotulo:string,ajuda:string,mudar:()=>void,tipo:'radio'|'checkbox'='radio',desligado=false)=><label key={valor} className="disparos-opcao"><input type={tipo} name={nomeGrupo} value={valor} checked={marcado} disabled={desligado||!pode} onChange={mudar}/><span>{rotulo}{ajuda&&<small>{ajuda}</small>}</span></label>;
- const contagemPainel=<aside className="disparos-contagem" aria-live="polite" aria-busy={contando}>
+ const contagemPainel=<aside className="disparos-contagem" aria-live="polite" aria-busy={conferindo}>
   <span className="apagado">Recebem esta campanha</span>
-  <span className="grande">{contagem?`${qtd(recebem)} contatos`:'Contando…'}</span>
-  {contagem&&<span className="apagado">de {qtd(contagem.total)} que batem com os filtros</span>}
-  {contagem&&<ul>{contagem.exclusoes.map(x=><li key={x.motivo}><span>− {MOTIVOS_EXCLUSAO[x.motivo]}</span><b>{qtd(x.quantidade)}</b></li>)}</ul>}
-  <span className="apagado" style={{marginTop:10,fontSize:12}}>A lista é recalculada na hora de enviar.</span>
+  <span className="grande">{conferencia?`${qtd(recebem)} contatos`:lista?'Conferindo…':'—'}</span>
+  {conferencia?<span className="apagado">de {qtd(conferencia.linhas)} {conferencia.linhas===1?'linha':'linhas'} da lista</span>:!lista&&<span className="apagado">Suba a lista para contar.</span>}
+  {conferencia&&conferencia.exclusoes.length>0&&<ul>{conferencia.exclusoes.map(x=><li key={x.motivo}><span>− {MOTIVOS_EXCLUSAO[x.motivo]}</span><b>{qtd(x.quantidade)}</b></li>)}</ul>}
+  <span className="apagado" style={{marginTop:10,fontSize:12}}>As regras da casa são conferidas de novo na hora de enviar.</span>
  </aside>;
  const rodape=<div className="disparos-rodape">{etapa>0&&<button type="button" className="btn" onClick={()=>setEtapa(e=>e-1)}><ArrowLeft size={15} aria-hidden="true"/>Voltar</button>}<span className="flex-spacer"/>{etapa<3&&<button type="button" className="btn primary" onClick={()=>setEtapa(e=>e+1)}>Continuar<ArrowRight size={15} aria-hidden="true"/></button>}</div>;
  const previa=modelo&&<section className="panel"><div className="disparos-cabeca"><h3>Como o cliente vê</h3></div><PreviaWhatsapp modelo={modelo} variavel={variavel}/>{modelo.botoes.some(b=>b.tipo==='parar')&&<p className="disparos-ajuda" style={{marginTop:8}}>“Parar promoções” tira o contato da lista na hora, sem passar pela equipe.</p>}</section>;
@@ -68,26 +74,8 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
   {erro&&<div className="aviso" role="alert">{erro}</div>}
 
   {etapa===0&&<div className="disparos-colunas"><section className="panel disparos-form">
-   <fieldset className="disparos-campo"><legend>Quem entra</legend><div className="disparos-opcoes">
-    {opcao('base','clientes',filtros.base==='clientes','Clientes','já compraram no site',()=>mudarFiltros({base:'clientes'}))}
-    {opcao('base','leads',filtros.base==='leads','Leads','conversaram e nunca compraram',()=>mudarFiltros({base:'leads'}))}
-    {opcao('base','todos',filtros.base==='todos','Toda a base','clientes e leads',()=>mudarFiltros({base:'todos'}))}
-   </div></fieldset>
-   <fieldset className="disparos-campo"><legend>Última compra</legend><div className="disparos-opcoes">
-    {opcao('ultima','qualquer',filtros.ultimaCompra==='qualquer','Qualquer data','',()=>mudarFiltros({ultimaCompra:'qualquer'}),'radio',filtros.base==='leads')}
-    {opcao('ultima','natal_passado',filtros.ultimaCompra==='natal_passado','No Natal ou Réveillon passado','entrega entre 20/12 e 01/01',()=>mudarFiltros({ultimaCompra:'natal_passado'}),'radio',filtros.base==='leads')}
-    {opcao('ultima','mais_90_dias',filtros.ultimaCompra==='mais_90_dias','Há mais de 90 dias','para reativar',()=>mudarFiltros({ultimaCompra:'mais_90_dias'}),'radio',filtros.base==='leads')}
-    {opcao('ultima','ultimos_12_meses',filtros.ultimaCompra==='ultimos_12_meses','Nos últimos 12 meses','',()=>mudarFiltros({ultimaCompra:'ultimos_12_meses'}),'radio',filtros.base==='leads')}
-   </div>{filtros.base==='leads'&&<p className="disparos-ajuda">Leads nunca compraram: este filtro não se aplica.</p>}</fieldset>
-   <fieldset className="disparos-campo"><legend>Já comprou</legend><div className="disparos-opcoes">
-    {PRODUTOS_FILTRO_DISPARO.map(p=>opcao('produto',p,filtros.produtos.includes(p),p,'',()=>mudarFiltros({produtos:filtros.produtos.includes(p)?filtros.produtos.filter(x=>x!==p):[...filtros.produtos,p]}),'checkbox',filtros.base==='leads'))}
-   </div><p className="disparos-ajuda">Nenhum marcado: qualquer produto.</p></fieldset>
-   <fieldset className="disparos-campo"><legend>Tipo de cliente</legend><div className="disparos-opcoes">
-    {opcao('tipo','todos',filtros.tipo==='todos','Todos','',()=>mudarFiltros({tipo:'todos'}))}
-    {opcao('tipo','pf',filtros.tipo==='pf','Pessoa física','',()=>mudarFiltros({tipo:'pf'}))}
-    {opcao('tipo','pj',filtros.tipo==='pj','Empresas (CNPJ)','',()=>mudarFiltros({tipo:'pj'}))}
-   </div></fieldset>
-   {acimaDoInicial&&<div className="disparos-faixa disparos-tinta-aviso"><TriangleAlert size={16} aria-hidden="true"/><span>Regra da casa no começo: até {qtd(painel.regras.limiteInicial)} contatos por campanha. Este público tem {qtd(recebem)}. Restrinja os filtros ou divida em duas campanhas.</span></div>}
+   <DisparosLista entrada={entrada} mudar={mudarEntrada} leitura={leitura} conferencia={conferencia} pode={pode}/>
+   {acimaDoInicial&&<div className="disparos-faixa disparos-tinta-aviso"><TriangleAlert size={16} aria-hidden="true"/><span>Regra da casa no começo: até {qtd(painel.regras.limiteInicial)} contatos por campanha. Esta lista tem {qtd(recebem)}. Divida em duas campanhas.</span></div>}
    {rodape}
   </section>{contagemPainel}</div>}
 
@@ -123,6 +111,7 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
   {etapa===3&&<section className="panel disparos-form">
    <div className="disparos-resumo">
     <div><span>Campanha</span><b>{nome.trim()||'Sem nome'}</b></div>
+    <div><span>Lista</span><b>{lista?.nome??'Falta subir a lista'}</b></div>
     <div><span>Recebem</span><b>{qtd(recebem)} contatos</b></div>
     <div><span>Template</span><b>{modelo?.nome??'Escolha um template'}</b></div>
     <div><span>Quando</span><b>{agendar?(inicio&&inicioValido?quando(inicio.toISOString()):'Horário inválido'):'Agora'}</b></div>
@@ -132,11 +121,11 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
     <div><span>Pedido conta se vier em até</span><b>{painel.regras.janelaPedidoDias} {painel.regras.janelaPedidoDias===1?'dia':'dias'}</b></div>
    </div>
    <div className="disparos-faixa disparos-tinta-aviso"><TriangleAlert size={16} aria-hidden="true"/><span>O custo é estimado (cerca de {CUSTO_REFERENCIA_MENSAGEM.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} por mensagem, valor de referência). A Meta cobra por mensagem de marketing entregue, pela tabela dela.</span></div>
-   {!prontoPara[0]&&<div className="disparos-faixa disparos-tinta-perigo"><TriangleAlert size={16} aria-hidden="true"/><span>{recebem===0?'O público está vazio.':`O público passa do limite inicial de ${qtd(painel.regras.limiteInicial)} contatos.`}</span></div>}
+   {!prontoPara[0]&&<div className="disparos-faixa disparos-tinta-perigo"><TriangleAlert size={16} aria-hidden="true"/><span>{!lista?'Falta subir a lista de contatos (etapa Público).':recebem===0?'Ninguém da lista pode receber.':`A lista passa do limite inicial de ${qtd(painel.regras.limiteInicial)} contatos.`}</span></div>}
    {!prontoPara[1]&&<div className="disparos-faixa disparos-tinta-perigo"><TriangleAlert size={16} aria-hidden="true"/><span>Falta escolher o template.</span></div>}
    {!testeEm&&<div className="disparos-faixa disparos-tinta-perigo"><FlaskConical size={16} aria-hidden="true"/><span>Falta enviar o teste para o seu WhatsApp (etapa Envio).</span></div>}
    <div className="disparos-campo"><label htmlFor="disparos-confirmacao" className="rotulo">Para confirmar, digite o número de contatos: {recebem}</label><input id="disparos-confirmacao" className="field" inputMode="numeric" style={{maxWidth:200}} value={confirmacao} disabled={!pode} onChange={e=>setConfirmacao(e.target.value.replace(/\D/g,'').slice(0,7))}/></div>
-   <div className="disparos-rodape"><button type="button" className="btn" onClick={()=>setEtapa(2)}><ArrowLeft size={15} aria-hidden="true"/>Voltar</button><span className="flex-spacer"/><button type="button" className="btn" disabled={!pode||!modelo||ocupado} onClick={()=>void salvar(false)}><Save size={15} aria-hidden="true"/>Salvar rascunho</button><button type="button" className="btn primary" disabled={!podeConfirmar} onClick={()=>void salvar(true)}>{agendar?<CalendarClock size={15} aria-hidden="true"/>:<Send size={15} aria-hidden="true"/>}{agendar?'Agendar disparo':'Enviar agora'}</button></div>
+   <div className="disparos-rodape"><button type="button" className="btn" onClick={()=>setEtapa(2)}><ArrowLeft size={15} aria-hidden="true"/>Voltar</button><span className="flex-spacer"/><button type="button" className="btn" disabled={!pode||!modelo||!lista||ocupado} onClick={()=>void salvar(false)}><Save size={15} aria-hidden="true"/>Salvar rascunho</button><button type="button" className="btn primary" disabled={!podeConfirmar} onClick={()=>void salvar(true)}>{agendar?<CalendarClock size={15} aria-hidden="true"/>:<Send size={15} aria-hidden="true"/>}{agendar?'Agendar disparo':'Enviar agora'}</button></div>
   </section>}
  </>;
 }

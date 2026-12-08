@@ -167,3 +167,19 @@
 /* Ação que cancela envio: vermelho pastel, mais forte no hover. Fica fora de .disparos porque a janela abre em portal. */
 .btn.disparos-perigo{background:color-mix(in srgb,var(--danger,var(--destructive)) 12%,var(--card));border-color:color-mix(in srgb,var(--danger,var(--destructive)) 35%,transparent);color:var(--danger,var(--destructive))}
 .btn.disparos-perigo:hover:not(:disabled){background:color-mix(in srgb,var(--danger,var(--destructive)) 22%,var(--card))}
+.disparos-arquivo{position:relative;display:grid;justify-items:center;gap:4px;padding:26px 16px;border:1.5px dashed color-mix(in srgb,var(--primary) 45%,var(--border));border-radius:14px;background:color-mix(in srgb,var(--primary) 5%,var(--card));color:var(--muted-foreground);text-align:center;cursor:pointer}
+.disparos-arquivo b{color:var(--foreground);font-size:14px}
+.disparos-arquivo svg{color:var(--primary)}
+.disparos-arquivo:hover,.disparos-arquivo.arrastando{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 11%,var(--card))}
+.disparos-arquivo:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+.disparos-arquivo.desligado{opacity:.55;cursor:not-allowed}
+.disparos-arquivo input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.disparos-colar{display:grid;gap:8px}
+.disparos-colar summary{display:inline-flex;align-items:center;gap:7px;width:fit-content;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer}
+.disparos-colar[open]{gap:10px}
+.disparos-colar .btn{justify-self:start}
+.disparos-lista-topo{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.disparos-lista-topo svg{flex:none;color:var(--primary)}
+.disparos-lista-topo small{display:block;font-size:12px;color:var(--muted-foreground)}
+.disparos-lista-numeros{display:flex;flex-wrap:wrap;gap:8px}
+.disparos-lista-numeros span{padding:5px 10px;border-radius:999px;font-size:12.5px}
