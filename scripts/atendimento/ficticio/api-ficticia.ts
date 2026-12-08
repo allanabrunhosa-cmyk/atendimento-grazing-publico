@@ -21,6 +21,7 @@ import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from '../../../src/lib
 import type { IdentidadeOperacao } from '../../../src/lib/atendimento/operacao-tipos';
 import { CAPACIDADES_ATENDIMENTO } from '../../../src/lib/permissoes/atendimento';
 import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
+import { criarDisparosFicticios } from './disparos-ficticios';
 import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
 import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../../src/lib/atendimento/ia-falhas';
 import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
@@ -69,6 +70,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   const identidade: IdentidadeOperacao = { ...USUARIO_FICTICIO, sessaoVersao: 1, permissoes: Object.keys(CAPACIDADES_ATENDIMENTO), tipo: 'usuario' };
   const ator: AtorDuvidas = { id: identidade.id, empresaId: EMPRESA_FICTICIA, versaoSessao: 1 };
   const { conversas, mensagens } = conversasFicticias(agora());
+  const disparos = criarDisparosFicticios(agora);
   const sse = new Set<ServerResponse>();
   const avisar = (novaMensagem = false) => { for (const r of sse) r.write(`event: alteracao\ndata: ${JSON.stringify({ novaMensagem })}\n\n`); };
   const conversa = (id: unknown) => conversas.find(c => c.id === id) ?? falha('OPERACAO_CONVERSA_AUSENTE');
@@ -436,6 +438,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
 
   async function rotas(metodo: string, path: string, u: URL, p: Record<string, unknown> | undefined): Promise<unknown> {
     const corpo = p ?? {};
+    if (path === '/disparos' || path.startsWith('/disparos/')) return disparos.rota(metodo, path, u, corpo);
     if (metodo === 'GET') {
       if (path === '/ficticio/conversa') return conversaIA.estado();
       if (path === '/sessao') return { usuario: { id: identidade.id, nome: identidade.nome, perfilId: identidade.perfilId, permissoes: identidade.permissoes }, csrf, modo: 'homologacao', escritasReais: false };
