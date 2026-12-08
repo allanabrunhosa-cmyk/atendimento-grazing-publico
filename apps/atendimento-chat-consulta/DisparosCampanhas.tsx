@@ -26,7 +26,7 @@ export default function DisparosCampanhas({cliente,campanhas,selecionada,selecio
    {!campanhas.length?<p className="disparos-vazio">Nenhuma campanha ainda.</p>:<>
     <div className="disparos-campanha cabeca" aria-hidden="true"><span>Campanha</span><span>Situação</span><span className="some">Envio</span><span className="some disparos-direita-num">Pedidos depois</span></div>
     {campanhas.map(c=><button type="button" key={c.id} className="disparos-campanha" aria-current={c.id===atual?.id} onClick={()=>selecionar(c.id)}>
-     <span><strong>{c.nome}</strong><small>{c.modeloNome?`Template ${c.modeloNome} · `:''}{c.numeros.publico?`${qtd(c.numeros.publico)} contatos`:'público ainda não definido'}{c.inicio?` · ${quando(c.inicio)}`:''}</small></span>
+     <span><strong>{c.nome}</strong><small>{c.modeloNome?`Template ${c.modeloNome} · `:''}{c.lista?`${c.lista} · `:''}{c.numeros.publico?`${qtd(c.numeros.publico)} contatos`:'público ainda não definido'}{c.inicio?` · ${quando(c.inicio)}`:''}</small></span>
      <span><SituacaoCampanha situacao={c.situacao}/></span>
      <span className="some">{c.numeros.publico?<><span className="disparos-barra" aria-hidden="true"><i style={{width:porcentagemDisparo(c.numeros.enviados,c.numeros.publico)+'%'}}/></span><small>{qtd(c.numeros.enviados)} de {qtd(c.numeros.publico)} enviados</small></>:<small>—</small>}</span>
      <span className="some disparos-direita-num">{Number(c.numeros.receita)>0?<><span className="disparos-receita">{reais(c.numeros.receita)}</span><small>{qtd(c.numeros.pedidos)} pedidos</small></>:<small>—</small>}</span>
