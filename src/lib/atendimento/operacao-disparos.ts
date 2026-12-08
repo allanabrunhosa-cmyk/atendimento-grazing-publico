@@ -1,8 +1,8 @@
 /**
  * Central de Disparos: mensagens de marketing para a base, pela API oficial da Meta,
  * no mesmo número da Donatella. Este arquivo é o contrato entre o painel e o servidor.
- * Fase 1: só o painel fictício responde a estas rotas; o servidor real ainda não.
  * O público vem de uma lista que a equipe monta e sobe (.csv ou números colados).
+ * O servidor confere a lista, guarda rascunhos e regras; o envio ainda não está ligado.
  */
 
 export type QualidadeNumeroDisparo = 'alta' | 'media' | 'baixa' | 'desconhecida';
@@ -62,9 +62,12 @@ export type RegrasDisparo = {
   pausarQualidade: boolean; pausarDescadastroPct: number; limiteInicial: number;
   excluirPedidoAndamento: boolean; excluirOrcamentoAberto: boolean; excluirAtendimentoHumano: boolean; excluirEquipeInterna: boolean;
   palavras: string[]; confirmarSaida: boolean; janelaPedidoDias: number; contarUtm: boolean;
+  /** Telefones da equipe e de teste, só dígitos com DDI. Os do plantão de chamados contam sozinhos. */
+  numerosEquipe: string[];
 };
+/** envio: false enquanto o servidor só guarda rascunhos (teste e disparo ficam desligados). */
 export type PainelDisparos = {
-  numero: NumeroDisparo; campanhas: CampanhaDisparo[]; modelos: ModeloDisparo[];
+  envio: boolean; numero: NumeroDisparo; campanhas: CampanhaDisparo[]; modelos: ModeloDisparo[];
   regras: RegrasDisparo; versaoRegras: number; descadastros: { total: number; registros: DescadastroDisparo[] };
 };
 /** Contato da lista: telefone só com dígitos e com DDI (5511987654321) e o primeiro nome, ou vazio. */
@@ -85,6 +88,17 @@ export type NovaCampanhaDisparo = {
 export const LIMITE_LISTA_DISPARO = 5000;
 /** Quantos contatos de fora a conferência devolve para mostrar na tela. */
 export const AMOSTRA_FORA_DISPARO = 100;
+/** Quantos números de equipe e de teste as regras guardam. */
+export const LIMITE_NUMEROS_EQUIPE_DISPARO = 50;
+export const RITMOS_DISPARO = [10, 20, 30, 40, 50, 60];
+
+export const REGRAS_DISPARO_PADRAO: RegrasDisparo = {
+  dias: 'seg_sab', inicio: 9, fim: 20, maxPorCliente: 1, intervaloDias: 7, ritmo: 30, pausarFalhasPct: 10,
+  pausarQualidade: true, pausarDescadastroPct: 3, limiteInicial: 500,
+  excluirPedidoAndamento: true, excluirOrcamentoAberto: true, excluirAtendimentoHumano: true, excluirEquipeInterna: true,
+  palavras: ['parar', 'sair', 'descadastrar', 'não quero mais', 'pare de mandar', 'remover'], confirmarSaida: true, janelaPedidoDias: 3, contarUtm: true,
+  numerosEquipe: [],
+};
 
 /**
  * Telefone como a Meta usa: só dígitos, com DDI. Sem "+", vale o Brasil: DDD com
@@ -99,9 +113,12 @@ export function telefoneDisparo(v: string): string | null {
   if (d.length === 10 || d.length === 11) d = '55' + d;
   return brasil(d) ? d : null;
 }
+/** Telefone já normalizado (só dígitos, com DDI), como o painel manda ao servidor. */
+export const telefoneValidoDisparo = (t: unknown): t is string => typeof t === 'string' && telefoneDisparo('+' + t) === t;
 const brasil = (d: string) => /^55[1-9][1-9]\d{8,9}$/.test(d) && (d.length === 12 || d[4] === '9');
-/** Celular com e sem o nono dígito é a mesma pessoa. */
-export const chaveTelefoneDisparo = (t: string) => (t.length === 13 && t.startsWith('55') && t[4] === '9' ? t.slice(0, 4) + t.slice(5) : t);
+/** Celular com e sem o nono dígito é a mesma pessoa. Mesma forma canônica do Chat
+ * (telefoneCanonico): tira o 9 só de celular que antes tinha 8 dígitos (6 a 9). */
+export const chaveTelefoneDisparo = (t: string) => t.replace(/^55(\d{2})9([6-9]\d{7})$/, '55$1$2');
 export function formatarTelefoneDisparo(t: string) {
   const m = /^55(\d\d)(\d{4,5})(\d{4})$/.exec(t);
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : '+' + t;
@@ -170,6 +187,52 @@ export function contatosListaDisparo(linhas: string[][], c: ColunasListaDisparo)
     contatos.push({ telefone, nome: primeiroNomeDisparo(c.nome !== null ? l[c.nome] ?? '' : junto?.resto ?? '') });
   }
   return { linhas: dados.length, contatos, invalidos, repetidos };
+}
+
+const recusar = (codigo: string): never => { throw Error(codigo); };
+const registro = (v: unknown, codigo: string) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : recusar(codigo));
+/** Lista como o painel manda: telefones já normalizados, sem repetição, nome curto.
+ * O servidor e o modo fictício recusam do mesmo jeito. */
+export function validarListaDisparo(v: unknown): ListaDisparo {
+  const o = registro(v, 'DISPARO_LISTA_INVALIDA');
+  if (Object.keys(o).some(k => !['nome', 'contatos', 'invalidos', 'repetidos'].includes(k))) recusar('DISPARO_LISTA_INVALIDA');
+  const contatos = Array.isArray(o.contatos) && o.contatos.length >= 1 && o.contatos.length <= LIMITE_LISTA_DISPARO ? o.contatos as unknown[] : recusar('DISPARO_LISTA_INVALIDA');
+  const inteiro = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= LIMITE_LISTA_DISPARO ? n as number : recusar('DISPARO_LISTA_INVALIDA'));
+  const nome = typeof o.nome === 'string' && o.nome.trim() && o.nome.length <= 120 && !/[\x00-\x1f]/.test(o.nome) ? o.nome.trim() : recusar('DISPARO_LISTA_INVALIDA');
+  const vistos = new Set<string>();
+  const lidos = contatos.map(c => {
+    const x = registro(c, 'DISPARO_LISTA_INVALIDA');
+    if (!telefoneValidoDisparo(x.telefone) || typeof x.nome !== 'string' || x.nome.length > 30 || /[\x00-\x1f]/.test(x.nome)) recusar('DISPARO_LISTA_INVALIDA');
+    const chave = chaveTelefoneDisparo(x.telefone as string); if (vistos.has(chave)) recusar('DISPARO_LISTA_INVALIDA'); vistos.add(chave);
+    return { telefone: x.telefone as string, nome: x.nome as string };
+  });
+  return { nome, contatos: lidos, invalidos: inteiro(o.invalidos), repetidos: inteiro(o.repetidos) };
+}
+/** Regras como o painel manda. Palavras ficam em minúsculas e sem espaço nas pontas. */
+export function validarRegrasDisparo(v: unknown): RegrasDisparo {
+  const r = registro(v, 'DISPARO_REGRAS_INVALIDAS');
+  const chaves = Object.keys(REGRAS_DISPARO_PADRAO);
+  if (Object.keys(r).length !== chaves.length || Object.keys(r).some(k => !chaves.includes(k))) recusar('DISPARO_REGRAS_INVALIDAS');
+  const inteiro = (x: unknown, min: number, max: number) => Number.isSafeInteger(x) && (x as number) >= min && (x as number) <= max;
+  const sim = (x: unknown) => typeof x === 'boolean';
+  const numeros = r.numerosEquipe, palavras = r.palavras;
+  if (!['seg_sab', 'seg_sex', 'todos'].includes(r.dias as string) || !inteiro(r.inicio, 6, 22) || !inteiro(r.fim, 7, 23) || (r.fim as number) <= (r.inicio as number)
+    || !inteiro(r.maxPorCliente, 1, 3) || !inteiro(r.intervaloDias, 1, 30) || !RITMOS_DISPARO.includes(r.ritmo as number) || !inteiro(r.pausarFalhasPct, 1, 50)
+    || !inteiro(r.pausarDescadastroPct, 1, 20) || !inteiro(r.limiteInicial, 50, LIMITE_LISTA_DISPARO) || !inteiro(r.janelaPedidoDias, 1, 14)
+    || ![r.pausarQualidade, r.excluirPedidoAndamento, r.excluirOrcamentoAberto, r.excluirAtendimentoHumano, r.excluirEquipeInterna, r.confirmarSaida, r.contarUtm].every(sim)
+    || !Array.isArray(palavras) || !palavras.length || palavras.length > 30 || palavras.some(w => typeof w !== 'string' || !w.trim() || w.length > 40 || /[\x00-\x1f]/.test(w))
+    || !Array.isArray(numeros) || numeros.length > LIMITE_NUMEROS_EQUIPE_DISPARO || numeros.some(t => !telefoneValidoDisparo(t))) recusar('DISPARO_REGRAS_INVALIDAS');
+  return {
+    ...(r as RegrasDisparo),
+    palavras: [...new Set((palavras as string[]).map(w => w.trim().toLocaleLowerCase('pt-BR')))],
+    numerosEquipe: (numeros as string[]).filter((t, i, todos) => todos.findIndex(x => chaveTelefoneDisparo(x) === chaveTelefoneDisparo(t)) === i),
+  };
+}
+/** Regras guardadas, completadas com o padrão: uma regra nova não quebra as antigas. */
+export function regrasGuardadasDisparo(v: unknown): RegrasDisparo {
+  const guardadas = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  try { return validarRegrasDisparo({ ...REGRAS_DISPARO_PADRAO, ...Object.fromEntries(Object.entries(guardadas).filter(([k]) => k in REGRAS_DISPARO_PADRAO)) }); }
+  catch { return { ...REGRAS_DISPARO_PADRAO }; }
 }
 
 /** Minutos para enviar a campanha no ritmo escolhido. */

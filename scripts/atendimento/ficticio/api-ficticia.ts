@@ -70,7 +70,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   const identidade: IdentidadeOperacao = { ...USUARIO_FICTICIO, sessaoVersao: 1, permissoes: Object.keys(CAPACIDADES_ATENDIMENTO), tipo: 'usuario' };
   const ator: AtorDuvidas = { id: identidade.id, empresaId: EMPRESA_FICTICIA, versaoSessao: 1 };
   const { conversas, mensagens } = conversasFicticias(agora());
-  const disparos = criarDisparosFicticios(agora);
+  const disparos = criarDisparosFicticios(agora, { envio: process.env.DONATELLA_FICTICIA_DISPAROS_ENVIO !== 'desligado' });
   const sse = new Set<ServerResponse>();
   const avisar = (novaMensagem = false) => { for (const r of sse) r.write(`event: alteracao\ndata: ${JSON.stringify({ novaMensagem })}\n\n`); };
   const conversa = (id: unknown) => conversas.find(c => c.id === id) ?? falha('OPERACAO_CONVERSA_AUSENTE');

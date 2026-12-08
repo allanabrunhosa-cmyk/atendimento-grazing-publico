@@ -3,17 +3,17 @@ import React from 'react';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import Disparos from '../../apps/atendimento-chat-consulta/Disparos';
-import {criarClienteOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
+import {ErroOperacao,criarClienteOperacao,mensagemErroOperacao,type SessaoOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 import {criarDisparosFicticios} from '../../scripts/atendimento/ficticio/disparos-ficticios';
-import {chaveTelefoneDisparo,colunasListaDisparo,contatosListaDisparo,duracaoDisparo,falhaDisparo,formatarTelefoneDisparo,marcacaoCampanhaDisparo,porcentagemDisparo,primeiroNomeDisparo,slugCampanhaDisparo,tabelaListaDisparo,telefoneDisparo,type ListaDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {REGRAS_DISPARO_PADRAO,regrasGuardadasDisparo,validarRegrasDisparo,chaveTelefoneDisparo,colunasListaDisparo,contatosListaDisparo,duracaoDisparo,falhaDisparo,formatarTelefoneDisparo,marcacaoCampanhaDisparo,porcentagemDisparo,primeiroNomeDisparo,slugCampanhaDisparo,tabelaListaDisparo,telefoneDisparo,type ListaDisparo} from '../../src/lib/atendimento/operacao-disparos';
 
 const agora=new Date('2026-12-07T19:40:00.000Z');
 const json=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
 
 /** O painel conversa com a mesma central em memória do ambiente fictício. */
-function fixture(permissoes=['consultar','configuracao.visualizar','configurar'],semServidor=false){
+function fixture(permissoes=['consultar','configuracao.visualizar','configurar'],semServidor=false,envio=true){
  vi.useFakeTimers({toFake:['Date'],now:agora});
- const central=criarDisparosFicticios(()=>new Date(agora));
+ const central=criarDisparosFicticios(()=>new Date(agora),{envio});
  const buscar=vi.fn<typeof fetch>(async(u,o)=>{
   const url=new URL(String(u),'https://ficticio.invalid'),p=url.pathname.replace('/api/atendimento/operacao','');
   if(p==='/sessao')return json({usuario:{id:'ficticio',nome:'Pessoa fictícia',perfilId:'ficticio',permissoes},csrf:'csrf-ficticio',modo:'homologacao',escritasReais:false});
@@ -53,6 +53,9 @@ describe('contas da central de disparos',()=>{
   expect(telefoneDisparo('123')).toBeNull();
   expect(telefoneDisparo('maria@exemplo.com')).toBeNull();
   expect(chaveTelefoneDisparo('5511987654321')).toBe(chaveTelefoneDisparo('551187654321'));
+  // Celular que nunca teve 8 dígitos (9 seguido de 1 a 5) não perde o 9: é outro número.
+  expect(chaveTelefoneDisparo('5511912345678')).toBe('5511912345678');
+  expect(chaveTelefoneDisparo('14155552671')).toBe('14155552671');
   expect(formatarTelefoneDisparo('5511987654321')).toBe('(11) 98765-4321');
   expect(primeiroNomeDisparo('MARIA DA SILVA')).toBe('Maria');
   expect(primeiroNomeDisparo('joão')).toBe('João');
@@ -200,11 +203,76 @@ describe('tela Disparos',()=>{
   expect(JSON.parse(String(envio?.[1]?.body))).toMatchObject({versao:1,regras:{intervaloDias:14}});
  });
 
+ it('com o envio desligado no servidor, guarda a campanha só como rascunho',async()=>{
+  const f=fixture(undefined,false,false);await f.abrir();
+  aba(/Nova campanha/);
+  fireEvent.change(screen.getByRole('textbox',{name:'Nome da campanha'}),{target:{value:'Natal fictício'}});
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:COLADA}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  await waitFor(()=>expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe('2 contatos'));
+  fireEvent.click(screen.getByRole('button',{name:/Envio/}));
+  expect((screen.getByRole('button',{name:/Enviar teste para o meu WhatsApp/}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Liga junto com o envio.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  expect(screen.getByText(/O envio ainda não está ligado/)).toBeTruthy();
+  expect(screen.queryByText(/Falta enviar o teste/)).toBeNull();
+  expect(screen.queryByRole('textbox',{name:/digite o número de contatos/})).toBeNull();
+  expect(screen.queryByRole('button',{name:/Agendar disparo|Enviar agora/})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/Salvar rascunho/}));
+  await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Rascunho salvo.'));
+  const envio=f.buscar.mock.calls.find(([u])=>String(u).endsWith('/disparos/campanhas'));
+  expect(JSON.parse(String(envio?.[1]?.body))).toMatchObject({enviar:false,nome:'Natal fictício',lista:{nome:'Números colados',invalidos:1,repetidos:1}});
+  expect(f.buscar.mock.calls.some(([u])=>String(u).endsWith('/disparos/teste'))).toBe(false);
+ });
+
+ it('mostra a recusa do servidor quando o envio está desligado',async()=>{
+  const buscar=vi.fn<typeof fetch>(async u=>String(u).endsWith('/sessao')?json({usuario:{id:'ficticio',nome:'Pessoa fictícia',perfilId:'ficticio',permissoes:['configurar']},csrf:'csrf-ficticio',modo:'homologacao',escritasReais:false}):json({erro:'DISPARO_ENVIO_DESLIGADO'},409));
+  const api=criarClienteOperacao(buscar,'ensaio');await api.sessao();
+  const erro=await api.agirCampanhaDisparo({id:crypto.randomUUID(),acao:'retomar',versao:1,idempotencia:crypto.randomUUID()}).catch(e=>e);
+  expect(erro).toBeInstanceOf(ErroOperacao);expect((erro as ErroOperacao).codigo).toBe('DISPARO_DESLIGADO');
+  expect(mensagemErroOperacao(erro)).toMatch(/ainda não está ligado.*rascunho/);
+ });
+
+ it('guarda os números da equipe nas regras, um por linha',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Regras/);
+  const campo=screen.getByRole('textbox',{name:'Números da equipe'}),salvar=screen.getByRole('button',{name:/Salvar regras/}) as HTMLButtonElement;
+  fireEvent.change(campo,{target:{value:'(11) 98765-4321\n123'}});
+  expect(screen.getByText('Não é telefone: 123')).toBeTruthy();expect(salvar.disabled).toBe(true);
+  fireEvent.change(campo,{target:{value:'(11) 98765-4321\n11 8765-4321\n+1 415 555 2671'}});
+  expect(salvar.disabled).toBe(false);
+  fireEvent.click(salvar);
+  await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Regras salvas.'));
+  const envio=f.buscar.mock.calls.find(([u])=>String(u).endsWith('/disparos/regras'));
+  expect(JSON.parse(String(envio?.[1]?.body)).regras.numerosEquipe).toEqual(['5511987654321','14155552671']);
+ });
+
  it('avisa quando o servidor ainda não tem a central',async()=>{
   const f=fixture(undefined,true),api=criarClienteOperacao(f.buscar,'ensaio'),sessao=await api.sessao() as SessaoOperacao;
   render(<Disparos cliente={api} sessao={sessao} falhar={f.falhar} avisar={f.avisar}/>);
   expect(await screen.findByText(/ainda não está ligada no servidor/)).toBeTruthy();
   expect(f.falhar).not.toHaveBeenCalled();
+ });
+});
+
+describe('regras da central',()=>{
+ it('guarda as palavras em minúsculas e sem repetição, e os números sem o mesmo celular duas vezes',()=>{
+  const r=validarRegrasDisparo({...REGRAS_DISPARO_PADRAO,palavras:[' PARAR ','parar','Sair'],numerosEquipe:['5511987654321','551187654321','14155552671']});
+  expect(r.palavras).toEqual(['parar','sair']);
+  expect(r.numerosEquipe).toEqual(['5511987654321','14155552671']);
+ });
+ it('recusa campo a mais, horário invertido e número que não é telefone',()=>{
+  expect(()=>validarRegrasDisparo({...REGRAS_DISPARO_PADRAO,extra:1})).toThrow('DISPARO_REGRAS_INVALIDAS');
+  expect(()=>validarRegrasDisparo({...REGRAS_DISPARO_PADRAO,inicio:20,fim:9})).toThrow('DISPARO_REGRAS_INVALIDAS');
+  expect(()=>validarRegrasDisparo({...REGRAS_DISPARO_PADRAO,numerosEquipe:['11 98765-4321']})).toThrow('DISPARO_REGRAS_INVALIDAS');
+  expect(()=>validarRegrasDisparo({...REGRAS_DISPARO_PADRAO,ritmo:25})).toThrow('DISPARO_REGRAS_INVALIDAS');
+ });
+ it('regra guardada antes de um campo novo existir ganha o padrão desse campo',()=>{
+  const {numerosEquipe:_,...antigas}=REGRAS_DISPARO_PADRAO;
+  expect(regrasGuardadasDisparo({...antigas,intervaloDias:14})).toEqual({...REGRAS_DISPARO_PADRAO,intervaloDias:14});
+  expect(regrasGuardadasDisparo({...antigas,fim:2})).toEqual(REGRAS_DISPARO_PADRAO);
+  expect(regrasGuardadasDisparo(null)).toEqual(REGRAS_DISPARO_PADRAO);
  });
 });
 
@@ -219,6 +287,14 @@ describe('central fictícia',()=>{
   expect(()=>c.rota('POST','/disparos/lista',url,{lista:lista([{telefone:'5511987654321',nome:''},{telefone:'551187654321',nome:''}])})).toThrow('DISPARO_LISTA_INVALIDA');
  });
 
+ it('imita o servidor de hoje: com o envio desligado, só guarda rascunho',()=>{
+  const c=criarDisparosFicticios(()=>new Date(agora),{envio:false}),url=new URL('https://x.invalid/');
+  const base={id:'abcdef12-0001',nome:'Teste',lista:lista([{telefone:'5511987654321',nome:'Maria'}]),modeloId:'modelo-natal',variavel:'primeiro_nome',quemResponde:'donatella',inicio:null,ritmo:30,confirmacao:1,idempotencia:'k9'};
+  expect((c.rota('GET','/disparos',url,{}) as {envio:boolean}).envio).toBe(false);
+  expect(()=>c.rota('POST','/disparos/teste',url,{modeloId:'modelo-natal'})).toThrow('DISPARO_TESTE_DESLIGADO');
+  expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,enviar:true})).toThrow('DISPARO_ENVIO_DESLIGADO');
+  expect(c.rota('POST','/disparos/campanhas',url,{...base,enviar:false})).toMatchObject({situacao:'rascunho'});
+ });
  it('recusa disparo sem teste, com confirmação errada ou acima do limite inicial',()=>{
   const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/');
   const pequena=lista([{telefone:'5511987654321',nome:'Maria'},{telefone:'5541999991234',nome:'Bruno'}]);
