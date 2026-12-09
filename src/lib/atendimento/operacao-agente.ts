@@ -23,7 +23,7 @@ import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidad
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
 import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
-import {saudacaoSimples} from './mensagem-solta';
+import {aberturaGenerica,saudacaoSimples} from './mensagem-solta';
 import type {FalhaSeguidaIA} from './ia-falhas';
 import type {ServicoComercialOperacao} from './operacao-comercial';
 
@@ -58,6 +58,19 @@ export type DependenciasAgenteOperacional = {
 };
 export const IDENTIDADE_AGENTE:IdentidadeOperacao={id:'service:donatella-ia',nome:'Donatella',perfilId:'servico-donatella',sessaoVersao:1,permissoes:[],tipo:'ia'};
 const atorDuvidas=(i:IdentidadeOperacao,empresaId:string):AtorDuvidas=>({id:i.id,empresaId,versaoSessao:i.sessaoVersao});
+/** Apresentação para a abertura sem pedido. Na mensagem pronta de atendente, ela oferece
+ * a equipe: o cliente que responder pedindo um atendente vai para a equipe. */
+const APRESENTACAO='Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Posso te ajudar a escolher tábuas e caixas, ver datas e entrega e tirar dúvidas sobre pedidos.';
+const ABERTURA_DONATELLA={
+ ajuda:{id:'donatella_abertura_v1',versao:1,conteudo:`${APRESENTACAO} Me conta: o que você está procurando?`},
+ atendente:{id:'donatella_abertura_atendente_v1',versao:1,conteudo:`${APRESENTACAO} Me conta o que você precisa. Se preferir falar com um atendente da equipe, é só me dizer.`},
+} as const;
+/** Abertura sem pedido, como a mensagem pronta do anúncio ("podem me ajudar?",
+ * "gostaria de falar com um atendente"): ela se apresenta e pergunta o que o cliente procura. */
+export function fonteAbertura(t:TarefaIA):FonteIA|null{
+ const abertura=t.tema==='procedimento'?aberturaGenerica(t.pergunta):null;
+ return abertura?{...ABERTURA_DONATELLA[abertura],empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.now()+60000}:null;
+}
 const siglaMotivo=(s:string)=>['HUMANO_SOLICITADO','REVISAO_HUMANA_OBRIGATORIA','PEDIDO_CORPORATIVO','DIFICULDADE_NO_SITE','ORCAMENTO'].includes(s)?'decisao_humana':s==='FONTES_CONFLITANTES'?'conflito':s.includes('INDISPONIVEL')?'ferramenta_indisponivel':'fonte_insuficiente';
 function hashId(s:string){const b=createHash('sha256').update(s).digest('hex');return `${b.slice(0,8)}-${b.slice(8,12)}-4${b.slice(13,16)}-a${b.slice(17,20)}-${b.slice(20,32)}`;}
 const financeiro=/alerg|anafilax|intoler|reembol|estorno|desconto|fiscal|privil[eé]gio/i;
@@ -346,6 +359,7 @@ export class ServicoAgenteOperacional {
   const fontes:FonteIA[]=selecionarFontesParaModelo(encontrados).map(f=>({id:f.id,versao:f.versao,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.parse(f.vigenteAte),conteudo:f.conteudo}));
   // Saudação operacional ("Oi", "Olá boa noite!") não contém preço, prazo ou regra comercial presumida.
   if(t.tema==='procedimento'&&saudacaoSimples(t.pergunta))fontes.push({id:'donatella_saudacao_v1',versao:1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'conhecimento',estado:'aprovado',inicio:0,fim:Date.now()+60000,conteudo:'Olá! Sou a Donatella, assistente da Grazing Table & Co. Como posso ajudar você hoje?'});
+  else{const abertura=fonteAbertura(t);if(abertura)fontes.push(abertura);}
   return fontes;
  }
  private async prepararMidia(t:TarefaIA,signal:AbortSignal):Promise<{tarefa:TarefaIA;imagem?:ImagemIA}> {

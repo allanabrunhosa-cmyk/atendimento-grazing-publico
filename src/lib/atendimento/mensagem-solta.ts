@@ -44,3 +44,55 @@ const SO_PESSOAS = /^(?:(?:so|somente|apenas|para|pra|p\/|somos|sao|serao|seremo
 export function respondeQuantasPessoas(pergunta: string, ultimaDaDonatella?: string): boolean {
   return !!ultimaDaDonatella && PERGUNTOU_PESSOAS.test(normal(ultimaDaDonatella)) && SO_PESSOAS.test(normal(pergunta).trim());
 }
+
+/** Sem acento, minúsculas, sem emoji e sem pontuação: "Olá *Grazing Table & Co*, podem me ajudar?"
+ * vira "ola grazing table co podem me ajudar". */
+const palavras = (texto: string) => normal(texto).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+/** O nome da Grazing como vem na mensagem pronta do anúncio do WhatsApp. */
+const NOME_GRAZING = /\bgrazing(?: table)?(?: (?:e|and))?(?: co)?\b/g;
+const CUMPRIMENTO = /\b(?:ola+|oi+e*|opa|bom dia|boa tarde|boa noite|tudo (?:bem|bom|certo|joia)|td bem|como vai|pessoal|gente|por favor|por gentileza|pfv?r?)\b/g;
+const PEDIDO_DE_AJUDA = [
+  /^(?:(?:voces?|vcs?|alguem) )?(?:podem|pode|poderiam|poderia|consegue|conseguem|conseguiria|conseguiriam) me ajudar$/,
+  /^me ajud(?:a|e|em)$/,
+  /^(?:eu )?(?:preciso|gostaria|queria) de (?:uma )?ajuda$/,
+  /^(?:(?:eu )?tenho interesse(?: e)? ?)?(?:(?:(?:eu )?(?:gostaria|queria|quero) (?:de )?(?:receber |ter )?)?(?:mais )?informac(?:ao|oes)|(?:eu )?(?:gostaria|queria|quero) saber mais)$/,
+  /^(?:eu )?tenho interesse$/,
+];
+const FALAR_COM_ATENDENTE = /^(?:(?:eu )?(?:gostaria|queria|quero) (?:de )?)?falar com (?:um |uma |o |a )?(?:atendente|consultora?|vendedora?)$/;
+/** Mensagem que abre a conversa sem dizer o que o cliente quer, como as prontas do
+ * anúncio: "Olá *Grazing Table & Co*, podem me ajudar?" e "Olá! Tenho interesse e
+ * queria mais informações". A Donatella se apresenta e pergunta o que ele procura.
+ * "atendente" é só a pronta do anúncio, com o nome da Grazing ("Olá, Grazing Table & Co,
+ * gostaria de falar com um atendente"): ela se apresenta e oferece a equipe. Escrito
+ * pelo próprio cliente, sem o nome, o pedido de atendente continua indo para a equipe. */
+export function aberturaGenerica(texto: string): 'ajuda' | 'atendente' | null {
+  if (!texto.trim() || texto.length > 160) return null;
+  const t = palavras(texto), comNome = /\bgrazing\b/.test(t);
+  const resto = t.replace(NOME_GRAZING, ' ').replace(CUMPRIMENTO, ' ').replace(/\s+/g, ' ').trim();
+  if (!resto) return comNome ? 'ajuda' : null;
+  if (PEDIDO_DE_AJUDA.some(r => r.test(resto))) return 'ajuda';
+  return comNome && FALAR_COM_ATENDENTE.test(resto) ? 'atendente' : null;
+}
+
+/** Sinais de resposta automática de outra empresa: a campanha caiu num WhatsApp
+ * Business que responde sozinho ("Agradecemos seu contato", "Em breve retornaremos"). */
+const SINAIS_RESPOSTA_AUTOMATICA = [
+  /\b(?:agradece(?:mos)?|obrigad[oa]s?) (?:o |pelo |pela |por (?:entrar em |seu |sua )?|seu |sua )(?:contato|mensagem)\b/,
+  /\bseja (?:muito )?bem vind[oa]s?\b/,
+  /\b(?:em breve|assim que possivel) (?:retornaremos|responderemos|entraremos|daremos|um de nossos|uma de nossas|nossa equipe|sera atendid[oa]|voce sera)\b/,
+  /\b(?:nosso|o nosso) horario de atendimento\b|\bfora do (?:nosso )?horario de atendimento\b/,
+  /\bcanais de atendimento\b/,
+  /\b(?:este|esse) (?:e|eh) o (?:telefone|numero|whatsapp|contato|canal)\b/,
+  /\bpara (?:garantir|agilizar|adiantar)\b/,
+  /\bnumeros? exclusivos?\b/,
+  /\b(?:digite|escolha|selecione) (?:o numero|uma das opcoes|a opcao|uma opcao)\b/,
+  /\b(?:como|em que) (?:podemos|posso) (?:te |lhe )?ajudar\b/,
+];
+/** Resposta automática de empresa: "mensagem automática" já basta; senão, dois sinais
+ * juntos. Um só não basta: "Obrigada pelo contato, vou pensar" é de cliente. */
+export function respostaAutomaticaDeEmpresa(texto: string): boolean {
+  const t = palavras(texto);
+  if (t.length < 20) return false;
+  if (/\b(?:mensagem|resposta) automatica\b/.test(t)) return true;
+  return SINAIS_RESPOSTA_AUTOMATICA.filter(r => r.test(t)).length >= 2;
+}

@@ -4,7 +4,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import ConhecimentoArea from '../../apps/atendimento-chat-consulta/ConhecimentoArea';
 import DuvidasArea from '../../apps/atendimento-chat-consulta/DuvidasArea';
-import {bloqueioAprovacao,categoriaDaDuvida,dataCitada,etiquetaSkill,grupoDuvida,guardadoDaDuvida,numerosDuvidas7d,parecidoNoConhecimento,perguntaLimpa,preferidoPelaSkill,respostaLimpa,resumoSkill,rotuloMotivo,situacaoConhecimento,skillDeEscalacao,temDadosPessoais,temaDaDuvida,validadeSugerida} from '../../apps/atendimento-chat-consulta/area-donatella-dados';
+import {bloqueioAprovacao,categoriaDaDuvida,dataCitada,esperaResposta,etiquetaSkill,grupoDuvida,guardadoDaDuvida,numerosDuvidas7d,parecidoNoConhecimento,perguntaLimpa,preferidoPelaSkill,respostaLimpa,resumoSkill,rotuloMotivo,situacaoConhecimento,skillDeEscalacao,temDadosPessoais,temaDaDuvida,validadeSugerida} from '../../apps/atendimento-chat-consulta/area-donatella-dados';
 import {possuiDadosPessoais,type CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
 import {criarClienteOperacao,type PermissaoOperacao,type SessaoOperacao,type SkillOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 import type {VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
@@ -130,6 +130,10 @@ describe('dúvidas: o que a tela decide sozinha',()=>{
   expect(grupoDuvida(caso({criadaEm:new Date(agora-2*86400000).toISOString()}),agora)).toBe('antiga');
   expect(grupoDuvida(caso({resposta:{texto:'x',autorId:'a',recebidaEm:new Date().toISOString(),eventoId:'e',revisao:1}}),agora)).toBe('respondida');
   expect(grupoDuvida(caso({estado:'encerrada'}),agora)).toBe('fechada');
+  expect(esperaResposta(caso(),agora,new Set(['conversa-1']))).toBe(true);
+  expect(esperaResposta(caso(),agora,new Set(['outra']))).toBe(false);
+  expect(esperaResposta(caso(),agora,null)).toBe(true);
+  expect(esperaResposta(caso({criadaEm:new Date(agora-2*86400000).toISOString()}),agora,new Set(['conversa-1']))).toBe(false);
   const guardado={id:'k1',empresaId:'empresa',fingerprint:'f',revisao:2,versoes:[versao({fonteCasoId:'caso-1'})]};
   expect(guardadoDaDuvida(caso(),[guardado])?.id).toBe('k1');
   expect(guardadoDaDuvida(caso({id:'outro'}),[{...guardado,versoes:[versao({motivoRevisao:'Atualizado pela dúvida #DNT-FICT01.'})]}])?.id).toBe('k1');
@@ -158,6 +162,18 @@ function fixtureDuvidas(casos:CasoDuvida[],permissoes:PermissaoOperacao[]=['cons
 }
 
 describe('aba Dúvidas',()=>{
+ it('o que já está com a equipe sai de "Esperando você" e fica em "Com a equipe", para ensinar',async()=>{
+  const f=fixtureDuvidas([caso(),caso({id:'caso-2',codigo:'#DNT-FICT02',conversaId:'conversa-2',pergunta:'Vocês fazem tábua sem glúten?'})]);await f.abrir();
+  const esperando=await screen.findByRole('region',{name:'Esperando você'});
+  expect(within(esperando).getByRole('heading').textContent).toBe('Esperando você · 1');
+  expect(within(esperando).getByRole('button',{name:/31\/12/})).toBeTruthy();
+  expect(within(esperando).queryByRole('button',{name:/glúten/})).toBeNull();
+  const equipe=screen.getByText('Com a equipe · 1').closest('details')!;
+  expect(within(equipe).getByText('A equipe já está na conversa com o cliente. Responda só se quiser ensinar a Donatella.')).toBeTruthy();
+  fireEvent.click(within(equipe).getByRole('button',{name:/glúten/}));
+  expect(within(equipe).getByText('Com a equipe',{selector:'.donatella-situacao'})).toBeTruthy();
+  expect(within(equipe).getByLabelText('Sua resposta')).toBeTruthy();
+ });
  it('responde e guarda em um clique: para todos, assunto pelo tema e validade até o dia citado',async()=>{
   const c=caso(),f=fixtureDuvidas([c]);await f.abrir();
   const esperando=await screen.findByRole('region',{name:'Esperando você'});

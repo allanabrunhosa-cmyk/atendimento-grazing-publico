@@ -2,20 +2,20 @@ import {useCallback,useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {ArrowRight,BookOpen,CircleCheck,FlaskConical,Lock,MessageCircleQuestion,RefreshCw,SlidersHorizontal,Sparkles,TriangleAlert,LayoutDashboard} from 'lucide-react';
 import type {CandidatoConhecimento,CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
 import {NOME_ESFORCO,perfilModeloIA} from '../../src/lib/atendimento/ia-modelos';
-import type {ChamadosOperacao,ClienteOperacao,DuvidasConsultorOperacao,EntregaOperacao,EstadoAgenteOperacao,SessaoOperacao,SkillsOperacao} from './operacao-api';
+import type {ChamadosOperacao,ClienteOperacao,DuvidasConsultorOperacao,EntregaOperacao,EstadoAgenteOperacao,FaixaChamadosOperacao,SessaoOperacao,SkillsOperacao} from './operacao-api';
 import PainelAgenteDonatella from './AgenteDonatella';
 import {StatusComercialOperacao} from './ComercialConversa';
 import {nomeModelo} from './SeletorModeloAgente';
 import SkillsArea from './SkillsArea';
 import ConhecimentoArea from './ConhecimentoArea';
 import DuvidasArea from './DuvidasArea';
-import {ABAS_DONATELLA,grupoDuvida,numerosDuvidas7d,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
+import {ABAS_DONATELLA,esperaResposta,numerosDuvidas7d,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
 import './AreaDonatella.css';
 
 type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;aba:AbaDonatella;mudarAba:(a:AbaDonatella)=>void;detalhe:string|null;abrirDetalhe:(d:string|null)=>void;abrirConversa?:(conversaId:string)=>void};
 /** `lidoEm` é o instante da última leitura: vigência e contagens usam esse relógio. */
-export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null;casos:CasoDuvida[]|null};
-const VAZIO:ResumoDonatella={lidoEm:0,agente:null,skills:null,conhecimento:null,duvidas:null,chamados:null,entrega:null,casos:null};
+export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null;casos:CasoDuvida[]|null;faixa:FaixaChamadosOperacao|null};
+const VAZIO:ResumoDonatella={lidoEm:0,agente:null,skills:null,conhecimento:null,duvidas:null,chamados:null,entrega:null,casos:null,faixa:null};
 const usd=(centavos:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'USD'}).format(centavos/100);
 const plural=(n:number,um:string,varios:string)=>`${n} ${n===1?um:varios}`;
 const ICONES={visao:LayoutDashboard,duvidas:MessageCircleQuestion,skills:Sparkles,conhecimento:BookOpen,ajustes:SlidersHorizontal};
@@ -32,7 +32,7 @@ function useResumoDonatella(cliente:ClienteOperacao,sessao:SessaoOperacao,falhar
   if(pode('ia.visualizar'))partes.push(['agente',()=>cliente.agente()],['entrega',()=>cliente.entrega()],['duvidas',()=>cliente.duvidasConsultor()],['chamados',()=>cliente.chamadosConfig()]);
   if(pode('skills.visualizar'))partes.push(['skills',()=>cliente.skills()]);
   if(pode('conhecimento.visualizar'))partes.push(['conhecimento',()=>cliente.conhecimento()]);
-  if(pode('duvidas.visualizar'))partes.push(['casos',()=>cliente.duvidas()]);
+  if(pode('duvidas.visualizar'))partes.push(['casos',()=>cliente.duvidas()],['faixa',()=>cliente.chamados()]);
   setCarregando(true);
   await Promise.all(partes.map(async([chave,ler])=>{try{const valor=await ler();setResumo(r=>({...r,lidoEm:Date.now(),[chave]:valor}));}catch(e){if(e instanceof Error&&e.message==='LOGIN')falhar(e);}}));
   setCarregando(false);
@@ -41,8 +41,8 @@ function useResumoDonatella(cliente:ClienteOperacao,sessao:SessaoOperacao,falhar
  return {resumo,carregando,carregar};
 }
 
-/** Dúvidas que o cliente ainda pode estar esperando (últimas 24 h, sem resposta). */
-const esperandoVoce=(r:ResumoDonatella,agora:number)=>r.casos?.filter(c=>grupoDuvida(c,agora)==='esperando').length??0;
+/** Dúvidas que o cliente ainda espera (últimas 24 h, sem resposta, conversa com a Donatella). */
+const esperandoVoce=(r:ResumoDonatella,agora:number)=>{const esperam=r.faixa?new Set(r.faixa.duvidas.map(d=>d.conversaId)):null;return r.casos?.filter(c=>esperaResposta(c,agora,esperam)).length??0;};
 
 /** O que está esperando uma ação de alguém, com o atalho para resolver. */
 function pendenciasDonatella(r:ResumoDonatella,agora:number){

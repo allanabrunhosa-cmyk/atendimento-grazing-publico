@@ -147,6 +147,13 @@ export function grupoDuvida(c:Pick<CasoDuvida,'estado'|'resposta'|'criadaEm'>,ag
  return Date.parse(c.criadaEm)>agora-JANELA_DUVIDA_MS?'esperando':'antiga';
 }
 
+/** Dúvida recente cuja conversa a Donatella segura à espera da resposta (a faixa do Chat).
+ * Com a equipe já na conversa, ela não espera ninguém: serve só para ensinar. Sem a
+ * leitura da faixa (`null`), toda dúvida recente conta, como antes. */
+export function esperaResposta(c:Pick<CasoDuvida,'estado'|'resposta'|'criadaEm'|'conversaId'>,agora:number,esperam:ReadonlySet<string>|null):boolean{
+ return grupoDuvida(c,agora)==='esperando'&&(!esperam||esperam.has(c.conversaId));
+}
+
 const SAUDACAO=/^(?:\s*(?:ol[aá]+|oi+|opa|e a[ií]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|td bem|como vai)(?![\p{L}\p{N}])[\s,!.?…;:-]*)+/iu;
 const SAUDACAO_RESPOSTA=/^(?:\s*(?:ol[aá]+|oi+|bom dia|boa tarde|boa noite)\s*[!,.]+\s*)+/iu;
 /** O servidor guarda a pergunta em minúsculas (é assim que ele compara repetidas); a tela mostra com a primeira maiúscula. */

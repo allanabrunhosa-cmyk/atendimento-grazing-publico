@@ -15,7 +15,7 @@ import { SKILLS_AGENTE_PADRAO, TOM_AGENTE_PADRAO, PROMPT_CENTRAL_PADRAO, validar
 import { validarConfiguracaoFollowup, type ConfiguracaoFollowup } from '../../../src/lib/atendimento/operacao-followup';
 import { statusErroOperacao } from '../../../src/lib/atendimento/operacao-status-erro';
 import { ETAPAS_QUADRO, type ChaveEtapaQuadro } from '../../../src/lib/atendimento/operacao-pipeline';
-import { CONTEUDO_COMERCIAL_MUTAVEL, type FerramentaIA, type FonteIA, type TarefaIA, type TemaIA } from '../../../src/lib/atendimento/ia-orquestrador';
+import { VALOR_EM_DINHEIRO, type FerramentaIA, type FonteIA, type TarefaIA, type TemaIA } from '../../../src/lib/atendimento/ia-orquestrador';
 import { criarConversaIA, MODELOS_CONVERSA, type IaFicticia } from './conversa-ia';
 import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from '../../../src/lib/atendimento/conhecimento-relevancia';
 import type { IdentidadeOperacao } from '../../../src/lib/atendimento/operacao-tipos';
@@ -183,7 +183,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
     // Mesmo caminho da agente: busca, teto de caracteres e, em produto, só o que não cita preço, estoque ou prazo.
     const conhecimentoPermitido = skillPermiteAgente(skills, tema, 'consultar_conhecimento');
     const relevantes = !ferramenta || tema === 'produto' && conhecimentoPermitido ? selecionarFontesParaModelo(await duvidas.consultarConhecimentoRelevante(ator, { empresaId: EMPRESA_FICTICIA, tema, pergunta, limite: FONTES_PARA_MODELO.maximo })) : [];
-    const conhecimento = ferramenta ? relevantes.filter(f => !CONTEUDO_COMERCIAL_MUTAVEL.test(f.conteudo)) : relevantes;
+    const conhecimento = ferramenta ? relevantes.filter(f => !VALOR_EM_DINHEIRO.test(f.conteudo)) : relevantes;
     // Catálogo fictício pela mesma escolha do HUB e o mesmo texto de fonte da operação.
     const busca = linhas.slice(-5).join(' ').slice(-1000);
     const produtos = ferramenta ? await produtosFicticios(busca, async () => relevantes.map(f => f.conteudo)) : [];
