@@ -10,7 +10,7 @@ const fonte = (id: string, conteudo: string, t: TarefaIA = base): FonteIA => ({ 
 const CANCELAMENTO = 'O cancelamento de um pedido é feito pela nossa equipe de suporte. Até 48 horas antes da entrega, cancelamos o pedido e estornamos o valor.';
 
 type Resposta = Awaited<ReturnType<PortasIA['provedor']>>;
-function ensaio(t: TarefaIA, opcoes: { conhecimento?: FonteIA[]; ferramenta?: FonteIA[]; resposta?: (fontes: FonteIA[]) => Resposta; apoioFalha?: boolean; decisaoGuardada?: DecisaoIA } = {}) {
+function ensaio(t: TarefaIA, opcoes: { conhecimento?: FonteIA[]; ferramenta?: FonteIA[]; ferramentaFalha?: boolean; resposta?: (fontes: FonteIA[]) => Resposta; apoioFalha?: boolean; decisaoGuardada?: DecisaoIA } = {}) {
   const contexto: ContextoIA = { ...t, estado: 'ia', modo: 'rascunho' };
   const casos: string[] = [], ferramentas: string[] = [];
   const provedor = vi.fn(async (pedido: Parameters<PortasIA['provedor']>[0]) => opcoes.resposta ? opcoes.resposta(pedido.fontes) : { selecoes: [{ id: pedido.fontes[0].id, versao: 1 }], pedirApoio: false, texto: 'O cancelamento é feito pela nossa equipe de suporte, até 48 horas antes da entrega.' });
@@ -18,7 +18,7 @@ function ensaio(t: TarefaIA, opcoes: { conhecimento?: FonteIA[]; ferramenta?: Fo
   const portas: PortasIA = {
     respostaRedigida: true, autorizar: async () => true, provedor,
     conhecimento: async () => opcoes.conhecimento ?? [],
-    ferramenta: async nome => { ferramentas.push(nome); return opcoes.ferramenta ?? []; },
+    ferramenta: async nome => { ferramentas.push(nome); if (opcoes.ferramentaFalha) throw Error('site fora do ar'); return opcoes.ferramenta ?? []; },
     revalidarFontes: async () => true,
     solicitarApoio: async (_t, motivo) => { if (opcoes.apoioFalha) throw Error('apoio fora do ar'); casos.push(motivo); return { id: 'caso-aviso' }; },
     repositorio: { contexto: async () => contexto, reservar: async () => ({ lease: 'lease', ...(guardada ? { decisao: guardada } : {}) }), reservarChamada: async () => true, preservarApoio: async (_t, _l, d) => d, concluir: async (_t, _l, d) => { guardada = d; return d; } },
@@ -99,10 +99,31 @@ describe('conhecimento nas perguntas de entrega, agenda, pedido e preço', () =>
     const { r, casos } = await ensaio(t, { conhecimento: [fonte('horario', 'O suporte atende de segunda a sábado, das 8h às 20h.', t)], resposta: f => ({ selecoes: [{ id: f[0].id, versao: 1 }], pedirApoio: false, texto: 'Atendemos de segunda a sábado, das 8h às 20h.' }) });
     expect(r).toMatchObject({ estado: 'rascunho' }); expect(casos).toEqual([]);
   });
-  it('produto continua sem o conhecimento que fala de entrega', async () => {
+  it('produto também lê o conhecimento de entrega e de prazo; o que cita valor fica de fora', async () => {
     const t: TarefaIA = { ...base, pergunta: 'Quero uma tábua para 4', tema: 'produto' };
     const catalogo: FonteIA = { ...fonte('produto-4', 'Grazing para 4 pessoas.', t), origem: 'ferramenta' };
-    const { provedor } = await ensaio(t, { ferramenta: [catalogo], conhecimento: [fonte('cidades', ENTREGA, t), fonte('presente', 'Dá para incluir um cartão de mensagem.', t)], resposta: f => ({ selecoes: [{ id: f[0].id, versao: 1 }], pedirApoio: false, texto: 'Temos a Grazing para 4 pessoas.' }) });
-    expect(provedor.mock.calls[0][0].fontes.map(f => f.id)).toEqual(['produto-4', 'presente']);
+    const prazo = fonte('prazo', 'O prazo para encomendar é de um dia útil de antecedência.', t);
+    const { provedor } = await ensaio(t, { ferramenta: [catalogo], conhecimento: [fonte('cidades', ENTREGA, t), prazo, fonte('parcela', PARCELA, t), fonte('presente', 'Dá para incluir um cartão de mensagem.', t)], resposta: f => ({ selecoes: [{ id: f[0].id, versao: 1 }], pedirApoio: false, texto: 'Temos a Grazing para 4 pessoas.' }) });
+    expect(provedor.mock.calls[0][0].fontes.map(f => f.id)).toEqual(['produto-4', 'cidades', 'prazo', 'presente']);
+  });
+  const NOTA = 'A nota fiscal sai com o valor total do pedido e chega por e-mail no prazo de um dia útil.';
+  it('pedido lê a regra aprovada que fala de valor e prazo sem citar um valor', async () => {
+    const t: TarefaIA = { ...base, pergunta: 'Vocês mandam nota fiscal do pedido?', tema: 'pedido' };
+    const { provedor, r } = await ensaio(t, { conhecimento: [fonte('nota', NOTA, t), fonte('parcela', PARCELA, t)], resposta: () => ({ selecoes: [{ id: 'nota', versao: 1 }], pedirApoio: false, texto: 'Mandamos sim: a nota fiscal chega por e-mail em um dia útil.' }) });
+    expect(provedor.mock.calls[0][0].fontes.map(f => f.id)).toEqual(['nota']);
+    expect(r).toMatchObject({ estado: 'rascunho' });
+  });
+  it('com o site fora do ar, a resposta sai do conhecimento em vez de ir para a equipe', async () => {
+    const t: TarefaIA = { ...base, pergunta: 'Vocês mandam nota fiscal do pedido?', tema: 'pedido' };
+    const { provedor, r, casos, ferramentas } = await ensaio(t, { ferramentaFalha: true, conhecimento: [fonte('nota', NOTA, t), fonte('parcela', PARCELA, t)], resposta: () => ({ selecoes: [{ id: 'nota', versao: 1 }], pedirApoio: false, texto: 'Mandamos sim: a nota fiscal chega por e-mail em um dia útil.' }) });
+    expect(ferramentas).toEqual(['get_order']);
+    expect(provedor.mock.calls[0][0].fontes.map(f => f.id)).toEqual(['nota']);
+    expect(r).toMatchObject({ estado: 'rascunho' }); expect(casos).toEqual([]);
+  });
+  it('com o site fora do ar e nada no conhecimento, vai para a equipe pelo site', async () => {
+    const t: TarefaIA = { ...base, pergunta: 'Quanto fica o frete para o meu CEP?', tema: 'frete' };
+    const { provedor, r, casos } = await ensaio(t, { ferramentaFalha: true, conhecimento: [fonte('parcela', PARCELA, t)] });
+    expect(provedor).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ estado: 'aguardando_apoio', motivo: 'FERRAMENTA_OU_LIMITE_INDISPONIVEL' }); expect(casos).toEqual(['FERRAMENTA_OU_LIMITE_INDISPONIVEL']);
   });
 });

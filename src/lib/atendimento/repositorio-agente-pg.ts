@@ -6,7 +6,7 @@ import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './pass
 import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
 import {LIMITE_CIDADES_ENTREGA,LIMITE_REGRAS_GRAZING,NOME_CIDADE,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
-import {juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
+import {aberturaGenerica,juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
 import {falhaSeguidaIA,type ChamadaIARegistrada} from './ia-falhas';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -179,6 +179,8 @@ export function temaComContexto(pergunta: string, anterior: TemaIA | null, venda
  if (coletaCorporativa(pergunta, venda) && !excecaoPropria(pergunta)) return 'procedimento';
  const proprio = temaPergunta(pergunta);
  if (proprio !== 'alergia' && (venda.motivo && (TEMAS_VENDA.includes(proprio) || pedidoOrcamento(pergunta) || clienteInforma(pergunta)) || venda.aguardandoOrcamento && dadosDeOrcamento(pergunta))) return 'excecao';
+ // "Olá Grazing Table & Co, podem me ajudar?": o nome da Grazing não é pedido de produto.
+ if (aberturaGenerica(pergunta)) return 'procedimento';
  if (pedidoOrcamento(pergunta)) return proprio;
  if (proprio === 'procedimento' && respondeQuantasPessoas(pergunta, ultimaDaDonatella)) return 'produto';
  if (proprio !== 'procedimento' || !anterior || !TEMAS_VENDA.includes(anterior) || ENCERRAMENTO.test(pergunta)) return proprio;

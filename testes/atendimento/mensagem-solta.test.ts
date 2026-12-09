@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { confirmacaoSemPedido, juntarMensagensSemResposta, mensagemSemLetras, respondeQuantasPessoas, saudacaoSimples } from '../../src/lib/atendimento/mensagem-solta';
+import { aberturaGenerica, confirmacaoSemPedido, juntarMensagensSemResposta, mensagemSemLetras, respondeQuantasPessoas, respostaAutomaticaDeEmpresa, saudacaoSimples } from '../../src/lib/atendimento/mensagem-solta';
 import { mensagemReacaoOperacao, mensagemSemConteudoMetaOperacao } from '../../src/lib/atendimento/operacao-mensagem-recebida';
 import { interpretarMensagemEntradaOperacao } from '../../src/lib/atendimento/operacao-mensagem-entrada';
 import { estadoVenda, VENDA_LIVRE } from '../../src/lib/atendimento/encaminhamento-venda';
 import { classificarNaConversa, temaComContexto, temaPergunta } from '../../src/lib/atendimento/repositorio-agente-pg';
+import { fonteAbertura } from '../../src/lib/atendimento/operacao-agente';
 import { MOTIVO_SEM_RESPOSTA_NECESSARIA, orquestrarIA, type ContextoIA, type DecisaoIA, type FonteIA, type PortasIA, type TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
 
 // Todos os textos são fictícios, escritos para o teste.
@@ -122,5 +123,68 @@ describe('"ok" sem o que responder não abre caso', () => {
   it('na retomada da resposta do consultor, nada fica quieto', async () => {
     const a = ambiente({ selecoes: [], pedirApoio: false, texto: 'Imagina!' });
     expect(await orquestrarIA({ ...tarefa, retomada: { duvidaId: 'duvida_ficticia', casoId: 'caso_anterior', chamadasBase: 0, custoBase: 0 } }, limites, a.portas)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'RESPOSTA_SEM_FUNDAMENTO' });
+  });
+});
+
+describe('abertura sem pedido, como a mensagem pronta do anúncio', () => {
+  it.each(['Olá *Grazing Table & Co*, podem me ajudar?', 'Olá! Tenho interesse e queria mais informações, por favor.', 'Oi, vocês podem me ajudar?', 'Boa tarde, preciso de ajuda', 'Grazing Table & Co', 'Gostaria de mais informações', 'Oi pessoal, tudo bem? Pode me ajudar?'])('ela se apresenta: %s', texto => {
+    expect(aberturaGenerica(texto)).toBe('ajuda');
+  });
+  it.each(['Olá, Grazing Table & Co, gostaria de falar com um atendente', '☻ Olá, Grazing Table & Co, gostaria de falar com um atendente'])('pronta de atendente: %s', texto => {
+    expect(aberturaGenerica(texto)).toBe('atendente');
+  });
+  it.each(['Quero falar com um atendente', 'Olá Grazing, podem me ajudar? Quero saber a diferença entre as tábuas', 'Oi', 'Gostaria de mais informações sobre a Grazing Natalina', 'Olá, vocês entregam em Osasco?', 'Bom dia! Gostaria de fazer um pedido pro Natal', ''])('não é abertura sem pedido: %s', texto => {
+    expect(aberturaGenerica(texto)).toBeNull();
+  });
+  it('ela recebe a apresentação como fonte; na pronta de atendente, a apresentação oferece a equipe', () => {
+    const ajuda = fonteAbertura({ ...tarefa, pergunta: 'Olá *Grazing Table & Co*, podem me ajudar?' });
+    expect(ajuda).toMatchObject({ id: 'donatella_abertura_v1', origem: 'conhecimento', estado: 'aprovado' });
+    expect(ajuda?.conteudo).toMatch(/^Olá! Sou a Donatella, assistente virtual da Grazing Table & Co\..*o que você está procurando\?$/);
+    expect(fonteAbertura({ ...tarefa, pergunta: 'Olá, Grazing Table & Co, gostaria de falar com um atendente' })?.conteudo).toMatch(/falar com um atendente da equipe, é só me dizer\.$/);
+    expect(fonteAbertura({ ...tarefa, pergunta: 'Olá *Grazing Table & Co*, podem me ajudar?', tema: 'produto' })).toBeNull();
+    expect(fonteAbertura({ ...tarefa, pergunta: 'Vocês entregam em Osasco?' })).toBeNull();
+  });
+  it('o nome da Grazing não faz a abertura virar conversa de produto', () => {
+    expect(temaPergunta('Olá *Grazing Table & Co*, podem me ajudar?')).toBe('produto');
+    expect(temaComContexto('Olá *Grazing Table & Co*, podem me ajudar?', null)).toBe('procedimento');
+    expect(temaComContexto('Olá, Grazing Table & Co, gostaria de falar com um atendente', null)).toBe('procedimento');
+    expect(temaComContexto('Olá Grazing, quero uma tábua para 10 pessoas', null)).toBe('produto');
+  });
+});
+
+describe('resposta automática de outra empresa', () => {
+  it.each([
+    'Olá, seja bem-vindo(a) ao Estúdio Exemplo! Obrigada pelo contato 😉 Em que posso ajudar?',
+    '📢 *FIQUE ATENTO AOS NOSSOS CANAIS DE ATENDIMENTO!* A Escola Exemplo possui números exclusivos para cada assunto.',
+    'Olá, este é o telefone da Dra. Exemplo. Para garantir um atendimento ágil, nossa equipe responde em breve.',
+    'Buffet Exemplo agradece seu contato! Como podemos ajudar? Para adiantar, nos informe o tipo de festa.',
+    'Esta é uma mensagem automática. Retornaremos assim que possível.',
+  ])('é reconhecida: %s', texto => {
+    expect(respostaAutomaticaDeEmpresa(texto)).toBe(true);
+  });
+  it.each(['Obrigada pelo contato! Vou pensar e te aviso.', 'Vocês entregam em Osasco? Preciso para sábado.', 'Ok, obrigada', 'Bom dia! Gostaria de fazer um pedido pro Natal', 'Olá, seja bem-vinda a minha casa no sábado: entrega às 10h?'])('mensagem de cliente não é: %s', texto => {
+    expect(respostaAutomaticaDeEmpresa(texto)).toBe(false);
+  });
+});
+
+describe('a Donatella não abre caso para resposta automática nem para a pronta do anúncio', () => {
+  it('resposta automática de empresa: fica quieta, sem chamar o modelo nem abrir caso', async () => {
+    const a = ambiente({ selecoes: [{ id: fonte.id, versao: 1 }], texto: 'Olá!' });
+    expect(await orquestrarIA({ ...tarefa, pergunta: 'Buffet Exemplo agradece seu contato! Como podemos ajudar? Para adiantar, nos informe o tipo de festa.' }, limites, a.portas)).toEqual({ estado: 'invalidado', motivo: MOTIVO_SEM_RESPOSTA_NECESSARIA, fontes: [], enviosReais: false });
+    expect(a.provedor).not.toHaveBeenCalled();
+    expect(a.solicitarApoio).not.toHaveBeenCalled();
+  });
+  it('a pronta de atendente do anúncio é respondida por ela; pedido escrito pelo cliente vai para a equipe', async () => {
+    const texto = 'Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Me conta o que você precisa. Se preferir falar com um atendente da equipe, é só me dizer.';
+    const a = ambiente({ selecoes: [{ id: fonte.id, versao: 1 }], texto });
+    expect(await orquestrarIA({ ...tarefa, pergunta: 'Olá, Grazing Table & Co, gostaria de falar com um atendente' }, limites, a.portas)).toMatchObject({ estado: 'rascunho', texto });
+    expect(a.solicitarApoio).not.toHaveBeenCalled();
+    const b = ambiente({ selecoes: [{ id: fonte.id, versao: 1 }], texto });
+    expect(await orquestrarIA({ ...tarefa, pergunta: 'Quero falar com um atendente' }, limites, b.portas)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'HUMANO_SOLICITADO' });
+    expect(b.provedor).not.toHaveBeenCalled();
+  });
+  it('na retomada da resposta do consultor, a resposta automática não é descartada', async () => {
+    const a = ambiente({ selecoes: [{ id: fonte.id, versao: 1 }], texto: 'A Grazing atende pelo WhatsApp e pelo site.' });
+    expect(await orquestrarIA({ ...tarefa, pergunta: 'Esta é uma mensagem automática. Retornaremos assim que possível.', retomada: { duvidaId: 'duvida_ficticia', casoId: 'caso_anterior', chamadasBase: 0, custoBase: 0 } }, limites, a.portas)).toMatchObject({ estado: 'rascunho' });
   });
 });
