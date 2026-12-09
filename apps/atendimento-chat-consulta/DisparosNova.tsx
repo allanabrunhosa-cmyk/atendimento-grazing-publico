@@ -1,18 +1,15 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,CalendarClock,Clock,FlaskConical,Link2,Reply,Save,Send,ShieldCheck,TriangleAlert} from 'lucide-react';
-import {MOTIVOS_EXCLUSAO,contatosListaDisparo,duracaoDisparo,marcacaoCampanhaDisparo,type ConferenciaListaDisparo,type ListaDisparo,type ModeloDisparo,type NovaCampanhaDisparo,type PainelDisparos,type QuemRespondeDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {MOTIVOS_EXCLUSAO,capacidadeHojeDisparo,contatosListaDisparo,duracaoDisparo,marcacaoCampanhaDisparo,type ConferenciaListaDisparo,type ListaDisparo,type ModeloDisparo,type NovaCampanhaDisparo,type PainelDisparos,type QuemRespondeDisparo} from '../../src/lib/atendimento/operacao-disparos';
 import {ErroOperacao,limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
-import {CUSTO_REFERENCIA_MENSAGEM} from './DisparosCampanhas';
 import DisparosLista,{type EntradaListaDisparo} from './DisparosLista';
-import {qtd,quando,reais} from './disparos-ui';
+import DisparosTeste,{testeDoModelo} from './DisparosTeste';
+import {CUSTO_REFERENCIA_MENSAGEM,amanhaDezHoras,diaInput,qtd,quando,reais} from './disparos-ui';
 
 type Propriedades={cliente:ClienteOperacao;painel:PainelDisparos;pode:boolean;falhar:(e:unknown)=>void;avisar:(s:string)=>void;criada:(id:string)=>void};
 const ETAPAS=['Público','Mensagem','Envio','Revisar'] as const;
 const RITMOS=[10,20,30,40,50,60];
 const NOME_EXEMPLO='Marina';
-const amanhaDezHoras=()=>{const d=new Date(Date.now()+86400000);d.setHours(10,0,0,0);return d;};
-const doisDigitos=(n:number)=>String(n).padStart(2,'0');
-const diaInput=(d:Date)=>`${d.getFullYear()}-${doisDigitos(d.getMonth()+1)}-${doisDigitos(d.getDate())}`;
 /** Resumo curto da lista para a chave de idempotência, sem guardar a lista inteira como chave. */
 function assinaturaLista(l:ListaDisparo|null){if(!l)return '';let h=2166136261;for(const c of l.contatos)for(const ch of c.telefone+c.nome+'|'){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}return `${l.nome}:${l.contatos.length}:${l.invalidos}:${l.repetidos}:${(h>>>0).toString(36)}`;}
 
@@ -31,23 +28,22 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
  const [conferencia,setConferencia]=useState<ConferenciaListaDisparo|null>(null),[conferindo,setConferindo]=useState(false);
  const [modeloId,setModeloId]=useState(marketing[0]?.id??''),[variavel,setVariavel]=useState<NovaCampanhaDisparo['variavel']>('primeiro_nome'),[quem,setQuem]=useState<QuemRespondeDisparo>('donatella');
  const [agendar,setAgendar]=useState(true),[dia,setDia]=useState(()=>diaInput(amanhaDezHoras())),[hora,setHora]=useState('10:00'),[ritmo,setRitmo]=useState(RITMOS.includes(painel.regras.ritmo)?painel.regras.ritmo:30);
- const [testeEm,setTesteEm]=useState<string|null>(null),[confirmacao,setConfirmacao]=useState(''),[ocupado,setOcupado]=useState(false),[erro,setErro]=useState('');
+ const [testeLocal,setTesteEm]=useState<string|null>(null),[confirmacao,setConfirmacao]=useState(''),[ocupado,setOcupado]=useState(false),[erro,setErro]=useState('');
  const id=useRef(crypto.randomUUID()),idempotencia=useRef(new Map<string,string>());
  const leitura=useMemo(()=>entrada&&contatosListaDisparo(entrada.linhas,entrada.colunas),[entrada]);
  const lista=useMemo<ListaDisparo|null>(()=>entrada&&leitura&&leitura.contatos.length?{nome:entrada.nome,contatos:leitura.contatos,invalidos:leitura.invalidos.length,repetidos:leitura.repetidos}:null,[entrada,leitura]);
  const assinatura=useMemo(()=>assinaturaLista(lista),[lista]);
  // O servidor confere a lista (descadastros, pedidos, orçamentos) cada vez que ela muda.
  useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(c.signal.aborted)return;setConferencia(null);if(!lista)return;setConferindo(true);cliente.conferirListaDisparo(lista,c.signal).then(r=>{if(!c.signal.aborted)setConferencia(r);},e=>{if(!c.signal.aborted)falhar(e);}).finally(()=>{if(!c.signal.aborted)setConferindo(false);});});return()=>c.abort();},[cliente,lista,falhar]);
- const modelo=marketing.find(m=>m.id===modeloId),recebem=conferencia?.recebem??0;
+ const modelo=marketing.find(m=>m.id===modeloId),recebem=conferencia?.recebem??0,testeEm=testeDoModelo(painel,modelo?.id,testeLocal);
  const inicio=agendar?new Date(`${dia}T${hora}:00`):null,inicioValido=!agendar||!!inicio&&Number.isFinite(inicio.getTime())&&inicio.getTime()>Date.now();
  const acimaDoInicial=recebem>painel.regras.limiteInicial;
- const livreHoje=painel.numero.limiteDia===null?null:Math.max(0,painel.numero.limiteDia-painel.numero.usadosHoje);
+ const livreHoje=Math.max(0,capacidadeHojeDisparo(painel.numero.limiteDia)-painel.numero.usadosHoje);
  const prontoPara=[!!conferencia&&recebem>0&&!acimaDoInicial,!!modelo,inicioValido&&!!testeEm];
  const podeConfirmar=pode&&prontoPara.every(Boolean)&&Number(confirmacao)===recebem&&!!nome.trim()&&!ocupado;
  const mudarEntrada=(e:EntradaListaDisparo|null)=>{setEntrada(e);setConfirmacao('');};
  function chave(tipo:string){const k=tipo+JSON.stringify({nome,assinatura,modeloId,variavel,quem,agendar,dia,hora,ritmo});let v=idempotencia.current.get(k);if(!v){v=crypto.randomUUID();idempotencia.current.set(k,v);}return v;}
  function erroDe(e:unknown){if(e instanceof ErroOperacao&&e.codigo==='LOGIN'){falhar(e);return;}setErro(mensagemErroOperacao(e));}
- async function testar(){if(!modelo)return;setOcupado(true);setErro('');try{const r=await cliente.testarDisparo({modeloId:modelo.id,variavel,idempotencia:chave('teste')});setTesteEm(r.enviadoEm);avisar('Teste enviado para o seu WhatsApp.');}catch(e){erroDe(e);}finally{setOcupado(false);}}
  async function salvar(enviar:boolean){
   if(!modelo||!pode||!lista)return;setOcupado(true);setErro('');
   const dados:NovaCampanhaDisparo={id:id.current,nome:nome.trim(),lista,modeloId:modelo.id,variavel,quemResponde:quem,inicio:inicio?inicio.toISOString():null,ritmo,enviar,confirmacao:enviar?Number(confirmacao):0,idempotencia:chave(enviar?'enviar':'rascunho')};
@@ -90,7 +86,7 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
    {modelo?.botoes.some(b=>b.tipo==='url')&&<div className="disparos-campo"><span className="rotulo">Marcação do link</span><code className="disparos-etiqueta" style={{overflowWrap:'anywhere'}}>{marcacaoCampanhaDisparo(nome)}</code><p className="disparos-ajuda">Entra sozinha no final variável do link do botão, para o pedido no site contar para esta campanha.</p></div>}
    <fieldset className="disparos-campo"><legend>Quando o cliente responder</legend><div className="disparos-opcoes">
     {opcao('quem','donatella',quem==='donatella','Donatella responde','sabe qual mensagem o cliente recebeu e chama a equipe quando precisa',()=>setQuem('donatella'))}
-    {opcao('quem','comercial',quem==='comercial','Vai direto para o Comercial','fila humana, sem a Donatella',()=>setQuem('comercial'))}
+    {opcao('quem','comercial',quem==='comercial','Vai direto para o Comercial','ainda não disponível: por enquanto a Donatella responde e chama a equipe',()=>setQuem('comercial'),'radio',true)}
    </div></fieldset>
    {modelo&&!modelo.botoes.some(b=>b.tipo==='parar')&&<div className="disparos-faixa disparos-tinta-aviso"><TriangleAlert size={16} aria-hidden="true"/><span>Este template não tem o botão “Parar promoções”. Sem ele, quem não quer mais receber tende a bloquear o número, o que derruba a qualidade.</span></div>}
    {rodape}
@@ -103,8 +99,8 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
    </div>{agendar&&<div className="disparos-em-linha"><input className="field" type="date" aria-label="Dia do envio" value={dia} disabled={!pode} onChange={e=>setDia(e.target.value)}/><input className="field" type="time" aria-label="Hora do envio" value={hora} disabled={!pode} onChange={e=>setHora(e.target.value)}/>{!inicioValido&&<span className="disparos-falha" style={{margin:0}}>Escolha um horário no futuro.</span>}</div>}</fieldset>
    <div className="disparos-campo"><label htmlFor="disparos-ritmo" className="rotulo">Ritmo: {ritmo} mensagens por minuto</label><input id="disparos-ritmo" className="disparos-ritmo" type="range" min={10} max={60} step={10} value={ritmo} disabled={!pode} onChange={e=>setRitmo(Number(e.target.value))}/><p className="disparos-ajuda">{qtd(recebem)} contatos levam cerca de {duracaoDisparo(recebem,ritmo)}. Mais devagar, as respostas chegam espalhadas e a equipe dá conta.</p></div>
    <div className="disparos-faixa disparos-tinta-roxo"><Clock size={16} aria-hidden="true"/><span>Regra da casa: {painel.regras.dias==='seg_sab'?'segunda a sábado':painel.regras.dias==='seg_sex'?'segunda a sexta':'todos os dias'}, das {painel.regras.inicio}h às {painel.regras.fim}h. Fora disso pausa e continua no próximo horário.</span></div>
-   <div className={'disparos-faixa '+(livreHoje!==null&&recebem>livreHoje?'disparos-tinta-aviso':'disparos-tinta-ok')}><ShieldCheck size={16} aria-hidden="true"/><span>Sai pelo número da {painel.numero.nome}. {painel.numero.limiteDia===null?'A Meta não informou o limite do dia.':livreHoje!==null&&recebem>livreHoje?`Hoje ainda cabem ${qtd(livreHoje)} contatos; o resto vai amanhã.`:`Cabe no limite de hoje (${qtd(livreHoje??0)} livres).`} As respostas chegam no Chat como qualquer conversa.</span></div>
-   <div className="disparos-campo"><span className="rotulo">Teste antes de enviar</span><div className="disparos-faixa-linha"><button type="button" className="btn" disabled={!pode||!modelo||ocupado||!painel.envio} onClick={()=>void testar()}><FlaskConical size={15} aria-hidden="true"/>{testeEm?'Enviar de novo':'Enviar teste para o meu WhatsApp'}</button>{testeEm?<span className="disparos-situacao disparos-tinta-ok">Teste enviado às {quando(testeEm)}</span>:<span className="disparos-ajuda">{painel.envio?'Obrigatório antes de confirmar.':'Liga junto com o envio.'}</span>}</div></div>
+   <div className={'disparos-faixa '+(recebem>livreHoje?'disparos-tinta-aviso':'disparos-tinta-ok')}><ShieldCheck size={16} aria-hidden="true"/><span>Sai pelo número da {painel.numero.nome}. {recebem>livreHoje?`Hoje ainda cabem ${qtd(livreHoje)} contatos; o resto vai no próximo dia.`:`Cabe no limite de hoje (${qtd(livreHoje)} livres).`}{painel.numero.limiteDia===null?` Sem o limite informado pela Meta, o envio usa no máximo ${qtd(capacidadeHojeDisparo(null))} por dia.`:''} As respostas chegam no Chat como qualquer conversa.</span></div>
+   <DisparosTeste cliente={cliente} painel={painel} modeloId={modelo?.id??null} variavel={variavel} pode={pode} testeEm={testeEm} testado={setTesteEm} falhar={erroDe} avisar={avisar}/>
    {rodape}
   </section>{previa}</div>}
 
@@ -124,7 +120,7 @@ export default function DisparosNova({cliente,painel,pode,falhar,avisar,criada}:
    {!prontoPara[0]&&<div className="disparos-faixa disparos-tinta-perigo"><TriangleAlert size={16} aria-hidden="true"/><span>{!lista?'Falta subir a lista de contatos (etapa Público).':recebem===0?'Ninguém da lista pode receber.':`A lista passa do limite inicial de ${qtd(painel.regras.limiteInicial)} contatos.`}</span></div>}
    {!prontoPara[1]&&<div className="disparos-faixa disparos-tinta-perigo"><TriangleAlert size={16} aria-hidden="true"/><span>Falta escolher o template.</span></div>}
    {painel.envio?<>
-    {!testeEm&&<div className="disparos-faixa disparos-tinta-perigo"><FlaskConical size={16} aria-hidden="true"/><span>Falta enviar o teste para o seu WhatsApp (etapa Envio).</span></div>}
+    {!testeEm&&<div className="disparos-faixa disparos-tinta-perigo"><FlaskConical size={16} aria-hidden="true"/><span>Falta enviar o teste para um número da equipe (etapa Envio).</span></div>}
     <div className="disparos-campo"><label htmlFor="disparos-confirmacao" className="rotulo">Para confirmar, digite o número de contatos: {recebem}</label><input id="disparos-confirmacao" className="field" inputMode="numeric" style={{maxWidth:200}} value={confirmacao} disabled={!pode} onChange={e=>setConfirmacao(e.target.value.replace(/\D/g,'').slice(0,7))}/></div>
    </>:<div className="disparos-faixa disparos-tinta-roxo"><Save size={16} aria-hidden="true"/><span>O envio ainda não está ligado. Salve como rascunho: a lista conferida e as escolhas ficam guardadas para quando o envio entrar.</span></div>}
    <div className="disparos-rodape"><button type="button" className="btn" onClick={()=>setEtapa(2)}><ArrowLeft size={15} aria-hidden="true"/>Voltar</button><span className="flex-spacer"/><button type="button" className="btn" disabled={!pode||!modelo||!lista||ocupado} onClick={()=>void salvar(false)}><Save size={15} aria-hidden="true"/>Salvar rascunho</button>{painel.envio&&<button type="button" className="btn primary" disabled={!podeConfirmar} onClick={()=>void salvar(true)}>{agendar?<CalendarClock size={15} aria-hidden="true"/>:<Send size={15} aria-hidden="true"/>}{agendar?'Agendar disparo':'Enviar agora'}</button>}</div>

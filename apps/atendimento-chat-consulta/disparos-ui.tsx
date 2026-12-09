@@ -24,3 +24,9 @@ const TINTA_CAMPANHA:Record<SituacaoCampanhaDisparo,string>={rascunho:'neutra',a
 export function SituacaoCampanha({situacao}:{situacao:SituacaoCampanhaDisparo}){
  return <span className={'disparos-situacao disparos-tinta-'+TINTA_CAMPANHA[situacao]}>{situacao==='enviando'&&<Radio size={12} aria-hidden="true"/>}{SITUACOES_CAMPANHA[situacao]}</span>;
 }
+/** Custo de referência por mensagem entregue, só para estimar. O preço real vem da tabela da Meta. */
+export const CUSTO_REFERENCIA_MENSAGEM=0.38;
+const doisDigitos=(n:number)=>String(n).padStart(2,'0');
+/** Data local no formato do campo de data (aaaa-mm-dd). */
+export const diaInput=(d:Date)=>`${d.getFullYear()}-${doisDigitos(d.getMonth()+1)}-${doisDigitos(d.getDate())}`;
+export const amanhaDezHoras=()=>{const d=new Date(Date.now()+86400000);d.setHours(10,0,0,0);return d;};

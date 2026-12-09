@@ -1,7 +1,7 @@
 import type {IdentidadeOperacao} from './operacao-tipos';
 
 export type CorteMinimoChat={fase:'receber'|'teste'|'humano';destinatariosTeste:string[]};
-export type EscopoChat={escopoOperacional?:'completo'|'chat_humano';corteMinimoChat?:CorteMinimoChat;painelDonatellaPreparado?:boolean;notificacoesPedidos?:boolean};
+export type EscopoChat={escopoOperacional?:'completo'|'chat_humano';corteMinimoChat?:CorteMinimoChat;painelDonatellaPreparado?:boolean;notificacoesPedidos?:boolean;disparosEnvio?:boolean};
 type ConfiguracaoChat=Omit<EscopoChat,'notificacoesPedidos'>&{iaAutomatica?:boolean;voz?:{sinteseHabilitada?:boolean};woocommerce?:{automacoesHabilitadas?:boolean;notificacoesPedidos?:boolean};automacoesHabilitadas?:boolean};
 export function validarEscopoChat(c:ConfiguracaoChat){
  if(c.escopoOperacional!==undefined&&!['completo','chat_humano'].includes(c.escopoOperacional))throw Error('CHAT_ESCOPO_RECUSADO');
@@ -26,12 +26,14 @@ export function conferirEnvioChat(c:EscopoChat,autor:string,telefone:string,i:Id
  if(c.painelDonatellaPreparado===true&&p?.fase==='humano'&&autor==='ia'&&i.tipo==='ia'&&i.id==='service:donatella-ia')return;
  // O serviço de pedidos revalida regra, pedido e template antes do envio.
  if(c.notificacoesPedidos===true&&p?.fase==='humano'&&autor==='automacao'&&i.tipo==='automacao'&&i.id==='service:donatella-woocommerce')return;
+ // A Central de Disparos revalida campanha, contato e template antes do envio.
+ if(c.disparosEnvio===true&&p?.fase==='humano'&&autor==='automacao'&&i.tipo==='automacao'&&i.id==='service:donatella-disparos')return;
  if(!p||!['teste','humano'].includes(p.fase)||autor!=='humano'||i.tipo!==undefined&&i.tipo!=='usuario')throw Error('CHAT_ENVIO_RECUSADO');
  if(p.fase==='teste'&&(!Array.isArray(p.destinatariosTeste)||!p.destinatariosTeste.includes(telefone)))throw Error('CHAT_DESTINATARIO_TESTE_RECUSADO');
 }
 
 export function escritaChatPermitida(path:string,corpo:Record<string,unknown>){
- return /^\/conversa\/[a-f0-9-]{36}\/abertura$/i.test(path)||['/contatos/editar','/contatos/criar','/contatos/iniciar-conversa','/templates/salvar','/templates/excluir','/templates/sincronizar','/atalhos/salvar','/atalhos/excluir','/automacoes/pedidos/configurar','/pipeline/mover','/pipeline/editar','/pipeline/criar','/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/regras'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/(leitura|lembrete)$/i.test(path)||['/mensagens/envio','/mensagens/tentar-novamente','/anexos','/rascunho'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/acao$/i.test(path)&&['assumir','transferir','encerrar','reabrir','nota','etiquetas','pausar'].includes(String(corpo.acao));
+ return /^\/conversa\/[a-f0-9-]{36}\/abertura$/i.test(path)||['/contatos/editar','/contatos/criar','/contatos/iniciar-conversa','/templates/salvar','/templates/excluir','/templates/sincronizar','/atalhos/salvar','/atalhos/excluir','/automacoes/pedidos/configurar','/pipeline/mover','/pipeline/editar','/pipeline/criar','/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/campanha/enviar','/disparos/teste','/disparos/regras'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/(leitura|lembrete)$/i.test(path)||['/mensagens/envio','/mensagens/tentar-novamente','/anexos','/rascunho'].includes(path)||/^\/conversa\/[a-f0-9-]{36}\/acao$/i.test(path)&&['assumir','transferir','encerrar','reabrir','nota','etiquetas','pausar'].includes(String(corpo.acao));
 }
 
 /** Amplia somente a administração da agente e o apoio interno existente. */

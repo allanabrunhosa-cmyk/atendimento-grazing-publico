@@ -46,7 +46,7 @@ export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Pr
   </div>
   <div role="tabpanel" id={'painel-disparos-'+aba} aria-labelledby={'aba-disparos-'+aba} className="disparos">
    {aba==='feed'&&<DisparosFeed cliente={cliente} campanhas={painel.campanhas} falhar={falhar} abrirConversa={abrirConversa} revisao={revisao}/>}
-   {aba==='campanhas'&&<DisparosCampanhas cliente={cliente} campanhas={painel.campanhas} selecionada={campanhaAberta} selecionar={setCampanhaAberta} pode={pode} falhar={falhar} avisar={avisar} atualizar={atualizar} novaCampanha={()=>setAba('nova')}/>}
+   {aba==='campanhas'&&<DisparosCampanhas cliente={cliente} painel={painel} campanhas={painel.campanhas} selecionada={campanhaAberta} selecionar={setCampanhaAberta} pode={pode} falhar={falhar} avisar={avisar} atualizar={atualizar} novaCampanha={()=>setAba('nova')}/>}
    {aba==='nova'&&<DisparosNova cliente={cliente} painel={painel} pode={pode} falhar={falhar} avisar={avisar} criada={id=>{setCampanhaAberta(id);setAba('campanhas');atualizar();}}/>}
    {aba==='descadastrados'&&<Descadastrados painel={painel}/>}
    {aba==='regras'&&<DisparosRegras key={painel.versaoRegras} cliente={cliente} regras={painel.regras} versao={painel.versaoRegras} pode={pode} falhar={falhar} avisar={avisar} salvas={atualizar}/>}
