@@ -1,8 +1,8 @@
 import {
-  AMOSTRA_FORA_DISPARO, REGRAS_DISPARO_PADRAO, formatarTelefoneDisparo, validarListaDisparo, validarRegrasDisparo,
+  AMOSTRA_FORA_DISPARO, HORAS_TESTE_DISPARO, REGRAS_DISPARO_PADRAO, chaveTelefoneDisparo, formatarTelefoneDisparo, validarListaDisparo, validarRegrasDisparo,
   type AcaoCampanhaDisparo, type CampanhaDisparo, type ConferenciaListaDisparo, type DescadastroDisparo, type EnvioDisparo,
   type FeedDisparos, type ForaListaDisparo, type ListaDisparo, type ModeloDisparo, type MotivoExclusaoDisparo, type NumerosDisparo,
-  type PainelDisparos, type RegrasDisparo, type SituacaoEnvioDisparo,
+  type PainelDisparos, type RegrasDisparo, type SituacaoEnvioDisparo, type TesteDisparo,
 } from '../../../src/lib/atendimento/operacao-disparos';
 
 /** Central de Disparos no ambiente fictício. Tudo fica em memória: nenhuma mensagem
@@ -38,15 +38,15 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
   const futuro = (d: number, hora: number) => { const x = new Date(agora().getTime() + d * 86400000); x.setHours(hora, 0, 0, 0); return x.toISOString(); };
 
   const campanhas: CampanhaDisparo[] = [
-    { id: 'campanha-natal', nome: 'Natal · quem comprou no Natal passado', situacao: 'enviando', modeloNome: 'natal_exemplo', lista: 'natal-2025.csv', inicio: minutos(14), criadaPor: 'Usuário Exemplo', ritmo: 30, quemResponde: 'donatella', versao: 3,
+    { id: 'campanha-natal', nome: 'Natal · quem comprou no Natal passado', situacao: 'enviando', modeloId: 'modelo-natal', modeloNome: 'natal_exemplo', variavel: 'primeiro_nome', lista: 'natal-2025.csv', inicio: minutos(14), criadaPor: 'Usuário Exemplo', ritmo: 30, quemResponde: 'donatella', versao: 3, naFila: 147, motivoPausa: null,
       numeros: { publico: 412, enviados: 256, entregues: 241, lidos: 198, responderam: 37, descadastros: 4, falharam: 9, pedidos: 6, receita: '3870.00' },
       exclusoes: [{ motivo: 'descadastrado', quantidade: 11 }, { motivo: 'pedido_andamento', quantidade: 6 }, { motivo: 'orcamento_aberto', quantidade: 3 }, { motivo: 'telefone_invalido', quantidade: 8 }],
       falhas: [{ codigo: '131049', quantidade: 6 }, { codigo: '131026', quantidade: 3 }] },
-    { id: 'campanha-reativacao', nome: 'Reativação · sem compra há mais de 90 dias', situacao: 'concluida', modeloNome: 'reativacao_exemplo', lista: 'sem-compra-90-dias.csv', inicio: dias(5), criadaPor: 'Usuário Exemplo', ritmo: 30, quemResponde: 'donatella', versao: 4,
+    { id: 'campanha-reativacao', nome: 'Reativação · sem compra há mais de 90 dias', situacao: 'concluida', modeloId: null, modeloNome: 'reativacao_exemplo', variavel: 'primeiro_nome', lista: 'sem-compra-90-dias.csv', inicio: dias(5), criadaPor: 'Usuário Exemplo', ritmo: 30, quemResponde: 'donatella', versao: 4, naFila: 0, motivoPausa: null,
       numeros: { publico: 620, enviados: 620, entregues: 588, lidos: 451, responderam: 54, descadastros: 11, falharam: 32, pedidos: 9, receita: '4215.00' },
       exclusoes: [{ motivo: 'descadastrado', quantidade: 23 }, { motivo: 'pedido_andamento', quantidade: 4 }, { motivo: 'orcamento_aberto', quantidade: 5 }],
       falhas: [{ codigo: '131049', quantidade: 22 }, { codigo: '131026', quantidade: 10 }] },
-    { id: 'campanha-corporativo', nome: 'Corporativo · fim de ano para empresas', situacao: 'agendada', modeloNome: 'corporativo_exemplo', lista: 'empresas-fim-de-ano.csv', inicio: futuro(2, 9), criadaPor: 'Usuário Exemplo', ritmo: 20, quemResponde: 'comercial', versao: 1,
+    { id: 'campanha-corporativo', nome: 'Corporativo · fim de ano para empresas', situacao: 'agendada', modeloId: 'modelo-corporativo', modeloNome: 'corporativo_exemplo', variavel: 'primeiro_nome', lista: 'empresas-fim-de-ano.csv', inicio: futuro(2, 9), criadaPor: 'Usuário Exemplo', ritmo: 20, quemResponde: 'comercial', versao: 1, naFila: 148, motivoPausa: null,
       numeros: { ...VAZIO, publico: 148 },
       exclusoes: [{ motivo: 'descadastrado', quantidade: 2 }, { motivo: 'orcamento_aberto', quantidade: 4 }, { motivo: 'recebeu_recente', quantidade: 12 }], falhas: [] },
   ];
@@ -91,8 +91,11 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
   ];
   const DESCADASTRADOS_ANTIGOS = 32;
 
-  let regras: RegrasDisparo = { ...REGRAS_DISPARO_PADRAO, palavras: [...REGRAS_DISPARO_PADRAO.palavras], numerosEquipe: [] }, versaoRegras = 1;
-  const testes = new Map<string, number>();
+  // Um número de exemplo da equipe, para o teste do envio funcionar no ambiente fictício.
+  let regras: RegrasDisparo = { ...REGRAS_DISPARO_PADRAO, palavras: [...REGRAS_DISPARO_PADRAO.palavras], numerosEquipe: ['5511900001234'] }, versaoRegras = 1;
+  const testes: TesteDisparo[] = [];
+  /** O servidor exige um teste do template nas últimas 24 horas antes de ligar a campanha. */
+  const testado = (modeloId: string) => testes.some(t => t.modeloId === modeloId && agora().getTime() - Date.parse(t.em) < HORAS_TESTE_DISPARO * 3600000);
   const idempotencias = new Map<string, { id: string; versao: number }>();
 
   const LIGADO: Record<MotivoExclusaoDisparo, () => boolean> = {
@@ -136,19 +139,43 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
     const modelo = MODELOS_DISPARO_FICTICIOS.find(m => m.id === p.modeloId && m.categoria === 'MARKETING') ?? falha('DISPARO_MODELO_INVALIDO');
     const l = lista(p.lista), c = conferir(l), enviar = p.enviar === true;
     if (enviar && !envio) falha('DISPARO_ENVIO_DESLIGADO');
+    const quemResponde = p.quemResponde === 'comercial' ? 'comercial' : 'donatella', variavel = p.variavel === 'texto_fixo' ? 'texto_fixo' : 'primeiro_nome';
     const ritmo = Number(p.ritmo); if (![10, 20, 30, 40, 50, 60].includes(ritmo)) falha('DISPARO_RITMO_INVALIDO');
     const inicio = p.inicio === null ? null : typeof p.inicio === 'string' && Number.isFinite(Date.parse(p.inicio)) ? p.inicio : falha('DISPARO_INICIO_INVALIDO');
-    if (enviar) {
-      if (p.confirmacao !== c.recebem) falha('DISPARO_CONFIRMACAO_INVALIDA');
-      if (agora().getTime() - (testes.get(modelo.id) ?? 0) > 30 * 60000) falha('DISPARO_TESTE_PENDENTE_INVALIDO');
-      if (c.recebem > regras.limiteInicial) falha('DISPARO_LIMITE_INICIAL_INVALIDO');
-    }
+    if (enviar) conferirInicio(modelo.id, quemResponde, c.recebem, p.confirmacao);
     const id = typeof p.id === 'string' && /^[a-z0-9-]{8,64}$/.test(p.id) ? p.id : falha('DISPARO_ID_INVALIDO');
     if (campanhas.some(v => v.id === id)) falha('DISPARO_CAMPANHA_CONFLITO');
     const situacao = !enviar ? 'rascunho' : inicio ? 'agendada' : 'enviando';
-    campanhas.unshift({ id, nome, situacao, modeloNome: modelo.nome, lista: l.nome, inicio: inicio ?? (enviar ? agora().toISOString() : null), criadaPor: 'Usuário Exemplo', ritmo, quemResponde: p.quemResponde === 'comercial' ? 'comercial' : 'donatella', versao: 1, numeros: { ...VAZIO, publico: c.recebem }, exclusoes: c.exclusoes, falhas: [] });
+    campanhas.unshift({ id, nome, situacao, modeloId: modelo.id, modeloNome: modelo.nome, variavel, lista: l.nome, inicio: inicio ?? (enviar ? agora().toISOString() : null), criadaPor: 'Usuário Exemplo', ritmo, quemResponde, versao: 1, numeros: { ...VAZIO, publico: c.recebem }, exclusoes: c.exclusoes, falhas: [], naFila: c.recebem, motivoPausa: null });
     idempotencias.set(chave, { id, versao: 1 });
     return { id, versao: 1, situacao };
+  }
+
+  /** As mesmas conferências do servidor ao ligar uma campanha (operacao-disparos-envio). */
+  function conferirInicio(modeloId: string, quemResponde: string, contatos: number, confirmacao: unknown) {
+    if (quemResponde !== 'donatella') falha('DISPARO_COMERCIAL_INDISPONIVEL');
+    if (!testado(modeloId)) falha('DISPARO_TESTE_PENDENTE_INVALIDO');
+    if (!contatos || confirmacao !== contatos) falha('DISPARO_CONFIRMACAO_INVALIDA');
+    if (contatos > regras.limiteInicial) falha('DISPARO_ACIMA_LIMITE_INVALIDO');
+  }
+  /** Inicio no passado ou nulo começa agora; até 30 dias à frente fica agendada. */
+  function inicioEnvio(v: unknown) {
+    if (v === null) return null;
+    const t = typeof v === 'string' ? Date.parse(v) : NaN;
+    if (!Number.isFinite(t) || t > agora().getTime() + 30 * 86400000) falha('DISPARO_INICIO_INVALIDO');
+    return t > agora().getTime() ? new Date(t).toISOString() : null;
+  }
+  function enviarRascunho(p: Record<string, unknown>) {
+    if (!envio) falha('DISPARO_ENVIO_DESLIGADO');
+    const chave = typeof p.idempotencia === 'string' ? p.idempotencia : falha('DISPARO_IDEMPOTENCIA_INVALIDA');
+    const repetido = idempotencias.get(chave); if (repetido) return { ...repetido, situacao: campanha(repetido.id).situacao };
+    const c = campanha(p.id); if (p.versao !== c.versao) falha('DISPARO_CAMPANHA_CONFLITO');
+    if (c.situacao !== 'rascunho' || !c.modeloId) falha('DISPARO_ACAO_INVALIDA');
+    const inicio = inicioEnvio(p.inicio);
+    conferirInicio(c.modeloId!, c.quemResponde, c.naFila, p.confirmacao);
+    c.situacao = inicio ? 'agendada' : 'enviando'; c.inicio = inicio ?? agora().toISOString(); c.versao++;
+    idempotencias.set(chave, { id: c.id, versao: c.versao });
+    return { id: c.id, versao: c.versao, situacao: c.situacao };
   }
 
   function agir(p: Record<string, unknown>) {
@@ -156,7 +183,7 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
     const c = campanha(p.id); if (p.versao !== c.versao) falha('DISPARO_CAMPANHA_CONFLITO');
     const acao = p.acao as AcaoCampanhaDisparo;
     const proxima = acao === 'pausar' && c.situacao === 'enviando' ? 'pausada' : acao === 'retomar' && c.situacao === 'pausada' ? 'enviando' : acao === 'cancelar' && ['agendada', 'enviando', 'pausada', 'rascunho'].includes(c.situacao) ? 'cancelada' : falha('DISPARO_ACAO_INVALIDA');
-    c.situacao = proxima; c.versao++;
+    c.situacao = proxima; c.motivoPausa = null; c.versao++;
     return { id: c.id, versao: c.versao, situacao: c.situacao };
   }
 
@@ -174,6 +201,7 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
           envio, numero: { nome: 'Donatella', telefone: '(00) 0••••-0000', qualidade: 'alta', limiteDia: 2000, usadosHoje: campanhas.filter(c => c.inicio && Date.parse(c.inicio) > agora().getTime() - 86400000 && Date.parse(c.inicio) <= agora().getTime()).reduce((s, c) => s + c.numeros.enviados, 0) },
           campanhas, modelos: MODELOS_DISPARO_FICTICIOS, regras, versaoRegras,
           descadastros: { total: descadastros.length + DESCADASTRADOS_ANTIGOS, registros: descadastros },
+          testes: testes.filter(t => agora().getTime() - Date.parse(t.em) < HORAS_TESTE_DISPARO * 3600000).slice(0, 20),
         };
         return painel;
       }
@@ -182,11 +210,14 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
       if (metodo === 'POST' && path === '/disparos/teste') {
         if (!envio) falha('DISPARO_TESTE_DESLIGADO');
         const m = MODELOS_DISPARO_FICTICIOS.find(v => v.id === corpo.modeloId && v.categoria === 'MARKETING') ?? falha('DISPARO_MODELO_INVALIDO');
-        testes.set(m.id, agora().getTime());
-        return { enviadoEm: agora().toISOString(), ficticio: true };
+        const telefone = typeof corpo.telefone === 'string' && regras.numerosEquipe.some(t => chaveTelefoneDisparo(t) === chaveTelefoneDisparo(corpo.telefone as string)) ? corpo.telefone : falha('DISPARO_TESTE_NUMERO_INVALIDO');
+        const enviadoEm = agora().toISOString();
+        testes.unshift({ modeloId: m.id, telefone: formatarTelefoneDisparo(telefone), em: enviadoEm, autor: 'Usuário Exemplo' });
+        return { enviadoEm, telefone, ficticio: true };
       }
       if (metodo === 'POST' && path === '/disparos/campanhas') return salvarCampanha(corpo);
       if (metodo === 'POST' && path === '/disparos/campanha/acao') return agir(corpo);
+      if (metodo === 'POST' && path === '/disparos/campanha/enviar') return enviarRascunho(corpo);
       if (metodo === 'POST' && path === '/disparos/regras') return salvarRegras(corpo);
       return undefined;
     },

@@ -5,16 +5,17 @@ import type {RepositorioOperacaoPg} from './operacao-repositorio-pg';
 import {objetoOperacao,validarIdOperacao,validarVersaoOperacao,type IdentidadeOperacao} from './operacao-tipos';
 import {normalizarTelefoneWoo} from './operacao-woocommerce-automacoes';
 import {configuracaoChamadosTx,telefoneCanonicoSql} from './operacao-chamado-humano';
+import type {EnvioDisparos} from './operacao-disparos-envio';
 import {
- AMOSTRA_FORA_DISPARO,RITMOS_DISPARO,chaveTelefoneDisparo,formatarTelefoneDisparo,regrasGuardadasDisparo,validarListaDisparo,validarRegrasDisparo,
+ AMOSTRA_FORA_DISPARO,HORAS_TESTE_DISPARO,RITMOS_DISPARO,chaveTelefoneDisparo,formatarTelefoneDisparo,regrasGuardadasDisparo,telefoneValidoDisparo,validarListaDisparo,validarRegrasDisparo,
  type AcaoCampanhaDisparo,type BotaoModeloDisparo,type CampanhaDisparo,type ComoSaiuDisparo,type ConferenciaListaDisparo,type ContatoListaDisparo,
  type DescadastroDisparo,type FeedDisparos,type ForaListaDisparo,type ListaDisparo,type ModeloDisparo,type MotivoExclusaoDisparo,type NumerosDisparo,
- type PainelDisparos,type QuantidadeMotivoDisparo,type RegrasDisparo,type SituacaoCampanhaDisparo,
+ type EnvioDisparo,type PainelDisparos,type PedidoTesteDisparo,type QuantidadeMotivoDisparo,type RegrasDisparo,type SituacaoCampanhaDisparo,type SituacaoEnvioDisparo,type TesteDisparo,
 } from './operacao-disparos';
 
-/** Central de Disparos no servidor: confere a lista contra a base, guarda campanhas
- * como rascunho e as regras. Nada aqui envia mensagem: teste e disparo são recusados
- * com DISPARO_*_DESLIGADO até a etapa do envio existir. */
+/** Central de Disparos no servidor: confere a lista contra a base, guarda campanhas e
+ * as regras, e liga o envio (operacao-disparos-envio). Com o envio desligado na
+ * configuração, teste e disparo são recusados com DISPARO_*_DESLIGADO. */
 type Objeto=Record<string,unknown>;
 const prefixo='/api/atendimento/operacao';
 export const CHAVE_REGRAS_DISPARO='disparos_regras';
@@ -59,8 +60,10 @@ export async function foraDaListaTx(tx:PoolClient,chaves:string[],r:RegrasDispar
  if(!chaves.length)return fora;
  marcar('descadastrado',await linhas('SELECT chave FROM atendimento_operacao.disparo_descadastro WHERE chave=ANY($1::text[])',[chaves]));
  if(r.excluirEquipeInterna){const {configuracao}=await configuracaoChamadosTx(tx);marcar('equipe_interna',[...r.numerosEquipe,...Object.values(configuracao.telefones)].filter(Boolean).map(chaveTelefoneDisparo));}
+ // Conversa com a equipe em andamento: o cliente escreveu há pouco. Conta só a mensagem dele,
+ // para a própria mensagem do disparo (ou um aviso de pedido) não tirar o contato da campanha.
  if(r.excluirAtendimentoHumano)marcar('atendimento_humano',await linhas(`SELECT DISTINCT ${canonico('ct.telefone')} chave FROM atendimento_operacao.conversa v JOIN atendimento_operacao.contato ct ON ct.id=v.contato_id
-  WHERE NOT v.ficticia AND (v.estado='humano' AND v.ultima_mensagem_em>now()-make_interval(hours=>$2) OR EXISTS(SELECT 1 FROM atendimento_operacao.chamado_humano h WHERE h.conversa_id=v.id AND h.estado IN ('aberto','assumido')))
+  WHERE NOT v.ficticia AND (v.estado='humano' AND v.ultima_cliente_em>now()-make_interval(hours=>$2) OR EXISTS(SELECT 1 FROM atendimento_operacao.chamado_humano h WHERE h.conversa_id=v.id AND h.estado IN ('aberto','assumido')))
   AND ${canonico('ct.telefone')}=ANY($1::text[])`,[chaves,HORAS_CONVERSA_HUMANO]));
  // Card do Pipeline: telefone do pedido e do contato ligado. Pago sem data de entrega vale por alguns dias.
  const negocios=(etapas:string[],andamento:boolean)=>linhas(`SELECT DISTINCT ${canonico('x.t')} chave FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id
@@ -95,38 +98,99 @@ export async function conferirListaTx(tx:PoolClient,l:ListaDisparo,r:RegrasDispa
  return {conferencia:{linhas:l.contatos.length+l.invalidos+l.repetidos,exclusoes,recebem:recebem.length,fora:amostra},recebem};
 }
 
-async function regrasTx(tx:PoolClient,trava=false){
+export async function regrasDisparoTx(tx:PoolClient,trava=false){
  const r=(await tx.query<{conteudo:unknown;versao:string}>(`SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave=$1${trava?' FOR UPDATE':''}`,[CHAVE_REGRAS_DISPARO])).rows[0];
  return {regras:regrasGuardadasDisparo(r?.conteudo),versao:Number(r?.versao??0),existe:!!r};
 }
+const regrasTx=regrasDisparoTx;
 const exclusoesGuardadas=(v:unknown):QuantidadeMotivoDisparo[]=>Array.isArray(v)?v.filter(objetoOperacao).filter(x=>ORDEM.includes(x.motivo as MotivoExclusaoDisparo)&&Number.isSafeInteger(x.quantidade)).map(x=>({motivo:x.motivo as MotivoExclusaoDisparo,quantidade:Number(x.quantidade)})):[];
+/** Exclusões da conferência ao salvar somadas a quem saiu por regra na hora do envio. */
+function somarExclusoes(a:QuantidadeMotivoDisparo[],b:QuantidadeMotivoDisparo[]){const n=new Map<MotivoExclusaoDisparo,number>();for(const x of [...a,...b])n.set(x.motivo,(n.get(x.motivo)??0)+x.quantidade);return ORDEM.map(motivo=>({motivo,quantidade:n.get(motivo)??0})).filter(x=>x.quantidade>0);}
+
+/* Situação de cada contato a partir da intenção e da mensagem no Chat. Sem intenção,
+ * vale a da própria linha (na_fila, fora ou falhou antes da fila). */
+const JUNCAO_ENVIO=`atendimento_operacao.disparo_contato d LEFT JOIN atendimento_operacao.intencao i ON i.id=d.intencao_id LEFT JOIN atendimento_operacao.mensagem m ON m.id=i.mensagem_id
+ CROSS JOIN LATERAL (SELECT CASE WHEN d.intencao_id IS NULL THEN d.situacao WHEN m.estado IN ('entregue','lido') THEN m.estado WHEN m.estado IN ('aceito','incerto') THEN 'enviado' WHEN m.estado IN ('recusado','cancelado') THEN 'falhou' ELSE 'na_fila' END sit) s`;
+/** Código da falha: o da Meta (status ou recusa do envio) ou o motivo de não ter saído. */
+const FALHA_SQL=`CASE WHEN s.sit='falhou' THEN coalesce(d.codigo,(SELECT x.codigo FROM atendimento_operacao.status_recebido x WHERE x.wamid=i.wamid AND x.estado='failed' AND x.codigo IS NOT NULL ORDER BY x.em DESC LIMIT 1),
+ substring(i.codigo from '^META_CODIGO_([0-9]+)$'),CASE WHEN m.estado='cancelado' OR i.estado='cancelado' THEN 'CANCELADO' END,i.codigo,'DESCONHECIDO') END`;
+const RESPONDEU_SQL=`d.conversa_id IS NOT NULL AND EXISTS(SELECT 1 FROM atendimento_operacao.mensagem r WHERE r.conversa_id=d.conversa_id AND r.autor='cliente' AND r.criada_em>d.enfileirado_em AND r.criada_em<d.enfileirado_em+interval '7 days')`;
+const POR_PAGINA_FEED=50;
+const inicioPeriodo=(p:string)=>p==='hoje'?"date_trunc('day',now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'":p==='7d'?"now()-interval '7 days'":"now()-interval '30 days'";
+const situacaoEnvio=(v:unknown):SituacaoEnvioDisparo=>['na_fila','enviado','entregue','lido','falhou'].includes(v as string)?v as SituacaoEnvioDisparo:'na_fila';
 
 export class ServicoDisparosOperacao{
- constructor(readonly op:{repo:RepositorioOperacaoPg;numero?:()=>string|null}){}
+ constructor(readonly op:{repo:RepositorioOperacaoPg;numero?:()=>string|null;envio?:EnvioDisparos}){}
+ private ligado(){return this.op.envio?.ligado()===true;}
 
  async painel(i:IdentidadeOperacao):Promise<PainelDisparos>{
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'configuracao.visualizar');
    const {regras,versao}=await regrasTx(tx);
-   const campanhas=(await tx.query(`SELECT c.id,c.nome,c.situacao,c.modelo_nome,c.lista_nome,c.inicio,c.criada_por_nome,c.ritmo,c.quem_responde,c.exclusoes,c.versao,
-    (SELECT count(*) FROM atendimento_operacao.disparo_contato d WHERE d.campanha_id=c.id)::int publico FROM atendimento_operacao.disparo_campanha c ORDER BY c.criada_em DESC,c.id LIMIT $1`,[LIMITE_CAMPANHAS])).rows.map((c):CampanhaDisparo=>({
-    id:c.id,nome:c.nome,situacao:c.situacao as SituacaoCampanhaDisparo,modeloNome:c.modelo_nome,lista:c.lista_nome,inicio:iso(c.inicio),criadaPor:c.criada_por_nome,ritmo:Number(c.ritmo),
-    quemResponde:c.quem_responde==='comercial'?'comercial':'donatella',numeros:{...VAZIO,publico:Number(c.publico)},exclusoes:exclusoesGuardadas(c.exclusoes),falhas:[],versao:Number(c.versao)}));
+   const linhas=(await tx.query(`SELECT c.id,c.nome,c.situacao,c.modelo_id,c.modelo_nome,c.variavel,c.lista_nome,c.inicio,c.criada_por_nome,c.ritmo,c.quem_responde,c.exclusoes,c.versao,c.motivo_pausa,x.*
+    FROM atendimento_operacao.disparo_campanha c CROSS JOIN LATERAL (SELECT count(*)::int publico,count(*) FILTER (WHERE s.sit='na_fila')::int na_fila,
+     count(*) FILTER (WHERE s.sit IN ('enviado','entregue','lido'))::int enviados,count(*) FILTER (WHERE s.sit IN ('entregue','lido'))::int entregues,
+     count(*) FILTER (WHERE s.sit='lido')::int lidos,count(*) FILTER (WHERE s.sit='falhou')::int falharam,count(*) FILTER (WHERE ${RESPONDEU_SQL})::int responderam
+     FROM ${JUNCAO_ENVIO} WHERE d.campanha_id=c.id) x ORDER BY c.criada_em DESC,c.id LIMIT $1`,[LIMITE_CAMPANHAS])).rows;
+   const ids=linhas.map(c=>c.id as string);
+   const falhas=new Map<string,{codigo:string;quantidade:number}[]>(),fora=new Map<string,QuantidadeMotivoDisparo[]>(),saidas=new Map<string,number>();
+   if(ids.length){
+    for(const f of (await tx.query<{campanha_id:string;codigo:string;n:number}>(`SELECT d.campanha_id,${FALHA_SQL} codigo,count(*)::int n FROM ${JUNCAO_ENVIO} WHERE d.campanha_id=ANY($1::uuid[]) AND s.sit='falhou' GROUP BY 1,2 ORDER BY 3 DESC`,[ids])).rows)
+     falhas.set(f.campanha_id,[...falhas.get(f.campanha_id)??[],{codigo:String(f.codigo).slice(0,80),quantidade:f.n}]);
+    for(const f of (await tx.query<{campanha_id:string;codigo:string;n:number}>("SELECT campanha_id,codigo,count(*)::int n FROM atendimento_operacao.disparo_contato WHERE campanha_id=ANY($1::uuid[]) AND situacao='fora' GROUP BY 1,2",[ids])).rows)
+     if(ORDEM.includes(f.codigo as MotivoExclusaoDisparo))fora.set(f.campanha_id,[...fora.get(f.campanha_id)??[],{motivo:f.codigo as MotivoExclusaoDisparo,quantidade:f.n}]);
+    for(const f of (await tx.query<{campanha_id:string;n:number}>('SELECT campanha_id,count(*)::int n FROM atendimento_operacao.disparo_descadastro WHERE campanha_id=ANY($1::uuid[]) GROUP BY 1',[ids])).rows)saidas.set(f.campanha_id,f.n);
+   }
+   const campanhas=linhas.map((c):CampanhaDisparo=>({
+    id:c.id,nome:c.nome,situacao:c.situacao as SituacaoCampanhaDisparo,modeloId:c.modelo_id,modeloNome:c.modelo_nome,variavel:c.variavel==='texto_fixo'?'texto_fixo':'primeiro_nome',lista:c.lista_nome,inicio:iso(c.inicio),criadaPor:c.criada_por_nome,ritmo:Number(c.ritmo),
+    quemResponde:c.quem_responde==='comercial'?'comercial':'donatella',
+    numeros:{...VAZIO,publico:c.publico,enviados:c.enviados,entregues:c.entregues,lidos:c.lidos,responderam:c.responderam,falharam:c.falharam,descadastros:saidas.get(c.id)??0},
+    exclusoes:somarExclusoes(exclusoesGuardadas(c.exclusoes),fora.get(c.id)??[]),falhas:falhas.get(c.id)??[],versao:Number(c.versao),naFila:c.na_fila,motivoPausa:c.motivo_pausa??null}));
    const modelos=(await tx.query<{id:string;nome:string;categoria:string|null;componentes:unknown}>(`SELECT id,nome,categoria,componentes FROM atendimento_operacao.modelo WHERE estado='APPROVED' AND upper(categoria)='MARKETING' ORDER BY nome,id LIMIT $1`,[LIMITE_MODELOS])).rows
     .map(modeloDisparo).filter((m):m is ModeloDisparo=>!!m);
    const total=Number((await tx.query<{n:string}>('SELECT count(*) n FROM atendimento_operacao.disparo_descadastro')).rows[0].n);
    const registros=(await tx.query(`SELECT d.id,d.nome,d.telefone,d.como,d.detalhe,d.em,c.nome campanha FROM atendimento_operacao.disparo_descadastro d LEFT JOIN atendimento_operacao.disparo_campanha c ON c.id=d.campanha_id ORDER BY d.em DESC,d.id LIMIT $1`,[LIMITE_DESCADASTROS])).rows
     .map((d):DescadastroDisparo=>({id:d.id,nome:d.nome,telefone:formatarTelefoneDisparo(d.telefone),como:d.como as ComoSaiuDisparo,detalhe:d.detalhe,campanha:d.campanha??null,em:iso(d.em)!}));
-   const usadosHoje=Number((await tx.query<{n:string}>("SELECT count(*) n FROM atendimento_operacao.disparo_contato WHERE enviado_em>=date_trunc('day',now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'")).rows[0].n);
-   return {envio:false,numero:{nome:'Donatella',telefone:textoCurto(this.op.numero?.(),40),qualidade:'desconhecida',limiteDia:null,usadosHoje},campanhas,modelos,regras,versaoRegras:versao,descadastros:{total,registros}};
+   // Como a Meta conta: pessoas diferentes nas últimas 24 horas (o mesmo critério do laço de envio).
+   const usadosHoje=Number((await tx.query<{n:string}>("SELECT count(DISTINCT chave) n FROM atendimento_operacao.disparo_contato WHERE enfileirado_em>now()-interval '24 hours'")).rows[0].n);
+   const testes=(await tx.query<{modelo_id:string;telefone:string;em:Date;autor_nome:string}>(`SELECT t.modelo_id,t.telefone,t.em,t.autor_nome FROM atendimento_operacao.disparo_teste t JOIN atendimento_operacao.intencao x ON x.id=t.intencao_id
+    WHERE t.em>now()-make_interval(hours=>$1) AND x.estado NOT IN ('recusado','cancelado') ORDER BY t.em DESC LIMIT 20`,[HORAS_TESTE_DISPARO])).rows
+    .map((t):TesteDisparo=>({modeloId:t.modelo_id,telefone:formatarTelefoneDisparo(t.telefone),em:iso(t.em)!,autor:textoCurto(t.autor_nome,200)}));
+   const meta=this.op.envio?.numero();
+   return {envio:this.ligado(),numero:{nome:'Donatella',telefone:textoCurto(this.op.numero?.(),40),qualidade:meta?.qualidade??'desconhecida',limiteDia:meta?.limiteConhecido?meta.limiteDia:null,usadosHoje},campanhas,modelos,regras,versaoRegras:versao,descadastros:{total,registros},testes};
   });
  }
 
- /** Sem envio ainda não há registros; o filtro é conferido para a tela não mandar lixo. */
- feed(u:URL):FeedDisparos{
-  const periodo=u.searchParams.get('periodo')??'hoje',filtro=u.searchParams.get('filtro')??'todos',situacao=u.searchParams.get('situacao')??'',campanhaId=u.searchParams.get('campanhaId')??'',pagina=Number(u.searchParams.get('pagina')??0);
-  if(!['hoje','7d','30d'].includes(periodo)||!['todos','responderam','descadastros','pedidos'].includes(filtro)||situacao&&!['na_fila','enviado','entregue','lido','falhou'].includes(situacao)||campanhaId&&campanhaId.length>64||!Number.isSafeInteger(pagina)||pagina<0||pagina>1000||(u.searchParams.get('busca')??'').length>120)throw Error('DISPARO_FEED_INVALIDO');
-  return {numeros:VAZIO,registros:[],mais:false,pagina};
+ /** Contatos que já foram para a fila, com o que aconteceu depois: entrega, resposta e saída. */
+ async feed(i:IdentidadeOperacao,u:URL):Promise<FeedDisparos>{
+  const periodo=u.searchParams.get('periodo')??'hoje',filtro=u.searchParams.get('filtro')??'todos',situacao=u.searchParams.get('situacao')??'',campanhaId=u.searchParams.get('campanhaId')??'',pagina=Number(u.searchParams.get('pagina')??0),busca=(u.searchParams.get('busca')??'').trim();
+  if(!['hoje','7d','30d'].includes(periodo)||!['todos','responderam','descadastros','pedidos'].includes(filtro)||situacao&&!['na_fila','enviado','entregue','lido','falhou'].includes(situacao)||campanhaId&&!/^[a-f0-9-]{36}$/i.test(campanhaId)||!Number.isSafeInteger(pagina)||pagina<0||pagina>1000||busca.length>120)throw Error('DISPARO_FEED_INVALIDO');
+  return this.op.repo.transacao(async tx=>{
+   await this.op.repo.exigir(tx,i,'configuracao.visualizar');
+   const base=`d.enfileirado_em>=${inicioPeriodo(periodo)} AND ($1::text='' OR d.campanha_id::text=$1)`;
+   const n=(await tx.query(`SELECT count(*)::int publico,count(*) FILTER (WHERE s.sit IN ('enviado','entregue','lido'))::int enviados,count(*) FILTER (WHERE s.sit IN ('entregue','lido'))::int entregues,
+    count(*) FILTER (WHERE s.sit='lido')::int lidos,count(*) FILTER (WHERE s.sit='falhou')::int falharam,count(*) FILTER (WHERE ${RESPONDEU_SQL})::int responderam,
+    count(*) FILTER (WHERE EXISTS(SELECT 1 FROM atendimento_operacao.disparo_descadastro x WHERE x.chave=d.chave AND x.campanha_id=d.campanha_id))::int descadastros
+    FROM ${JUNCAO_ENVIO} WHERE ${base}`,[campanhaId])).rows[0];
+   const digitos=busca.replace(/\D/g,'');
+   const r=(await tx.query(`SELECT d.campanha_id,c.nome campanha,d.chave,d.nome,d.telefone,d.conversa_id,s.sit,${FALHA_SQL} falha,coalesce(m.lida_em,m.entregue_em,m.enviada_em,d.enfileirado_em) em,
+     r.conteudo resposta,q.autor respondido,ch.equipe,ds.como descadastro
+    FROM ${JUNCAO_ENVIO} JOIN atendimento_operacao.disparo_campanha c ON c.id=d.campanha_id
+    LEFT JOIN LATERAL (SELECT r.conteudo,r.criada_em FROM atendimento_operacao.mensagem r WHERE r.conversa_id=d.conversa_id AND r.autor='cliente' AND r.criada_em>d.enfileirado_em AND r.criada_em<d.enfileirado_em+interval '7 days' ORDER BY r.criada_em LIMIT 1) r ON true
+    LEFT JOIN LATERAL (SELECT q.autor FROM atendimento_operacao.mensagem q WHERE q.conversa_id=d.conversa_id AND q.criada_em>r.criada_em AND q.autor IN ('ia','humano') ORDER BY q.criada_em LIMIT 1) q ON r.criada_em IS NOT NULL
+    LEFT JOIN LATERAL (SELECT h.equipe FROM atendimento_operacao.chamado_humano h WHERE h.conversa_id=d.conversa_id AND h.aberto_em>d.enfileirado_em ORDER BY h.aberto_em LIMIT 1) ch ON d.conversa_id IS NOT NULL
+    LEFT JOIN atendimento_operacao.disparo_descadastro ds ON ds.chave=d.chave AND ds.campanha_id=d.campanha_id
+    WHERE ${base} AND ($2::text='' OR s.sit=$2) AND ($3::text<>'responderam' OR r.conteudo IS NOT NULL) AND ($3::text<>'descadastros' OR ds.como IS NOT NULL) AND $3::text<>'pedidos'
+     AND ($4::text='' OR d.nome ILIKE '%'||$4||'%' OR ($5::text<>'' AND d.telefone LIKE '%'||$5||'%'))
+    ORDER BY d.enfileirado_em DESC,d.chave LIMIT $6 OFFSET $7`,[campanhaId,situacao,filtro,busca.replace(/[\\%_]/g,''),digitos,POR_PAGINA_FEED+1,pagina*POR_PAGINA_FEED])).rows;
+   const registros=r.slice(0,POR_PAGINA_FEED).map((e):EnvioDisparo=>{
+    const equipe=e.equipe==='suporte'?'suporte':e.equipe==='comercial'?'comercial':null;
+    return {id:`${e.campanha_id}:${e.chave}`,campanhaId:e.campanha_id,campanha:e.campanha,nome:e.nome||'Sem nome',telefone:formatarTelefoneDisparo(e.telefone),situacao:situacaoEnvio(e.sit),em:iso(e.em)!,
+     resposta:typeof e.resposta==='string'?e.resposta.slice(0,1600):null,respondidoPor:e.respondido==='ia'?equipe??'donatella':e.respondido==='humano'?equipe??'comercial':null,reacao:false,chamado:!!e.equipe,
+     descadastro:(e.descadastro as ComoSaiuDisparo|null)??null,pedido:null,falha:e.falha?String(e.falha).slice(0,80):null,conversaId:e.conversa_id??null};
+   });
+   return {numeros:{...VAZIO,publico:n.publico,enviados:n.enviados,entregues:n.entregues,lidos:n.lidos,responderam:n.responderam,descadastros:n.descadastros,falharam:n.falharam},registros,mais:r.length>POR_PAGINA_FEED,pagina};
+  });
  }
 
  async conferir(i:IdentidadeOperacao,entrada:unknown):Promise<ConferenciaListaDisparo>{
@@ -137,7 +201,25 @@ export class ServicoDisparosOperacao{
   });
  }
 
- /** Guarda a campanha como rascunho, com quem recebe na ordem da lista. Enviar é recusado. */
+ /** Começo pedido: agora (inicio null ou já passado) ou na hora marcada, até 30 dias à frente. */
+ private inicioEnvio(v:unknown):Date|null{
+  if(v===null)return null;
+  const d=typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v))?new Date(v):null;
+  if(!d||d.getTime()>Date.now()+30*86400000)throw Error('DISPARO_INICIO_INVALIDO');
+  return d.getTime()>Date.now()?d:null;
+ }
+ /** Liga a campanha na transação que a salvou ou que a tirou do rascunho. */
+ private async ligarTx(tx:PoolClient,i:IdentidadeOperacao,c:{id:string;modelo_id:string;quem_responde:string},confirmacao:number,inicio:Date|null){
+  if(!this.op.envio)throw Error('DISPARO_ENVIO_DESLIGADO');
+  const qualidade=await this.op.envio.conferirInicioTx(tx,c,confirmacao);
+  const situacao:SituacaoCampanhaDisparo=inicio?'agendada':'enviando';
+  const v=(await tx.query<{versao:string}>(`UPDATE atendimento_operacao.disparo_campanha SET situacao=$2,inicio=$3,iniciada_por=$4,iniciada_por_nome=$5,qualidade_inicio=$6,
+   iniciada_em=CASE WHEN $2='enviando' THEN now() END,motivo_pausa=null,versao=versao+1,atualizada_em=now() WHERE id=$1 RETURNING versao`,[c.id,situacao,inicio,i.id,(i.nome||i.id).slice(0,200),qualidade])).rows[0];
+  await this.op.repo.auditar(tx,i,c.id,'disparos_campanha_enviar',Number(v.versao));
+  return {id:c.id,versao:Number(v.versao),situacao};
+ }
+
+ /** Guarda a campanha, com quem recebe na ordem da lista. Com enviar, já sai da fila ou fica agendada. */
  async salvarCampanha(i:IdentidadeOperacao,entrada:unknown){
   const p=campos(entrada,['id','nome','lista','modeloId','variavel','quemResponde','inicio','ritmo','enviar','confirmacao','idempotencia']);
   validarIdOperacao(p.id);validarIdOperacao(p.idempotencia);
@@ -148,7 +230,8 @@ export class ServicoDisparosOperacao{
   const inicio=p.inicio===null?null:typeof p.inicio==='string'&&p.inicio.length<=40&&Number.isFinite(Date.parse(p.inicio))?new Date(p.inicio):null;
   if(p.inicio!==null&&!inicio)throw Error('DISPARO_INICIO_INVALIDO');
   const lista=validarListaDisparo(p.lista);
-  if(p.enviar)throw Error('DISPARO_ENVIO_DESLIGADO');
+  if(p.enviar&&!this.ligado())throw Error('DISPARO_ENVIO_DESLIGADO');
+  const inicioEnvio=p.enviar?this.inicioEnvio(p.inicio):null;
   const {id,nome,modeloId,variavel,quemResponde,ritmo,idempotencia}=p as {id:string;nome:string;modeloId:string;variavel:string;quemResponde:string;ritmo:number;idempotencia:string};
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'configurar');
@@ -163,24 +246,47 @@ export class ServicoDisparosOperacao{
     await tx.query('INSERT INTO atendimento_operacao.disparo_contato(campanha_id,chave,posicao,telefone,nome) SELECT $1,x.k,x.p,x.t,x.n FROM unnest($2::text[],$3::int[],$4::text[],$5::text[]) x(k,p,t,n)',
      [id,recebem.map(c=>chaveTelefoneDisparo(c.telefone)),recebem.map((_,k)=>k),recebem.map(c=>c.telefone),recebem.map(c=>c.nome)]);
     await this.op.repo.auditar(tx,i,id,'disparos_campanha_criar',1);
+    if(p.enviar)return this.ligarTx(tx,i,{id,modelo_id:modelo.id,quem_responde:quemResponde},p.confirmacao as number,inicioEnvio);
     return {id,versao:1,situacao:'rascunho' as SituacaoCampanhaDisparo};
    },()=>this.op.repo.exigir(tx,i,'configurar'));
   });
  }
 
- /** Cancelar vale para rascunho e campanha parada. Retomar enviaria: fica recusado. */
+ /** Envia (ou agenda) um rascunho já salvo, com a lista conferida na hora de salvar. */
+ async enviarRascunho(i:IdentidadeOperacao,entrada:unknown){
+  const p=campos(entrada,['id','versao','inicio','confirmacao','idempotencia']);validarIdOperacao(p.id);validarIdOperacao(p.idempotencia);validarVersaoOperacao(p.versao);
+  if(!Number.isSafeInteger(p.confirmacao))throw Error('DISPARO_ENTRADA_INVALIDA');
+  if(!this.ligado())throw Error('DISPARO_ENVIO_DESLIGADO');
+  const inicio=this.inicioEnvio(p.inicio);
+  return this.op.repo.transacao(async tx=>{
+   await this.op.repo.exigir(tx,i,'configurar');
+   return this.op.repo.comando(tx,i,p.idempotencia as string,p,async()=>{
+    const c=(await tx.query<{situacao:SituacaoCampanhaDisparo;versao:string;modelo_id:string;quem_responde:string}>('SELECT situacao,versao,modelo_id,quem_responde FROM atendimento_operacao.disparo_campanha WHERE id=$1 FOR UPDATE',[p.id])).rows[0];
+    if(!c)throw Error('DISPARO_CAMPANHA_AUSENTE');if(Number(c.versao)!==p.versao)throw Error('DISPARO_CAMPANHA_CONFLITO');
+    if(c.situacao!=='rascunho')throw Error('DISPARO_ACAO_INVALIDA');
+    return this.ligarTx(tx,i,{id:p.id as string,modelo_id:c.modelo_id,quem_responde:c.quem_responde},p.confirmacao as number,inicio);
+   },()=>this.op.repo.exigir(tx,i,'configurar'));
+  });
+ }
+
+ /** Pausar só durante o envio; retomar exige o envio ligado. Cancelar vale até concluir.
+ * Quem estava na fila do Chat e ainda não saiu volta para a fila da campanha. */
  async agir(i:IdentidadeOperacao,entrada:unknown){
   const p=campos(entrada,['id','acao','versao','idempotencia']);validarIdOperacao(p.id);validarIdOperacao(p.idempotencia);validarVersaoOperacao(p.versao);
   if(!['pausar','retomar','cancelar'].includes(p.acao as string))throw Error('DISPARO_ACAO_INVALIDA');
-  if(p.acao==='retomar')throw Error('DISPARO_ENVIO_DESLIGADO');
+  if(p.acao==='retomar'&&!this.ligado())throw Error('DISPARO_ENVIO_DESLIGADO');
   const {id,acao,versao,idempotencia}=p as {id:string;acao:AcaoCampanhaDisparo;versao:number;idempotencia:string};
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'configurar');
    return this.op.repo.comando(tx,i,idempotencia,p,async()=>{
     const c=(await tx.query<{situacao:SituacaoCampanhaDisparo;versao:string}>('SELECT situacao,versao FROM atendimento_operacao.disparo_campanha WHERE id=$1 FOR UPDATE',[id])).rows[0];
     if(!c)throw Error('DISPARO_CAMPANHA_AUSENTE');if(Number(c.versao)!==versao)throw Error('DISPARO_CAMPANHA_CONFLITO');
-    const proxima:SituacaoCampanhaDisparo=acao==='pausar'&&c.situacao==='enviando'?'pausada':acao==='cancelar'&&['rascunho','agendada','enviando','pausada'].includes(c.situacao)?'cancelada':(()=>{throw Error('DISPARO_ACAO_INVALIDA');})();
-    const nova=Number((await tx.query<{versao:string}>('UPDATE atendimento_operacao.disparo_campanha SET situacao=$2,versao=versao+1,atualizada_em=now() WHERE id=$1 RETURNING versao',[id,proxima])).rows[0].versao);
+    const proxima:SituacaoCampanhaDisparo=acao==='pausar'&&c.situacao==='enviando'?'pausada':acao==='retomar'&&c.situacao==='pausada'?'enviando':acao==='cancelar'&&['rascunho','agendada','enviando','pausada'].includes(c.situacao)?'cancelada':(()=>{throw Error('DISPARO_ACAO_INVALIDA');})();
+    if(acao!=='retomar')await this.op.envio?.devolverPendentesTx(tx,id);
+    else await this.op.envio?.recolocarCanceladosTx(tx,id);
+    // Retomar zera as contas das pausas automáticas e toma a qualidade de agora como referência.
+    const nova=Number((await tx.query<{versao:string}>(`UPDATE atendimento_operacao.disparo_campanha SET situacao=$2,motivo_pausa=null,versao=versao+1,atualizada_em=now(),
+     retomada_em=CASE WHEN $3 THEN now() ELSE retomada_em END,qualidade_inicio=CASE WHEN $3 THEN $4 ELSE qualidade_inicio END WHERE id=$1 RETURNING versao`,[id,proxima,acao==='retomar',this.op.envio?.numero().qualidade??'desconhecida'])).rows[0].versao);
     await this.op.repo.auditar(tx,i,id,'disparos_campanha_'+acao,nova);
     return {id,versao:nova,situacao:proxima};
    },()=>this.op.repo.exigir(tx,i,'configurar'));
@@ -205,10 +311,14 @@ export class ServicoDisparosOperacao{
   });
  }
 
- async testar(i:IdentidadeOperacao,entrada:unknown):Promise<never>{
-  campos(entrada,['modeloId','variavel','idempotencia']);
-  await this.op.repo.transacao(tx=>this.op.repo.exigir(tx,i,'configurar'));
-  throw Error('DISPARO_TESTE_DESLIGADO');
+ /** Teste para um número da equipe cadastrado nas Regras (ou do plantão). */
+ async testar(i:IdentidadeOperacao,entrada:unknown){
+  const p=campos(entrada,['modeloId','variavel','telefone','idempotencia']);validarIdOperacao(p.idempotencia);
+  if(typeof p.modeloId!=='string'||!p.modeloId||p.modeloId.length>180)throw Error('DISPARO_MODELO_INVALIDO');
+  if(p.variavel!=='primeiro_nome'&&p.variavel!=='texto_fixo')throw Error('DISPARO_ENTRADA_INVALIDA');
+  if(!telefoneValidoDisparo(p.telefone))throw Error('DISPARO_TESTE_NUMERO_INVALIDO');
+  if(!this.op.envio||!this.ligado()){await this.op.repo.transacao(tx=>this.op.repo.exigir(tx,i,'configurar'));throw Error('DISPARO_TESTE_DESLIGADO');}
+  return this.op.envio.testar(i,p as PedidoTesteDisparo);
  }
 }
 
@@ -221,13 +331,14 @@ export function criarExtensaoDisparos(s:ServicoDisparosOperacao){
   const u=new URL(req.url??'/','https://atendimento.grazinghub.com.br'),path=u.pathname.slice(prefixo.length),metodo=req.method??'GET';
   if(!path.startsWith('/disparos'))return false;
   if(path==='/disparos'&&['GET','HEAD'].includes(metodo)){enviar(res,await s.painel(i),metodo==='HEAD');return true;}
-  if(path==='/disparos/feed'&&['GET','HEAD'].includes(metodo)){await s.op.repo.transacao(tx=>s.op.repo.exigir(tx,i,'configuracao.visualizar'));enviar(res,s.feed(u),metodo==='HEAD');return true;}
+  if(path==='/disparos/feed'&&['GET','HEAD'].includes(metodo)){enviar(res,await s.feed(i,u),metodo==='HEAD');return true;}
   if(metodo!=='POST')return false;
   if(path==='/disparos/lista'){enviar(res,await s.conferir(i,p));return true;}
   if(path==='/disparos/campanhas'){enviar(res,await s.salvarCampanha(i,p));return true;}
   if(path==='/disparos/campanha/acao'){enviar(res,await s.agir(i,p));return true;}
+  if(path==='/disparos/campanha/enviar'){enviar(res,await s.enviarRascunho(i,p));return true;}
   if(path==='/disparos/regras'){enviar(res,await s.salvarRegras(i,p));return true;}
-  if(path==='/disparos/teste'){await s.testar(i,p);return true;}
+  if(path==='/disparos/teste'){enviar(res,await s.testar(i,p));return true;}
   return false;
  };
 }

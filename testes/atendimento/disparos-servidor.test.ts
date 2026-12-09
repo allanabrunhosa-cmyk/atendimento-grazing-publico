@@ -2,7 +2,7 @@ import {describe,expect,it,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {ROTAS_LISTA_DISPARO,ServicoDisparosOperacao,criarExtensaoDisparos,modeloDisparo} from '../../src/lib/atendimento/operacao-disparos-servidor';
-import {escritaChatPermitida,escritaPainelDonatellaPermitida} from '../../src/lib/atendimento/operacao-chat-minimo';
+import {escritaChatPermitida} from '../../src/lib/atendimento/operacao-chat-minimo';
 import {statusErroOperacao} from '../../src/lib/atendimento/operacao-status-erro';
 import type {IdentidadeOperacao} from '../../src/lib/atendimento/operacao-tipos';
 
@@ -24,10 +24,8 @@ describe('templates na central',()=>{
 });
 
 describe('portas do servidor',()=>{
- it('o modo do chat humano libera conferir, salvar rascunho, cancelar e regras; o teste continua fechado',()=>{
-  for(const rota of ['/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/regras'])expect(escritaChatPermitida(rota,{})).toBe(true);
-  expect(escritaChatPermitida('/disparos/teste',{})).toBe(false);
-  expect(escritaPainelDonatellaPermitida('/disparos/teste',{})).toBe(false);
+ it('o modo do chat humano libera as rotas da central; quem segura o envio é disparos.envio no servidor',()=>{
+  for(const rota of ['/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/campanha/enviar','/disparos/regras','/disparos/teste'])expect(escritaChatPermitida(rota,{})).toBe(true);
  });
  it('só as rotas com a lista aceitam corpo grande',()=>{
   expect([...ROTAS_LISTA_DISPARO].sort()).toEqual(['/disparos/campanhas','/disparos/lista']);
@@ -38,7 +36,9 @@ describe('portas do servidor',()=>{
   expect(statusErroOperacao('DISPARO_REGRAS_CONFLITO')).toBe(409);
   expect(statusErroOperacao('DISPARO_CAMPANHA_CONFLITO')).toBe(409);
   expect(statusErroOperacao('DISPARO_CAMPANHA_AUSENTE')).toBe(404);
-  for(const c of ['DISPARO_LISTA_INVALIDA','DISPARO_REGRAS_INVALIDAS','DISPARO_MODELO_INVALIDO','DISPARO_NOME_INVALIDO','DISPARO_RITMO_INVALIDO','DISPARO_INICIO_INVALIDO','DISPARO_ENTRADA_INVALIDA','DISPARO_ACAO_INVALIDA','DISPARO_FEED_INVALIDO','DISPARO_SEM_CONTATOS_INVALIDO'])expect(statusErroOperacao(c)).toBe(400);
+  for(const c of ['DISPARO_LISTA_INVALIDA','DISPARO_REGRAS_INVALIDAS','DISPARO_MODELO_INVALIDO','DISPARO_NOME_INVALIDO','DISPARO_RITMO_INVALIDO','DISPARO_INICIO_INVALIDO','DISPARO_ENTRADA_INVALIDA','DISPARO_ACAO_INVALIDA','DISPARO_FEED_INVALIDO','DISPARO_SEM_CONTATOS_INVALIDO',
+   'DISPARO_TESTE_NUMERO_INVALIDO','DISPARO_TESTE_PENDENTE_INVALIDO','DISPARO_CONFIRMACAO_INVALIDA','DISPARO_ACIMA_LIMITE_INVALIDO'])expect(statusErroOperacao(c)).toBe(400);
+  for(const c of ['DISPARO_COMERCIAL_INDISPONIVEL','DISPARO_TESTE_INDISPONIVEL','DISPARO_TESTE_CONTATO_CONFLITO','DISPARO_IMAGEM_INDISPONIVEL','DISPARO_IMAGEM_GRANDE','DISPARO_IMAGEM_RECUSADA'])expect(statusErroOperacao(c)).toBe(409);
  });
 });
 
@@ -46,10 +46,12 @@ describe('rotas da central',()=>{
  const ana:IdentidadeOperacao={id:'fixture',nome:'Ana Fictícia',perfilId:'fixture',sessaoVersao:1,permissoes:[],tipo:'usuario'};
  function montar(){
   const exigidas:string[]=[];
-  const repo={transacao:async(f:(tx:unknown)=>Promise<unknown>)=>f({}),exigir:async(_tx:unknown,_i:unknown,a:string)=>{exigidas.push(a);}};
+  // O feed conta os envios no banco: sem nenhum, a contagem vem zerada e a página vazia.
+  const tx={query:async(sql:string)=>({rows:sql.includes('count(*)::int publico')?[{publico:0,enviados:0,entregues:0,lidos:0,falharam:0,responderam:0,descadastros:0}]:[],rowCount:0})};
+  const repo={transacao:async(f:(tx:unknown)=>Promise<unknown>)=>f(tx),exigir:async(_tx:unknown,_i:unknown,a:string)=>{exigidas.push(a);}};
   const s=new ServicoDisparosOperacao({repo:repo as never});
   const chamadas:string[]=[];
-  for(const m of ['painel','conferir','salvarCampanha','agir','salvarRegras'] as const)vi.spyOn(s,m).mockImplementation(async()=>{chamadas.push(m);return {ok:m} as never;});
+  for(const m of ['painel','conferir','salvarCampanha','agir','enviarRascunho','salvarRegras'] as const)vi.spyOn(s,m).mockImplementation(async()=>{chamadas.push(m);return {ok:m} as never;});
   const ext=criarExtensaoDisparos(s);
   const pedir=async(metodo:string,caminho:string,p?:Record<string,unknown>)=>{
    let status=0,texto='';
@@ -65,13 +67,14 @@ describe('rotas da central',()=>{
   expect((await pedir('POST','/disparos/lista',{lista:{}})).corpo).toEqual({ok:'conferir'});
   expect((await pedir('POST','/disparos/campanhas',{})).corpo).toEqual({ok:'salvarCampanha'});
   expect((await pedir('POST','/disparos/campanha/acao',{})).corpo).toEqual({ok:'agir'});
+  expect((await pedir('POST','/disparos/campanha/enviar',{})).corpo).toEqual({ok:'enviarRascunho'});
   expect((await pedir('POST','/disparos/regras',{})).corpo).toEqual({ok:'salvarRegras'});
-  expect(chamadas).toEqual(['painel','conferir','salvarCampanha','agir','salvarRegras']);
+  expect(chamadas).toEqual(['painel','conferir','salvarCampanha','agir','enviarRascunho','salvarRegras']);
   expect((await pedir('GET','/pipeline/quadro')).tratou).toBe(false);
   expect((await pedir('DELETE','/disparos/regras')).tratou).toBe(false);
   expect((await pedir('GET','/disparos/lista')).tratou).toBe(false);
  });
- it('o feed exige ver as configurações e, sem envio, vem vazio',async()=>{
+ it('o feed exige ver as configurações e, sem envios no período, vem vazio',async()=>{
   const {pedir,exigidas}=montar();
   expect((await pedir('GET','/disparos/feed?periodo=7d&filtro=todos&pagina=0')).corpo).toEqual({numeros:{publico:0,enviados:0,entregues:0,lidos:0,responderam:0,descadastros:0,falharam:0,pedidos:0,receita:'0.00'},registros:[],mais:false,pagina:0});
   expect(exigidas).toEqual(['configuracao.visualizar']);
@@ -79,13 +82,17 @@ describe('rotas da central',()=>{
  });
  it('o teste de envio é recusado depois de conferir a permissão',async()=>{
   const {pedir,exigidas}=montar();
-  await expect(pedir('POST','/disparos/teste',{modeloId:'m1',variavel:'primeiro_nome',idempotencia:'x'})).rejects.toThrow('DISPARO_TESTE_DESLIGADO');
+  await expect(pedir('POST','/disparos/teste',{modeloId:'m1',variavel:'primeiro_nome',telefone:'5511900001234',idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_TESTE_DESLIGADO');
   expect(exigidas).toEqual(['configurar']);
+  await expect(pedir('POST','/disparos/teste',{modeloId:'m1',variavel:'primeiro_nome',telefone:'123',idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_TESTE_NUMERO_INVALIDO');
  });
  it('recusa disparo e retomada antes de abrir transação',async()=>{
   const s=new ServicoDisparosOperacao({repo:{transacao:()=>{throw Error('NAO_DEVIA_ABRIR');}} as never});
   const lista={nome:'x.csv',contatos:[{telefone:'5511987654321',nome:''}],invalidos:0,repetidos:0};
   await expect(s.salvarCampanha(ana,{id:crypto.randomUUID(),nome:'X',lista,modeloId:'m1',variavel:'primeiro_nome',quemResponde:'donatella',inicio:null,ritmo:30,enviar:true,confirmacao:1,idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_ENVIO_DESLIGADO');
   await expect(s.agir(ana,{id:crypto.randomUUID(),acao:'retomar',versao:1,idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_ENVIO_DESLIGADO');
+  await expect(s.enviarRascunho(ana,{id:crypto.randomUUID(),versao:1,inicio:null,confirmacao:1,idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_ENVIO_DESLIGADO');
+  const desligado={ligado:()=>false} as never;
+  await expect(new ServicoDisparosOperacao({repo:{transacao:()=>{throw Error('NAO_DEVIA_ABRIR');}} as never,envio:desligado}).enviarRascunho(ana,{id:crypto.randomUUID(),versao:1,inicio:null,confirmacao:1,idempotencia:crypto.randomUUID()})).rejects.toThrow('DISPARO_ENVIO_DESLIGADO');
  });
 });

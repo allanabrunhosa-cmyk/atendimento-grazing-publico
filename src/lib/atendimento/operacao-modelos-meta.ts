@@ -27,7 +27,7 @@ export function lerBibliotecaMeta(p:unknown):{modelos:ModeloMeta[];completa:bool
  }
  modelos.sort((a,b)=>a.id.localeCompare(b.id));return {modelos,completa,hash:hash({modelos,completa})};
 }
-function banco(m:ModeloMeta):ModeloBanco{return {id:m.id,nome:m.nome,idioma:m.idioma,estado:m.estado==='APPROVED'&&(m.formatoParametros!=='POSITIONAL'||!modeloTextoSuportadoOperacao(m.componentes))?'FORMATO_INDISPONIVEL':m.estado,componentes:m.componentes};}
+function banco(m:ModeloMeta):ModeloBanco{return {id:m.id,nome:m.nome,idioma:m.idioma,estado:m.estado==='APPROVED'&&(m.formatoParametros!=='POSITIONAL'||!modeloTextoSuportadoOperacao(m.componentes,{imagem:true}))?'FORMATO_INDISPONIVEL':m.estado,componentes:m.componentes};}
 /** Somente o JSON oficial já obtido pelo canal privado é consumido. Sem GET,
  * envios, ativação ou tokens. Conteúdo alterado manualmente nunca é substituído. */
 export async function importarBibliotecaMeta(pool:Pool,p:unknown){

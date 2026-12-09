@@ -2,7 +2,8 @@
  * Central de Disparos: mensagens de marketing para a base, pela API oficial da Meta,
  * no mesmo número da Donatella. Este arquivo é o contrato entre o painel e o servidor.
  * O público vem de uma lista que a equipe monta e sobe (.csv ou números colados).
- * O servidor confere a lista, guarda rascunhos e regras; o envio ainda não está ligado.
+ * O servidor confere a lista, guarda rascunhos e regras e envia pela fila do Chat,
+ * no ritmo e no horário das Regras, quando o envio está ligado na configuração.
  */
 
 export type QualidadeNumeroDisparo = 'alta' | 'media' | 'baixa' | 'desconhecida';
@@ -36,17 +37,48 @@ export const FALHAS_DISPARO: Record<string, string> = {
   '131026': 'Este número não tem WhatsApp ou não aceita a mensagem.',
   '131047': 'Fora da janela de 24 horas sem template.',
   '131050': 'A pessoa pediu à Meta para não receber marketing desta empresa.',
+  '131048': 'A Meta limitou o número por denúncias de spam.',
+  '131056': 'Mensagens demais para a mesma pessoa em pouco tempo.',
+  '130472': 'A pessoa está num teste da Meta que segura marketing.',
+  '131053': 'A Meta não conseguiu carregar a imagem do template.',
+  CONTATO_CONFLITO: 'O telefone está em mais de um contato do Chat. Não foi enviado.',
+  CANCELADO: 'Cancelada antes de sair.',
 };
-export const falhaDisparo = (codigo: string) => FALHAS_DISPARO[codigo] ?? `A Meta recusou a mensagem (código ${codigo}).`;
+export const falhaDisparo = (codigo: string) => FALHAS_DISPARO[codigo] ?? (/^\d+$/.test(codigo) ? `A Meta recusou a mensagem (código ${codigo}).` : `Não saiu (${codigo}).`);
+/** Códigos da Meta que não dizem nada sobre a campanha: são limite ou escolha da pessoa.
+ * Não contam para a pausa por falhas. */
+export const FALHAS_PESSOA_DISPARO = ['131049', '131050', '131026', '131056', '130472'];
+/** Por que a campanha parou sozinha. */
+export const MOTIVOS_PAUSA_DISPARO: Record<string, string> = {
+  QUALIDADE_CAIU: 'A qualidade do número caiu na Meta. Confira antes de retomar.',
+  FALHAS_ACIMA: 'Muitas mensagens falharam, acima do limite das Regras.',
+  DESCADASTROS_ACIMA: 'Muita gente pediu para sair, acima do limite das Regras.',
+  ENVIO_DESLIGADO: 'O envio foi desligado no servidor.',
+  FILA_RECUSOU: 'O Chat recusou colocar o próximo contato na fila. Confira o registro do servidor antes de retomar.',
+};
+export const motivoPausaDisparo = (codigo: string) => MOTIVOS_PAUSA_DISPARO[codigo] ?? (/^META_\d+$/.test(codigo) ? `A Meta recusou com o código ${codigo.slice(5)}, que afeta a campanha toda. Confira antes de retomar.` : `Parou sozinha (${codigo}).`);
+/** Valor do {{1}} quando a campanha usa texto fixo, ou quando o contato não tem nome. */
+export const TEXTO_FIXO_DISPARO = 'tudo bem';
+export const valorVariavelDisparo = (variavel: 'primeiro_nome' | 'texto_fixo', nome: string) => (variavel === 'primeiro_nome' && nome.trim() ? nome.trim() : TEXTO_FIXO_DISPARO);
+/** Resposta a quem pediu para sair, quando as Regras pedem confirmação. */
+export const TEXTO_CONFIRMACAO_SAIDA_DISPARO = 'Pronto, você não vai mais receber nossas promoções por aqui. Se precisar de algo, é só chamar.';
+/** Mensagem inteira igual a uma palavra de saída das Regras, sem acento, pontuação ou maiúsculas. */
+export function pedidoSaidaDisparo(texto: string, palavras: string[]) {
+  const limpar = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const t = limpar(texto);
+  return !!t && t.length <= 60 && palavras.some(p => limpar(p) === t);
+}
 
 export type NumeroDisparo = { nome: string; telefone: string; qualidade: QualidadeNumeroDisparo; limiteDia: number | null; usadosHoje: number };
 /** Receita em texto decimal ("3870.00"), como o valor dos cards do Pipeline. */
 export type NumerosDisparo = { publico: number; enviados: number; entregues: number; lidos: number; responderam: number; descadastros: number; falharam: number; pedidos: number; receita: string };
 export type QuantidadeMotivoDisparo = { motivo: MotivoExclusaoDisparo; quantidade: number };
 export type CampanhaDisparo = {
-  id: string; nome: string; situacao: SituacaoCampanhaDisparo; modeloNome: string | null; lista: string | null; inicio: string | null; criadaPor: string;
+  id: string; nome: string; situacao: SituacaoCampanhaDisparo; modeloId: string | null; modeloNome: string | null; variavel: 'primeiro_nome' | 'texto_fixo'; lista: string | null; inicio: string | null; criadaPor: string;
   ritmo: number; quemResponde: QuemRespondeDisparo; numeros: NumerosDisparo; exclusoes: QuantidadeMotivoDisparo[];
   falhas: { codigo: string; quantidade: number }[]; versao: number;
+  /** Contatos que ainda não saíram e o motivo de a campanha ter parado sozinha. */
+  naFila: number; motivoPausa: string | null;
 };
 export type BotaoModeloDisparo = { tipo: 'url' | 'resposta' | 'parar'; texto: string };
 export type ModeloDisparo = { id: string; nome: string; categoria: string; imagem: boolean; corpo: string; botoes: BotaoModeloDisparo[]; variaveis: number };
@@ -65,11 +97,23 @@ export type RegrasDisparo = {
   /** Telefones da equipe e de teste, só dígitos com DDI. Os do plantão de chamados contam sozinhos. */
   numerosEquipe: string[];
 };
+/** Teste enviado a um número da equipe nas últimas horas. Enviar a campanha exige um do mesmo template. */
+export type TesteDisparo = { modeloId: string; telefone: string; em: string; autor: string };
 /** envio: false enquanto o servidor só guarda rascunhos (teste e disparo ficam desligados). */
 export type PainelDisparos = {
   envio: boolean; numero: NumeroDisparo; campanhas: CampanhaDisparo[]; modelos: ModeloDisparo[];
   regras: RegrasDisparo; versaoRegras: number; descadastros: { total: number; registros: DescadastroDisparo[] };
+  testes: TesteDisparo[];
 };
+/** Quanto tempo um teste vale para liberar o envio de campanhas com o mesmo template. */
+export const HORAS_TESTE_DISPARO = 24;
+/** Sem limite informado pela Meta, o envio usa o menor nível (250 por dia). E fica sempre
+ * 20% abaixo do limite, porque a conta da Meta inclui outras conversas do mesmo número. */
+export const LIMITE_PADRAO_DISPARO = 250, FOLGA_LIMITE_DISPARO = 0.8;
+export const capacidadeHojeDisparo = (limiteDia: number | null) => Math.floor((limiteDia ?? LIMITE_PADRAO_DISPARO) * FOLGA_LIMITE_DISPARO);
+export type PedidoTesteDisparo = { modeloId: string; variavel: 'primeiro_nome' | 'texto_fixo'; telefone: string; idempotencia: string };
+/** Envio de um rascunho já salvo: começa agora (inicio null) ou na hora marcada. */
+export type EnvioCampanhaDisparo = { id: string; versao: number; inicio: string | null; confirmacao: number; idempotencia: string };
 /** Contato da lista: telefone só com dígitos e com DDI (5511987654321) e o primeiro nome, ou vazio. */
 export type ContatoListaDisparo = { telefone: string; nome: string };
 /** Lista já lida no navegador: só os telefones válidos e sem repetição, mais o que ficou de fora na leitura. */
@@ -126,7 +170,8 @@ export function formatarTelefoneDisparo(t: string) {
 /** Primeiro nome para o {{1}}: "MARIA DA SILVA" vira "Maria". Vazio se parecer e-mail, número ou empresa. */
 export function primeiroNomeDisparo(v: string) {
   const p = v.trim().split(/\s+/)[0]?.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') ?? '';
-  if (!p || p.length > 30 || /[\d@]/.test(v) || /\b(ltda|eireli|me|s\/?a)\b/i.test(v)) return '';
+  // Fronteira por letra (com acento): "Eloísa" não é "S/A", "Maísa" não é "ME".
+  if (!p || p.length > 30 || /[\d@]/.test(v) || /(?<!\p{L})(ltda|eireli|me|s\/?a)(?!\p{L})/iu.test(v)) return '';
   return p.charAt(0).toLocaleUpperCase('pt-BR') + p.slice(1).toLocaleLowerCase('pt-BR');
 }
 

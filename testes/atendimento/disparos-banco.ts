@@ -24,7 +24,7 @@ const efeitos=async()=>um("SELECT (SELECT count(*) FROM atendimento_operacao.int
 /** Telefone fictício número n: 55 11 9 6000 00nn. */
 const tel=(n:number)=>'551196000'+String(n).padStart(4,'0'),sem9=(t:string)=>t.slice(0,4)+t.slice(5);
 async function contato(n:number,telefone=tel(n)){const id=randomUUID();await q('INSERT INTO atendimento_operacao.contato(id,nome,telefone) VALUES($1,$2,$3)',[id,'Contato fictício '+n,telefone]);return id;}
-async function conversa(contatoId:string,estado:string,ultima:string,ficticia=false){const id=randomUUID();await q(`INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,ultima_mensagem_em,ficticia) VALUES($1,$2,$3,now()-$4::interval,$5)`,[id,contatoId,estado,ultima,ficticia]);return id;}
+async function conversa(contatoId:string,estado:string,ultima:string,ficticia=false){const id=randomUUID();await q(`INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,ultima_mensagem_em,ultima_cliente_em,ficticia) VALUES($1,$2,$3,now()-$4::interval,now()-$4::interval,$5)`,[id,contatoId,estado,ultima,ficticia]);return id;}
 const etapa=async(chave:string)=>(await um('SELECT id FROM atendimento_operacao.etapa WHERE chave=$1',[chave])).id as string;
 async function negocio(chave:string,p:{telefone?:string|null;contatoId?:string|null;entrega?:string|null;pedido?:string|null}){await q(`INSERT INTO atendimento_operacao.negocio(id,titulo,etapa_id,contato_id,cliente,entrega_em,pedido_externo_id) VALUES($1,'Card fictício',$2,$3,$4::jsonb,(now() AT TIME ZONE 'America/Sao_Paulo')::date+$5::int,$6)`,
  [randomUUID(),await etapa(chave),p.contatoId??null,p.telefone===undefined?null:JSON.stringify({nome:'Cliente fictício',telefone:p.telefone,email:null,empresa:null,cnpj:null}),p.entrega===undefined||p.entrega===null?null:Number(p.entrega),p.pedido??null]);}
@@ -114,7 +114,7 @@ try{
  await recusar(()=>disparos.agir(ana,{id,acao:'cancelar',versao:2,idempotencia:randomUUID()}),'DISPARO_ACAO_INVALIDA');
 
  // Teste de envio e permissões.
- await recusar(()=>disparos.testar(ana,{modeloId:'m-mkt',variavel:'primeiro_nome',idempotencia:randomUUID()}),'DISPARO_TESTE_DESLIGADO');
+ await recusar(()=>disparos.testar(ana,{modeloId:'m-mkt',variavel:'primeiro_nome',telefone:tel(3),idempotencia:randomUUID()}),'DISPARO_TESTE_DESLIGADO');
  direitos.delete('configurar');
  await recusar(()=>disparos.conferir(ana,{lista}),'OPERACAO_ACESSO_NEGADO');
  await recusar(()=>disparos.salvarCampanha(ana,{...pedido,id:randomUUID(),idempotencia:randomUUID()}),'OPERACAO_ACESSO_NEGADO');

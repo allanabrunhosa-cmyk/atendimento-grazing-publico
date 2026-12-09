@@ -8,7 +8,7 @@ export type CanalConversaOperacao='whatsapp'|'instagram'|'facebook'|'nao_identif
 export type ContagensConversaOperacao={total:number;ia:number;humano:number;pausado:number;encerrada:number;pendentesResposta?:number;conversasPendentes?:number};
 export const canaisConversaOperacao:readonly CanalConversaOperacao[]=['whatsapp','instagram','facebook','nao_identificado'];
 export function validarCanalConversaOperacao(canal:unknown):asserts canal is CanalConversaOperacao|undefined{if(canal!==undefined&&!canaisConversaOperacao.includes(canal as CanalConversaOperacao))throw Error('OPERACAO_CANAL_INVALIDO');}
-export type PedidoEnvioOperacao={conversaId:string;versao:number;idempotencia:string;tipo:'text'|'image'|'audio'|'video'|'sticker'|'document'|'template';texto?:string;citadaId?:string;anexoId?:string;modeloId?:string;variaveis?:string[]};
+export type PedidoEnvioOperacao={conversaId:string;versao:number;idempotencia:string;tipo:'text'|'image'|'audio'|'video'|'sticker'|'document'|'template';texto?:string;citadaId?:string;anexoId?:string;modeloId?:string;variaveis?:string[];cabecalhoMidiaId?:string};
 export type PedidoNovaTentativaOperacao={conversaId:string;mensagemId:string;intencaoId:string;versao:number;idempotencia:string};
 export type PedidoCriarContatoOperacao={nome:string;telefone:string;ddi?:string;email?:string;descricao?:string;classificacao?:'cliente'|'lead';idempotencia:string};
 export type PedidoIniciarConversaContatoOperacao={contatoId:string;versaoContato:number;idempotencia:string};

@@ -1,17 +1,20 @@
 type Objeto=Record<string,unknown>;
-export type ComponenteEnvioModeloOperacao={type:'header'|'body'|'button';sub_type?:'quick_reply';index?:string;parameters:({type:'text';text:string}|{type:'payload';payload:string})[]};
-type Plano={variaveis:string[];cabecalho:string[];corpo:string[];botoes:{indice:number;payload:string}[]};
+export type ComponenteEnvioModeloOperacao={type:'header'|'body'|'button';sub_type?:'quick_reply';index?:string;parameters:({type:'text';text:string}|{type:'payload';payload:string}|{type:'image';image:{id:string}})[]};
+/** Imagem no cabeçalho só é aceita quando quem envia fornece a mídia (a Central de Disparos). */
+export type OpcoesModeloOperacao={imagem?:boolean};
+type Plano={variaveis:string[];cabecalho:string[];corpo:string[];botoes:{indice:number;payload:string}[];imagem:boolean};
 const objeto=(v:unknown):v is Objeto=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const texto=(v:unknown,max:number):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 function parametros(v:string,max:number):string[]|null{
  const n=[...new Set([...v.matchAll(/\{\{([1-9]\d*)\}\}/g)].map(x=>Number(x[1])))].sort((a,b)=>a-b);
  return n.length<=max&&n.every((x,k)=>x===k+1)&&!/\{\{|\}\}/.test(v.replace(/\{\{([1-9]\d*)\}\}/g,''))?n.map(String):null;
 }
-function analisar(componentes:unknown):Plano|null{
+function analisar(componentes:unknown,o:OpcoesModeloOperacao={}):Plano|null{
  if(!Array.isArray(componentes)||componentes.length>4||componentes.some(v=>!objeto(v)))return null;
  const tipos=componentes.map(v=>v.type);if(new Set(tipos).size!==tipos.length||tipos.filter(v=>v==='BODY').length!==1)return null;
- const plano:Plano={variaveis:[],cabecalho:[],corpo:[],botoes:[]};
+ const plano:Plano={variaveis:[],cabecalho:[],corpo:[],botoes:[],imagem:false};
  for(const c of componentes as Objeto[]){
+  if(c.type==='HEADER'&&c.format==='IMAGE'&&o.imagem===true&&c.text===undefined){plano.imagem=true;continue;}
   if(c.type==='BODY'||c.type==='HEADER'){
    if(c.type==='HEADER'&&c.format!=='TEXT'||!texto(c.text,c.type==='HEADER'?60:32768))return null;
    const vars=parametros(c.text,c.type==='HEADER'?1:20);if(vars===null)return null;
@@ -37,8 +40,10 @@ function analisar(componentes:unknown):Plano|null{
  plano.variaveis=[...plano.cabecalho.map(v=>'header:'+v),...plano.corpo];
  return plano.variaveis.length<=20?plano:null;
 }
-export function variaveisModeloOperacao(componentes:unknown):string[]{return analisar(componentes)?.variaveis??[];}
-export function modeloTextoSuportadoOperacao(componentes:unknown):boolean{return analisar(componentes)!==null;}
+export function variaveisModeloOperacao(componentes:unknown,o:OpcoesModeloOperacao={}):string[]{return analisar(componentes,o)?.variaveis??[];}
+export function modeloTextoSuportadoOperacao(componentes:unknown,o:OpcoesModeloOperacao={}):boolean{return analisar(componentes,o)!==null;}
+/** O template tem imagem no cabeçalho (só a Central de Disparos envia esse tipo). */
+export const modeloComImagemOperacao=(componentes:unknown)=>analisar(componentes,{imagem:true})?.imagem===true;
 /** Orçamento restante do campo, incluindo prefixos e variáveis repetidas. */
 export function limiteVariavelModeloOperacao(componentes:unknown,chave:string,valores:Record<string,string>={}):number{
  const header=chave.startsWith('header:'),limite=header?60:Array.isArray(componentes)&&componentes.length===1?32768:1024;
@@ -51,12 +56,14 @@ export function limiteVariavelModeloOperacao(componentes:unknown,chave:string,va
  });
  return repeticoes?Math.max(0,Math.floor((limite-restante.length)/repeticoes)):limite;
 }
-export function componentesModeloOperacao(componentes:unknown,valores:string[]):ComponenteEnvioModeloOperacao[]|null{
- const p=analisar(componentes);if(!p||!Array.isArray(valores)||valores.length!==p.variaveis.length||valores.some(v=>!texto(v,32768)))return null;
+/** midiaCabecalho: id da imagem já enviada à Meta, obrigatório se e só se o template tem imagem no cabeçalho. */
+export function componentesModeloOperacao(componentes:unknown,valores:string[],midiaCabecalho?:string):ComponenteEnvioModeloOperacao[]|null{
+ const p=analisar(componentes,{imagem:midiaCabecalho!==undefined});if(!p||p.imagem!==(midiaCabecalho!==undefined)||midiaCabecalho!==undefined&&!/^\d{5,100}$/.test(midiaCabecalho)||!Array.isArray(valores)||valores.length!==p.variaveis.length||valores.some(v=>!texto(v,32768)))return null;
  const partes=componentes as Objeto[],substituir=(c:Objeto)=>String(c.text).replace(/\{\{([1-9]\d*)\}\}/g,(_,n)=>valores[p.variaveis.indexOf(c.type==='HEADER'?'header:'+n:n)]??'');
  const limiteCorpo=partes.length===1?32768:1024;
  if(partes.some(c=>(c.type==='BODY'||c.type==='HEADER')&&substituir(c).length>(c.type==='HEADER'?60:limiteCorpo)))return null;
  const r:ComponenteEnvioModeloOperacao[]=[];
+ if(p.imagem&&midiaCabecalho)r.push({type:'header',parameters:[{type:'image',image:{id:midiaCabecalho}}]});
  if(p.cabecalho.length)r.push({type:'header',parameters:p.cabecalho.map((_,n)=>({type:'text',text:valores[n]}))});
  if(p.corpo.length)r.push({type:'body',parameters:p.corpo.map((_,n)=>({type:'text',text:valores[p.cabecalho.length+n]}))});
  for(const b of p.botoes)r.push({type:'button',sub_type:'quick_reply',index:String(b.indice),parameters:[{type:'payload',payload:b.payload}]});
@@ -78,6 +85,6 @@ export function previaTemplateOperacao(componentes:unknown,valores:Record<string
  }).join('\n\n');
 }
 export function textoTemplateEnviadoOperacao(m:{nome:string;componentes:unknown},valores:string[]):string {
- const vars=variaveisModeloOperacao(m.componentes);
+ const vars=variaveisModeloOperacao(m.componentes,{imagem:true});
  return previaTemplateOperacao(m.componentes,Object.fromEntries(vars.map((v,n)=>[v,valores[n]??''])))||'Template: '+m.nome;
 }
