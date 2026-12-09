@@ -1,4 +1,5 @@
 import type {SkillOperacao} from './operacao-api';
+import {ROTULOS_VETO} from '../../src/lib/atendimento/vetos-rotulos';
 import type {CandidatoConhecimento,CasoDuvida,CategoriaConhecimento,VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
 
 /** Nomes em português do que a tela mostra no lugar dos identificadores do
@@ -125,7 +126,7 @@ const MOTIVOS:Record<string,string>={
  FERRAMENTA_OU_LIMITE_INDISPONIVEL:'Consulta ou limite indisponível',
 };
 export function rotuloMotivo(codigo:string){
- const conhecido=MOTIVOS[codigo];if(conhecido)return conhecido;
+ const conhecido=MOTIVOS[codigo]??ROTULOS_VETO[codigo];if(conhecido)return conhecido;
  const t=codigo.replaceAll('_',' ').toLocaleLowerCase('pt-BR');
  return t.charAt(0).toLocaleUpperCase('pt-BR')+t.slice(1);
 }

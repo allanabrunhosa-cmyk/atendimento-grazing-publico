@@ -1,4 +1,5 @@
 import 'server-only';
+import {ROTULOS_VETO} from './vetos-rotulos';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {RepositorioOperacaoPg} from './operacao-repositorio-pg';
@@ -65,7 +66,7 @@ export function equipeDoChamado(p:{motivo:string;tema:TarefaIA['tema'];pedidoEmA
  return 'comercial';
 }
 const ROTULOS_MOTIVO:Record<string,string>={PEDIDO_CORPORATIVO:'Pedido corporativo',ORCAMENTO:'Orçamento',DIFICULDADE_NO_SITE:'Não consegue pedir pelo site',HUMANO_SOLICITADO:'Cliente pediu um atendente',REVISAO_HUMANA_OBRIGATORIA:'Precisa de revisão humana',FONTES_CONFLITANTES:'Informações em conflito',PROVEDOR_SOLICITOU_APOIO:'A Donatella pediu ajuda',MIDIA_SEM_EVIDENCIA_CONFIAVEL:'Mídia que ela não conseguiu ler',ALERGIA:'Alergia ou restrição alimentar',RECLAMACAO:'Reclamação'};
-export function rotuloMotivoChamado(motivo:string){return ROTULOS_MOTIVO[motivo]??(motivo.includes('INDISPONIVEL')?'Ferramenta fora do ar':'Dúvida sem resposta');}
+export function rotuloMotivoChamado(motivo:string){return ROTULOS_MOTIVO[motivo]??ROTULOS_VETO[motivo]??(motivo.includes('INDISPONIVEL')?'Ferramenta fora do ar':'Dúvida sem resposta');}
 /** Texto de uma linha para variável de template: a Meta recusa quebra de linha,
  * tabulação e mais de quatro espaços seguidos. */
 export function linhaVariavelChamado(s:string,limite:number){const t=s.replace(/\s+/g,' ').trim();return t.length>limite?t.slice(0,limite-1).trimEnd()+'…':t;}

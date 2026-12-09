@@ -5,7 +5,7 @@ import {SKILL_CONSULTORA_VENDAS} from './skill-consultora-vendas';
 import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './passagem-avisada';
 import {possuiDadosPessoais} from './duvidas-aprendizagem';
 import {telefoneCanonicoSql} from './operacao-chamado-humano';
-import {LIMITE_REGRAS_GRAZING,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
+import {LIMITE_CIDADES_ENTREGA,LIMITE_REGRAS_GRAZING,NOME_CIDADE,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
 import {falhaSeguidaIA,type ChamadaIARegistrada} from './ia-falhas';
 import { createHash, randomUUID } from 'node:crypto';
@@ -69,9 +69,13 @@ export function validarPromptCentralAgente(c:PromptCentralAgente){
  if(possuiDadosPessoais(c.texto))throw Error('AGENTE_PROMPT_DADOS_PESSOAIS');
 }
 /** Regras da Grazing: não podem ficar vazias nem carregar telefone, e-mail, CPF
- * ou chave de acesso. */
+ * ou chave de acesso. A lista de cidades, quando vem, tem de 1 a 40 nomes sem repetir. */
 export function validarRegrasGrazingAgente(c:RegrasGrazingAgente){
- const erro='AGENTE_REGRAS_INVALIDAS';campos(c,['texto'],erro);
+ const erro='AGENTE_REGRAS_INVALIDAS';campos(c,['texto','cidades'],erro);
+ if(c.cidades!==undefined){
+  const chave=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ').trim();
+  if(!Array.isArray(c.cidades)||!c.cidades.length||c.cidades.length>LIMITE_CIDADES_ENTREGA||c.cidades.some(v=>typeof v!=='string'||v!==v.trim()||!NOME_CIDADE.test(v))||new Set(c.cidades.map(chave)).size!==c.cidades.length)throw Error('AGENTE_REGRAS_CIDADES_INVALIDAS');
+ }
  if(typeof c.texto!=='string'||!c.texto.trim()||c.texto.length>LIMITE_REGRAS_GRAZING||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(c.texto)||/\b(?:sk-ant-|sk_live_|Bearer\s+\S{8,})/i.test(c.texto))throw Error(erro);
  if(possuiDadosPessoais(c.texto))throw Error('AGENTE_REGRAS_DADOS_PESSOAIS');
 }

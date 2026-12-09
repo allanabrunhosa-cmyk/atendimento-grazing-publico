@@ -22,7 +22,7 @@ import {estadoPainel,controlarAgente,testarAgente,reconciliarAgente,type PedidoR
 import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidadeDelegada,listarDuvidasAbertasTx,observarDuvidasTx,processarDuvidas,registrarDuvidaTx,retomadaSemRespostaTx,validarEntradaDuvidas,validarEnvioDuvidaTx,variaveisPerguntaDuvida,VALIDADE_CONHECIMENTO_CONSULTOR_MS,type EntradaDuvidas} from './operacao-duvida-consultor';
 import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
-import {REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
+import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {saudacaoSimples} from './mensagem-solta';
 import type {FalhaSeguidaIA} from './ia-falhas';
 import type {ServicoComercialOperacao} from './operacao-comercial';
@@ -231,12 +231,12 @@ export class ServicoAgenteOperacional {
    await this.d.operacao.exigir(tx,i,'ia.visualizar');
    const r=(await tx.query<{conteudo:RegrasGrazingAgente;versao:string}>("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente_regras'")).rows[0];
    const salvo=typeof r?.conteudo?.texto==='string';
-   return {texto:salvo?r.conteudo.texto:REGRAS_GRAZING_PADRAO.texto,versao:Number(r?.versao??0),padrao:!salvo};
+   return {texto:salvo?r.conteudo.texto:REGRAS_GRAZING_PADRAO.texto,cidades:[...cidadesDasRegras(salvo?r.conteudo:null)],versao:Number(r?.versao??0),padrao:!salvo};
   });
  }
- async configurarRegrasGrazing(i:IdentidadeOperacao,p:{texto:string;versao:number;idempotencia:string}){
+ async configurarRegrasGrazing(i:IdentidadeOperacao,p:{texto:string;cidades?:string[];versao:number;idempotencia:string}){
   if(!Number.isSafeInteger(p.versao)||p.versao<0)throw Error('OPERACAO_VERSAO_INVALIDA');
-  const conteudo:RegrasGrazingAgente={texto:typeof p.texto==='string'?p.texto.trim():p.texto};validarRegrasGrazingAgente(conteudo);
+  const conteudo:RegrasGrazingAgente={texto:typeof p.texto==='string'?p.texto.trim():p.texto,...(p.cidades!==undefined?{cidades:Array.isArray(p.cidades)?p.cidades.map(c=>typeof c==='string'?c.trim():c):p.cidades}:{})};validarRegrasGrazingAgente(conteudo);
   return this.d.operacao.transacao(async tx=>{
    await this.d.operacao.exigir(tx,i,'ia.editar');
    return this.d.operacao.comando(tx,i,p.idempotencia,p,async()=>{
@@ -510,8 +510,8 @@ export class ServicoAgenteOperacional {
   const leitura=this.ferramentas();
   try {
    const tarefa=t;
-   const provedor=criarProvedorEvidenciasDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,respostaRedigida:true,estilo:perfilEstiloAgente(cfg.tom,cfg.skills,tarefa.tema),promptCentral:cfg.prompt.texto,regras:cfg.regras.texto,...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
-   const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{repositorio:this.repositorio,respostaRedigida:true,cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
+   const provedor=criarProvedorEvidenciasDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,respostaRedigida:true,estilo:perfilEstiloAgente(cfg.tom,cfg.skills,tarefa.tema),promptCentral:cfg.prompt.texto,regras:cfg.regras.texto,cidades:cidadesDasRegras(cfg.regras),...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
+   const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),
     apoio:p=>this.apoio(p),

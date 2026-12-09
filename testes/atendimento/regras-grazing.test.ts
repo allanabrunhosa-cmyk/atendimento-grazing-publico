@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Pool, PoolClient } from 'pg';
 import { orquestrarIA, type ContextoIA, type FonteIA, type PortasIA, type TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
 import { criarProvedorEvidenciasDireto } from '../../src/lib/atendimento/ia-orquestrador-direto';
-import { LIMITE_REGRAS_GRAZING, NIVEL_FONTE, REGRAS_GRAZING_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from '../../src/lib/atendimento/regras-grazing';
+import { CIDADES_ENTREGA_PADRAO, LIMITE_REGRAS_GRAZING, NIVEL_FONTE, REGRAS_GRAZING_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from '../../src/lib/atendimento/regras-grazing';
 import { RepositorioAgentePg, validarRegrasGrazingAgente, type ConfiguracaoAgente } from '../../src/lib/atendimento/repositorio-agente-pg';
 import { criarExtensaoAgenteOperacional } from '../../src/lib/atendimento/operacao-agente-http';
 import { escritaPainelDonatellaPermitida } from '../../src/lib/atendimento/operacao-chat-minimo';
@@ -183,9 +183,15 @@ describe('gravação das regras da Grazing', () => {
     return { agente: new ServicoAgenteOperacional({ operacao, configuracao: privada, carregarMidia: async () => null }), consultas, auditar };
   }
   it('lê com ia.visualizar; sem nada salvo, vem a lista padrão na versão 0', async () => {
-    expect(await servico(['ia.visualizar']).agente.regrasGrazing(identidade)).toEqual({ texto: REGRAS_GRAZING_PADRAO.texto, versao: 0, padrao: true });
-    expect(await servico(['ia.visualizar'], 3).agente.regrasGrazing(identidade)).toEqual({ texto: REGRAS, versao: 3, padrao: false });
+    expect(await servico(['ia.visualizar']).agente.regrasGrazing(identidade)).toEqual({ texto: REGRAS_GRAZING_PADRAO.texto, cidades: [...CIDADES_ENTREGA_PADRAO], versao: 0, padrao: true });
+    expect(await servico(['ia.visualizar'], 3).agente.regrasGrazing(identidade)).toEqual({ texto: REGRAS, cidades: [...CIDADES_ENTREGA_PADRAO], versao: 3, padrao: false });
     await expect(servico([]).agente.regrasGrazing(identidade)).rejects.toThrow('OPERACAO_ACESSO_NEGADO');
+  });
+  it('grava a lista de cidades junto com as regras', async () => {
+    const s = servico(['ia.editar'], 2);
+    await s.agente.configurarRegrasGrazing(identidade, { texto: REGRAS, cidades: [' São Paulo ', 'Osasco'], versao: 2, idempotencia: 'fixture' });
+    expect(s.consultas.find(c => c.sql.includes("VALUES('agente_regras'"))?.params).toEqual([JSON.stringify({ texto: REGRAS, cidades: ['São Paulo', 'Osasco'] })]);
+    await expect(servico(['ia.editar'], 2).agente.configurarRegrasGrazing(identidade, { texto: REGRAS, cidades: [], versao: 2, idempotencia: 'fixture' })).rejects.toThrow('AGENTE_REGRAS_CIDADES_INVALIDAS');
   });
   it('grava sem espaços nas pontas, cria versão, audita e descarta respostas pendentes', async () => {
     const s = servico(['ia.editar'], 2);

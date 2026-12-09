@@ -4,11 +4,20 @@ import type { FonteIA } from './ia-orquestrador';
  * toda resposta e valem por cima do prompt central, do tom, das skills e das
  * fontes. As regras do sistema (fatos só das fontes, formato, apoio humano)
  * continuam no código e não dependem deste texto. */
-export type RegrasGrazingAgente = { texto: string };
+/** `cidades`: onde a Grazing entrega (veto 8). Sem lista salva, vale a padrão. */
+export type RegrasGrazingAgente = { texto: string; cidades?: string[] };
 export const LIMITE_REGRAS_GRAZING = 4000;
+export const LIMITE_CIDADES_ENTREGA = 40;
+/** Cidades decididas pelo usuário em 09/12/2026: as das listas do site, com o ABC separado. */
+export const CIDADES_ENTREGA_PADRAO: readonly string[] = ['São Paulo', 'Santo André', 'São Bernardo do Campo', 'São Caetano do Sul', 'Diadema', 'Mauá', 'Guarulhos', 'Osasco', 'Barueri', 'Santana de Parnaíba', 'Carapicuíba', 'Cotia'];
+/** Nome de cidade: letras, espaço, hífen e apóstrofo. */
+export const NOME_CIDADE = /^[\p{L}][\p{L}' -]{1,59}$/u;
+export const cidadesDasRegras = (r: Pick<RegrasGrazingAgente, 'cidades'> | null | undefined): readonly string[] => r?.cidades?.length ? r.cidades : CIDADES_ENTREGA_PADRAO;
+/** Linha que acompanha as regras no pedido à IA, para o veto 8 ter a lista certa. */
+export const linhaCidades = (cidades: readonly string[]) => `Cidades atendidas para entrega (veto 8): ${cidades.join(', ')}.`;
 
-/** Lista aprovada pelo usuário em 04/12/2026. Vale enquanto ninguém salvar
- * outra versão pelo painel. */
+/** Lista aprovada pelo usuário em 04/12/2026; veto 8 reescrito em 09/12/2026.
+ * Vale enquanto ninguém salvar outra versão pelo painel. */
 export const REGRAS_GRAZING_PADRAO: RegrasGrazingAgente = { texto: [
   'Dinheiro',
   '1. Nunca promete reembolso, estorno, troca, reenvio, vale-compra, cortesia ou desconto.',
@@ -20,7 +29,7 @@ export const REGRAS_GRAZING_PADRAO: RegrasGrazingAgente = { texto: [
   'Pedido e entrega',
   '6. Nunca diz que um pedido foi feito, pago, confirmado, alterado ou cancelado sem ter consultado o pedido no site.',
   '7. Nunca garante horário exato de chegada.',
-  '8. Nunca confirma entrega fora das cidades atendidas nem em dia em que estamos fechados.',
+  '8. Só confirma entrega nas cidades atendidas, listadas logo depois destas regras. Se o cliente disser só o bairro, pergunta a cidade ou o CEP antes de confirmar. Fora dessas cidades, diz que não entregamos nessa região e oferece a retirada. Nunca confirma entrega em dia em que estamos fechados.',
   '9. Nunca põe item externo no pedido. A única exceção é o cartão de mensagem.',
   '',
   'Pessoas e dados',
