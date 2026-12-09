@@ -1,8 +1,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ChevronDown,CircleCheck,ExternalLink,Info,MessageCircleQuestion,RefreshCw,TriangleAlert} from 'lucide-react';
-import type {CandidatoConhecimento,CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
-import {limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao,type MensagemOperacao,type SessaoOperacao} from './operacao-api';
-import {ROTULO_SITUACAO,VALIDADE_PADRAO_MS,categoriaDaDuvida,esperaResposta,grupoDuvida,guardadoDaDuvida,parecidoNoConhecimento,perguntaLimpa,primeiraMaiuscula,respostaLimpa,respostaTrivial,situacaoConhecimento,temDadosPessoais,temaDaDuvida,validadeSugerida,versaoAtual,type GrupoDuvida} from './area-donatella-dados';
+import {BookOpen,ChevronDown,CircleCheck,ExternalLink,Info,MessageCircleQuestion,RefreshCw,TriangleAlert} from 'lucide-react';
+import type {CandidatoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
+import {limparTextoOperacao,mensagemErroOperacao,type CasoDuvidaPainel as CasoDuvida,type ClienteOperacao,type MensagemOperacao,type SessaoOperacao} from './operacao-api';
+import {ROTULO_SITUACAO,VALIDADE_PADRAO_MS,categoriaDaDuvida,esperaResposta,grupoDuvida,propostaDaEquipe,guardadoDaDuvida,parecidoNoConhecimento,perguntaLimpa,primeiraMaiuscula,respostaLimpa,respostaTrivial,situacaoConhecimento,temDadosPessoais,temaDaDuvida,validadeSugerida,versaoAtual,type GrupoDuvida} from './area-donatella-dados';
 
 type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;conhecimento:CandidatoConhecimento[]|null;aoMudar:()=>void;abrirConversa?:(conversaId:string)=>void};
 type Comum=Omit<Props,'conhecimento'|'aoMudar'>&{candidatos:CandidatoConhecimento[];agora:number;concluir:(mensagem:string)=>Promise<void>;recarregar:()=>void};
@@ -35,10 +35,13 @@ export default function DuvidasArea({conhecimento,aoMudar,...p}:Props){
   for(const c of casos??[])g[grupoDuvida(c,agora)].push(c);
   const t=(s:string|undefined)=>Date.parse(s??'')||0;
   g.esperando.sort((a,b)=>t(a.criadaEm)-t(b.criadaEm));g.antiga.sort((a,b)=>t(b.criadaEm)-t(a.criadaEm));
+  // A equipe já respondeu o cliente: o painel propõe guardar a resposta dela, antes do resto.
+  const paraGuardar=[...g.esperando,...g.antiga].filter(c=>propostaDaEquipe(c,agora,esperam)).sort((a,b)=>t(b.criadaEm)-t(a.criadaEm));
+  const proposta=new Set(paraGuardar.map(c=>c.id));g.antiga=g.antiga.filter(c=>!proposta.has(c.id));
   // Com a equipe já na conversa, a dúvida não espera ninguém: sai do topo e fica para ensinar.
-  const comEquipe=g.esperando.filter(c=>!esperaResposta(c,agora,esperam));g.esperando=g.esperando.filter(c=>esperaResposta(c,agora,esperam));
+  const comEquipe=g.esperando.filter(c=>!esperaResposta(c,agora,esperam)&&!proposta.has(c.id));g.esperando=g.esperando.filter(c=>esperaResposta(c,agora,esperam));
   g.respondida.sort((a,b)=>t(b.resposta?.recebidaEm??b.criadaEm)-t(a.resposta?.recebidaEm??a.criadaEm));
-  return {...g,comEquipe};
+  return {...g,comEquipe,paraGuardar};
  },[casos,agora,esperam]);
  const candidatos=useMemo(()=>conhecimento??[],[conhecimento]);
  const semGuardar=grupos.respondida.filter(c=>!guardadoDaDuvida(c,candidatos)).length;
@@ -46,7 +49,7 @@ export default function DuvidasArea({conhecimento,aoMudar,...p}:Props){
  async function concluir(mensagem:string){setAberta(null);setFeito(mensagem);await atualizar();aoMudar();}
  useEffect(()=>{if(feito)feitoRef.current?.scrollIntoView?.({block:'nearest',behavior:'smooth'});},[feito]);
  const comum:Comum={...p,candidatos,agora,concluir,recarregar:()=>{void atualizar();aoMudar();}};
- const lista=(itens:CasoDuvida[],grupo:GrupoDuvida)=><ul className="donatella-duvidas-lista">{itens.map(c=><ItemDuvida key={c.id} {...comum} caso={c} grupo={grupo} esperando={!!esperam?.has(c.conversaId)} aberta={aberta===c.id} alternar={()=>{setFeito('');setAberta(aberta===c.id?null:c.id);}}/>)}</ul>;
+ const lista=(itens:CasoDuvida[],grupo?:GrupoDuvida)=><ul className="donatella-duvidas-lista">{itens.map(c=><ItemDuvida key={c.id} {...comum} caso={c} grupo={grupo??grupoDuvida(c,agora)} esperando={!!esperam?.has(c.conversaId)} aberta={aberta===c.id} alternar={()=>{setFeito('');setAberta(aberta===c.id?null:c.id);}}/>)}</ul>;
 
  if(casos===null)return <section className="panel"><p role={erro?'alert':'status'}>{erro?'Não deu para carregar as dúvidas: '+erro:ocupado?'Conferindo as dúvidas…':'Dúvidas ainda não consultadas.'}</p><button type="button" className="btn" onClick={()=>void atualizar()}>Consultar de novo</button></section>;
  return <div className="donatella-duvidas">
@@ -56,6 +59,11 @@ export default function DuvidasArea({conhecimento,aoMudar,...p}:Props){
    <div className="donatella-secao-titulo"><MessageCircleQuestion size={18} aria-hidden="true"/><h2>Esperando você · {grupos.esperando.length}</h2></div>
    {grupos.esperando.length?lista(grupos.esperando,'esperando'):<p className="donatella-tudo-certo"><CircleCheck size={18} aria-hidden="true"/>Nenhuma dúvida esperando agora.</p>}
   </section>
+  {grupos.paraGuardar.length>0&&<section className="panel donatella-duvidas-guardar" aria-label="A equipe já respondeu">
+   <div className="donatella-secao-titulo"><BookOpen size={18} aria-hidden="true"/><h2>A equipe já respondeu · {grupos.paraGuardar.length}</h2></div>
+   <p className="muted">A resposta da equipe já vem preenchida. Confira, tire o que for só daquele cliente e guarde: a Donatella aprende para os próximos.</p>
+   {lista(grupos.paraGuardar)}
+  </section>}
   {grupos.comEquipe.length>0&&<details className="panel donatella-duvidas-grupo"><summary><span><strong>Com a equipe · {grupos.comEquipe.length}</strong><small className="muted">A equipe já está na conversa com o cliente. Responda só se quiser ensinar a Donatella.</small></span><ChevronDown size={17} aria-hidden="true"/></summary>{lista(grupos.comEquipe,'esperando')}</details>}
   {grupos.respondida.length>0&&<details className="panel donatella-duvidas-grupo"><summary><span><strong>Respondidas · {grupos.respondida.length}</strong><small className="muted">{semGuardar?`${semGuardar} ainda sem guardar. Abra para ensinar a Donatella.`:'Todas já viraram conhecimento.'}</small></span><ChevronDown size={17} aria-hidden="true"/></summary>{lista(grupos.respondida,'respondida')}</details>}
   {grupos.antiga.length>0&&<details className="panel donatella-duvidas-grupo"><summary><span><strong>Mais antigas · {grupos.antiga.length}</strong><small className="muted">Mais de 24 h sem resposta: o cliente não recebe nada por aqui. Responda só para ensinar a Donatella.</small></span><ChevronDown size={17} aria-hidden="true"/></summary>{lista(grupos.antiga,'antiga')}</details>}
@@ -65,7 +73,8 @@ export default function DuvidasArea({conhecimento,aoMudar,...p}:Props){
 function ItemDuvida(props:Comum&{caso:CasoDuvida;grupo:GrupoDuvida;esperando:boolean;aberta:boolean;alternar:()=>void}){
  const {caso,grupo,esperando,aberta,alternar,agora,candidatos}=props;
  const guardado=guardadoDaDuvida(caso,candidatos),v=guardado&&versaoAtual(guardado),situ=v?situacaoConhecimento(v,agora):null;
- const [rotulo,tipo]=grupo==='esperando'?(esperando?['Cliente esperando','espera']:['Com a equipe','equipe']):grupo==='antiga'?['Mais de 24 h','antiga']:situ?[ROTULO_SITUACAO[situ]==='Em uso'?'Guardado':ROTULO_SITUACAO[situ],situ]:['Não guardado','nao_guardado'];
+ const equipeRespondeu=!!caso.respostaEquipe&&!caso.resposta&&!esperando&&grupo!=='respondida';
+ const [rotulo,tipo]=equipeRespondeu?['Equipe respondeu','equipe_respondeu']:grupo==='esperando'?(esperando?['Cliente esperando','espera']:['Com a equipe','equipe']):grupo==='antiga'?['Mais de 24 h','antiga']:situ?[ROTULO_SITUACAO[situ]==='Em uso'?'Guardado':ROTULO_SITUACAO[situ],situ]:['Não guardado','nao_guardado'];
  return <li className={'donatella-item donatella-duvida'+(aberta?' aberto':'')}>
   <button type="button" className="donatella-item-cabeca" aria-expanded={aberta} onClick={alternar}><span><strong>“{caso.pergunta}”</strong><small className="muted">{quando(caso.criadaEm,agora)} · {caso.codigo}</small></span><span className="donatella-situacao" data-situacao={tipo}>{rotulo}</span><ChevronDown size={17} aria-hidden="true"/></button>
   {aberta&&<div className="donatella-item-corpo"><ResponderDuvida {...props}/></div>}
@@ -75,10 +84,13 @@ function ItemDuvida(props:Comum&{caso:CasoDuvida;grupo:GrupoDuvida;esperando:boo
 function ResponderDuvida({caso,grupo,esperando,cliente,sessao,falhar,alteracoes,candidatos,agora,concluir,recarregar,abrirConversa}:Comum&{caso:CasoDuvida;grupo:GrupoDuvida;esperando:boolean}){
  const permissoes=sessao.usuario.permissoes,podeResponder=permissoes.includes('duvidas.adicionar'),podeDescartar=permissoes.includes('duvidas.editar'),podeGuardar=permissoes.includes('conhecimento.adicionar'),podeAprovar=permissoes.includes('conhecimento.editar');
  const respondida=!!caso.resposta,guardadoAntes=guardadoDaDuvida(caso,candidatos),versaoGuardada=guardadoAntes&&versaoAtual(guardadoAntes);
+ // A equipe já respondeu o cliente na conversa: a resposta dela vem preenchida para guardar.
+ const proposta=!respondida&&!esperando&&grupo!=='respondida'?caso.respostaEquipe:undefined;
+ const inicial=useMemo(()=>proposta?respostaLimpa(proposta.texto).slice(0,4000):'',[proposta]);
  // Só a dúvida que o cliente ainda espera deixa escolher não guardar: nas outras, guardar é o motivo de abrir.
- const escolheGuardar=grupo==='esperando'&&!respondida;
+ const escolheGuardar=grupo==='esperando'&&!respondida&&!proposta;
  const sugestao=useMemo(()=>validadeSugerida(caso.pergunta,agora),[caso.pergunta,agora]);
- const [resposta,setResposta]=useState(''),[guardarEscolhido,setGuardar]=useState(true),[pergunta,setPergunta]=useState(()=>perguntaLimpa(caso.pergunta)),[editado,setEditado]=useState<string|null>(null);
+ const [resposta,setResposta]=useState(inicial),[guardarEscolhido,setGuardar]=useState(true),[pergunta,setPergunta]=useState(()=>perguntaLimpa(caso.pergunta)),[editado,setEditado]=useState<string|null>(null);
  const [validade,setValidade]=useState<'padrao'|'data'>(sugestao.data?'data':'padrao'),[ateDia,setAteDia]=useState(()=>paraDia(sugestao.data??new Date(agora+VALIDADE_PADRAO_MS)));
  const [substituir,setSubstituir]=useState(false),[descartando,setDescartando]=useState(false),[ocupado,setOcupado]=useState(false),[contexto,setContexto]=useState<{nome:string;mensagens:MensagemOperacao[]}|null>(null);
  const guardar=podeGuardar&&!versaoGuardada&&(escolheGuardar?guardarEscolhido:true);
@@ -89,14 +101,14 @@ function ResponderDuvida({caso,grupo,esperando,cliente,sessao,falhar,alteracoes,
  const parecido=useMemo(()=>guardar?parecidoNoConhecimento(pergunta,candidatos,agora):null,[guardar,pergunta,candidatos,agora]);
  const vigenteAte=validade==='data'?fimDoDia(ateDia):new Date(agora+VALIDADE_PADRAO_MS);
  const problema=!guardar||!textoGuardado.trim()?'':respostaTrivial(textoGuardado)?'Escreva a informação completa para guardar: “sim” ou “ok” sozinhos não ensinam a Donatella.':temDadosPessoais(pergunta+' '+textoGuardado)?'Tire telefone, e-mail ou CPF do que vai ser guardado: o servidor recusa.':!vigenteAte||vigenteAte.getTime()<=Date.now()?'Escolha um dia que ainda não passou.':'';
- const sujo=!respondida&&!!resposta.trim();
+ const sujo=!respondida&&!!resposta.trim()&&resposta!==inicial;
  useEffect(()=>{alteracoes?.('duvida:'+caso.id,sujo);return()=>alteracoes?.('duvida:'+caso.id,false);},[alteracoes,caso.id,sujo]);
  useEffect(()=>{const c=new AbortController();void cliente.historico(caso.conversaId,null,c.signal).then(h=>{
   const mensagens=h.registros.filter(m=>!m.evento&&m.conteudo?.trim()).sort((a,b)=>Date.parse(a.criadaEm)-Date.parse(b.criadaEm)).slice(-4);
   setContexto({nome:h.conversa.nome,mensagens});
  },()=>{});return()=>c.abort();},[cliente,caso.conversaId]);
 
- const acao=respondida||grupo==='antiga'?'Guardar para os próximos':guardar?'Responder e guardar':'Responder';
+ const acao=respondida||grupo==='antiga'||proposta?'Guardar para os próximos':guardar?'Responder e guardar':'Responder';
  const pronto=!ocupado&&(respondida||(podeResponder&&!!resposta.trim()))&&(!guardar||(!!pergunta.trim()&&!!textoGuardado.trim()&&!problema))&&(respondida||grupo==='esperando'||guardar);
  async function enviar(){
   if(!pronto)return;setOcupado(true);
@@ -116,14 +128,14 @@ function ResponderDuvida({caso,grupo,esperando,cliente,sessao,falhar,alteracoes,
      else estado=v?.estado==='aprovado'?'aprovado':'pendente';
     }
    }
-   const paraCliente=respondida||grupo==='antiga'?'':esperando&&resultado==='reservada'?'A Donatella vai responder o cliente com a sua informação. ':'Resposta registrada. Se o cliente ainda espera, responda também pela conversa. ';
+   const paraCliente=respondida||grupo==='antiga'||proposta?'':esperando&&resultado==='reservada'?'A Donatella vai responder o cliente com a sua informação. ':'Resposta registrada. Se o cliente ainda espera, responda também pela conversa. ';
    const aprendeu=estado==='aprovado'?'Ela já sabe responder isso para os próximos.':estado==='pendente'?'O que ela vai aprender ficou em “Para revisar” até alguém aprovar.':'';
    await concluir((paraCliente+aprendeu).trim()||'Pronto.');
   }catch(e){falhar(e);recarregar();}finally{setOcupado(false);}
  }
  async function descartar(){setOcupado(true);try{await cliente.encerrarDuvida({casoId:caso.id,revisao:caso.revisao});await concluir('Dúvida descartada. O cliente não recebeu nada por aqui.');}catch(e){falhar(e);}finally{setOcupado(false);}}
 
- const aviso=respondida?null:grupo==='antiga'?'Faz mais de 24 h. O cliente não recebe nada por aqui: responda para ensinar a Donatella.':esperando?'A Donatella está segurando a conversa. Escreva só a informação, do seu jeito: ela escreve a mensagem para o cliente.':'A conversa já está com a equipe. Sua resposta fica registrada aqui; o cliente não recebe nada por esta tela.';
+ const aviso=respondida?null:proposta?'A equipe já respondeu o cliente na conversa. Guardar aqui só ensina a Donatella: o cliente não recebe nada por esta tela.':grupo==='antiga'?'Faz mais de 24 h. O cliente não recebe nada por aqui: responda para ensinar a Donatella.':esperando?'A Donatella está segurando a conversa. Escreva só a informação, do seu jeito: ela escreve a mensagem para o cliente.':'A conversa já está com a equipe. Sua resposta fica registrada aqui; o cliente não recebe nada por esta tela.';
  return <div className="donatella-responder">
   <div className="donatella-duvida-contexto">
    <div className="donatella-duvida-cliente"><span>{contexto?<>Cliente: <strong>{contexto.nome}</strong></>:'Conversa do cliente'}</span>{abrirConversa&&<button type="button" className="btn" onClick={()=>abrirConversa(caso.conversaId)}><ExternalLink size={15} aria-hidden="true"/>Abrir conversa</button>}</div>
@@ -132,7 +144,7 @@ function ResponderDuvida({caso,grupo,esperando,cliente,sessao,falhar,alteracoes,
   {aviso&&<p className="donatella-duvida-aviso"><Info size={15} aria-hidden="true"/>{aviso}</p>}
   {editaGuardado?<div className="donatella-campo-grupo"><label className="donatella-campo">O que ela fica sabendo<textarea className="field" rows={3} maxLength={6000} value={textoGuardado} onChange={e=>setEditado(limparTextoOperacao(e.target.value,6000))}/></label><small className="muted">Você respondeu isso {quando(caso.resposta!.recebidaEm,agora)}. Ajuste se quiser: ela usa como informação, não copia o texto.</small></div>
   :respondida?<div className="donatella-resposta-dada"><small>Resposta dada {quando(caso.resposta!.recebidaEm,agora)}</small><p>{caso.resposta!.texto}</p></div>
-  :<label className="donatella-campo">Sua resposta<textarea className="field" rows={4} maxLength={4000} disabled={!podeResponder} placeholder="Só a informação, do seu jeito. Ex.: 31/12 entregamos das 8h às 14h, pedidos até 29/12." value={resposta} onChange={e=>setResposta(limparTextoOperacao(e.target.value,4000))}/></label>}
+  :<div className="donatella-campo-grupo"><label className="donatella-campo">Sua resposta<textarea className="field" rows={4} maxLength={4000} disabled={!podeResponder} placeholder="Só a informação, do seu jeito. Ex.: 31/12 entregamos das 8h às 14h, pedidos até 29/12." value={resposta} onChange={e=>setResposta(limparTextoOperacao(e.target.value,4000))}/></label>{proposta&&<small className="muted">Preenchido com o que {proposta.autorNome?.split(' ')[0]||'a equipe'} respondeu na conversa {quando(proposta.em,agora)}. Ajuste para valer para qualquer cliente: tire nome, data e o que for só deste pedido.</small>}</div>}
 
   {versaoGuardada?<p className="donatella-tudo-certo"><CircleCheck size={17} aria-hidden="true"/>Guardado: “{primeiraMaiuscula(versaoGuardada.pergunta)}” · {ROTULO_SITUACAO[situacaoConhecimento(versaoGuardada,agora)]}</p>
   :podeGuardar?<div className="donatella-ensinar" data-ligado={guardar}>

@@ -4,9 +4,10 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import ConhecimentoArea from '../../apps/atendimento-chat-consulta/ConhecimentoArea';
 import DuvidasArea from '../../apps/atendimento-chat-consulta/DuvidasArea';
-import {bloqueioAprovacao,categoriaDaDuvida,dataCitada,esperaResposta,etiquetaSkill,grupoDuvida,guardadoDaDuvida,numerosDuvidas7d,parecidoNoConhecimento,perguntaLimpa,preferidoPelaSkill,respostaLimpa,resumoSkill,rotuloMotivo,situacaoConhecimento,skillDeEscalacao,temDadosPessoais,temaDaDuvida,validadeSugerida} from '../../apps/atendimento-chat-consulta/area-donatella-dados';
+import AreaDonatella from '../../apps/atendimento-chat-consulta/AreaDonatella';
+import {bloqueioAprovacao,categoriaDaDuvida,dataCitada,esperaResposta,etiquetaSkill,grupoDuvida,propostaDaEquipe,guardadoDaDuvida,numerosDuvidas7d,parecidoNoConhecimento,perguntaLimpa,preferidoPelaSkill,respostaLimpa,resumoSkill,rotuloMotivo,situacaoConhecimento,skillDeEscalacao,temDadosPessoais,temaDaDuvida,validadeSugerida} from '../../apps/atendimento-chat-consulta/area-donatella-dados';
 import {possuiDadosPessoais,type CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
-import {criarClienteOperacao,type PermissaoOperacao,type SessaoOperacao,type SkillOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
+import {criarClienteOperacao,type CasoDuvidaPainel,type PermissaoOperacao,type SessaoOperacao,type SkillOperacao} from '../../apps/atendimento-chat-consulta/operacao-api';
 import type {VersaoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
 
 const json=(d:unknown,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json'}});
@@ -134,6 +135,12 @@ describe('dúvidas: o que a tela decide sozinha',()=>{
   expect(esperaResposta(caso(),agora,new Set(['outra']))).toBe(false);
   expect(esperaResposta(caso(),agora,null)).toBe(true);
   expect(esperaResposta(caso({criadaEm:new Date(agora-2*86400000).toISOString()}),agora,new Set(['conversa-1']))).toBe(false);
+  const equipe={texto:'Entregamos até as 16h no dia 24/12.',autorNome:'Ana Exemplo',em:new Date(agora).toISOString()};
+  expect(propostaDaEquipe({...caso(),respostaEquipe:equipe},agora,new Set(['outra']))).toBe(true);
+  expect(propostaDaEquipe({...caso({criadaEm:new Date(agora-2*86400000).toISOString()}),respostaEquipe:equipe},agora,new Set(['conversa-1']))).toBe(true);
+  expect(propostaDaEquipe({...caso(),respostaEquipe:equipe},agora,new Set(['conversa-1']))).toBe(false);
+  expect(propostaDaEquipe(caso(),agora,new Set(['outra']))).toBe(false);
+  expect(propostaDaEquipe({...caso({estado:'encerrada'}),respostaEquipe:equipe},agora,null)).toBe(false);
   const guardado={id:'k1',empresaId:'empresa',fingerprint:'f',revisao:2,versoes:[versao({fonteCasoId:'caso-1'})]};
   expect(guardadoDaDuvida(caso(),[guardado])?.id).toBe('k1');
   expect(guardadoDaDuvida(caso({id:'outro'}),[{...guardado,versoes:[versao({motivoRevisao:'Atualizado pela dúvida #DNT-FICT01.'})]}])?.id).toBe('k1');
@@ -162,6 +169,33 @@ function fixtureDuvidas(casos:CasoDuvida[],permissoes:PermissaoOperacao[]=['cons
 }
 
 describe('aba Dúvidas',()=>{
+ it('a resposta da equipe vem preenchida e vira conhecimento em um clique, sem nada para o cliente',async()=>{
+  const agora=Date.now(),equipe={texto:'Olá! Seria importante deixar tudo na geladeira, menos o pão de queijo.',autorNome:'Ana Exemplo',em:new Date(agora-3600000).toISOString()};
+  const casos=[{...caso({id:'caso-2',codigo:'#DNT-FICT02',conversaId:'conversa-2',pergunta:'Preciso manter algo na geladeira até servir?'}),respostaEquipe:equipe},{...caso({id:'caso-3',codigo:'#DNT-FICT03',conversaId:'conversa-3',pergunta:'Vocês fazem catering?',criadaEm:new Date(agora-3*86400000).toISOString()}),respostaEquipe:{...equipe,texto:'Não fazemos catering: os produtos vão montados, prontos para servir.'}}] as CasoDuvidaPainel[];
+  const f=fixtureDuvidas(casos);await f.abrir();
+  const secao=await screen.findByRole('region',{name:'A equipe já respondeu'});
+  expect(within(secao).getByRole('heading').textContent).toBe('A equipe já respondeu · 2');
+  expect(screen.queryByText(/Mais antigas/)).toBeNull();
+  expect(within(screen.getByRole('region',{name:'Esperando você'})).getByRole('heading').textContent).toBe('Esperando você · 0');
+  expect(within(secao).getAllByText('Equipe respondeu',{selector:'.donatella-situacao'})).toHaveLength(2);
+  fireEvent.click(within(secao).getByRole('button',{name:/geladeira/}));
+  expect((screen.getByLabelText('Sua resposta') as HTMLTextAreaElement).value).toBe('Seria importante deixar tudo na geladeira, menos o pão de queijo.');
+  expect(screen.getByText(/^Preenchido com o que Ana respondeu na conversa/)).toBeTruthy();
+  expect(screen.getByText('A equipe já respondeu o cliente na conversa. Guardar aqui só ensina a Donatella: o cliente não recebe nada por esta tela.')).toBeTruthy();
+  expect(screen.queryByRole('switch',{name:/Guardar no conhecimento dela/})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Guardar para os próximos'}));
+  await waitFor(()=>expect(screen.getByText('Ela já sabe responder isso para os próximos.')).toBeTruthy());
+  expect(f.enviados.map(e=>e.caminho)).toEqual(['/duvidas/responder','/conhecimento/sugerir','/conhecimento/revisar']);
+  expect(f.enviados[0].corpo).toMatchObject({casoId:'caso-2',texto:'Seria importante deixar tudo na geladeira, menos o pão de queijo.'});
+  expect(f.enviados[1].corpo).toMatchObject({casoId:'caso-2',resposta:'Seria importante deixar tudo na geladeira, menos o pão de queijo.',escopo:'oficial'});
+ });
+ it('a resposta da equipe não é proposta quando a Donatella ainda segura o cliente',async()=>{
+  const f=fixtureDuvidas([{...caso(),respostaEquipe:{texto:'Entregamos até as 16h no dia 31/12.',autorNome:null,em:new Date().toISOString()}} as CasoDuvidaPainel]);await f.abrir();
+  const esperando=await screen.findByRole('region',{name:'Esperando você'});
+  expect(screen.queryByRole('region',{name:'A equipe já respondeu'})).toBeNull();
+  fireEvent.click(within(esperando).getByRole('button',{name:/31\/12/}));
+  expect((screen.getByLabelText('Sua resposta') as HTMLTextAreaElement).value).toBe('');
+ });
  it('o que já está com a equipe sai de "Esperando você" e fica em "Com a equipe", para ensinar',async()=>{
   const f=fixtureDuvidas([caso(),caso({id:'caso-2',codigo:'#DNT-FICT02',conversaId:'conversa-2',pergunta:'Vocês fazem tábua sem glúten?'})]);await f.abrir();
   const esperando=await screen.findByRole('region',{name:'Esperando você'});
@@ -230,3 +264,21 @@ describe('aba Dúvidas',()=>{
   expect(f.enviados[0].corpo).toMatchObject({pergunta:'Vocês emitem nota fiscal?',resposta:'Emitimos nota fiscal de todos os pedidos; o documento é informado na finalização.'});
  });
 });
+
+describe('Visão geral da Donatella',()=>{
+ it('avisa as respostas da equipe para guardar e não conta como dúvida esperando',async()=>{
+  const equipe={texto:'Seria importante deixar tudo na geladeira, menos o pão de queijo.',autorNome:'Ana Exemplo',em:new Date().toISOString()};
+  const casos=[{...caso({id:'caso-2',codigo:'#DNT-FICT02',conversaId:'conversa-2'}),respostaEquipe:equipe},caso({id:'caso-3',codigo:'#DNT-FICT03',conversaId:'conversa-3'})];
+  const buscar=vi.fn<typeof fetch>(async u=>{const p=new URL(String(u),'https://ensaio.invalid').pathname.replace('/api/atendimento/operacao','');
+   if(p==='/sessao')return json({usuario:{id:'ficticio',nome:'Pessoa fictícia',perfilId:'ficticio',permissoes:['consultar','duvidas.visualizar']},csrf:'csrf-ficticio',modo:'homologacao',escritasReais:false});
+   if(p==='/duvidas')return json({casos});
+   if(p==='/chamados')return json({chamados:[],duvidas:[]});
+   return json({erro:'NAO_ENCONTRADO'},404);
+  });
+  const cliente=criarClienteOperacao(buscar,'ensaio'),sessao=await cliente.sessao() as SessaoOperacao;
+  render(<AreaDonatella cliente={cliente} sessao={sessao} falhar={vi.fn()} avisar={vi.fn()} aba="visao" mudarAba={vi.fn()} detalhe={null} abrirDetalhe={vi.fn()}/>);
+  expect(await screen.findByText('1 resposta da equipe para guardar no conhecimento')).toBeTruthy();
+  expect(screen.queryByText(/esperando sua resposta/)).toBeNull();
+ });
+});
+

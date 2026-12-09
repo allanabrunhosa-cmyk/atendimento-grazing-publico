@@ -154,6 +154,14 @@ export function esperaResposta(c:Pick<CasoDuvida,'estado'|'resposta'|'criadaEm'|
  return grupoDuvida(c,agora)==='esperando'&&(!esperam||esperam.has(c.conversaId));
 }
 
+/** A equipe já respondeu o cliente na conversa e nada foi guardado: o painel propõe
+ * guardar a resposta dela. A dúvida que a Donatella ainda segura fica de fora: lá a
+ * resposta vai para o cliente. */
+export function propostaDaEquipe(c:Pick<CasoDuvida,'estado'|'resposta'|'criadaEm'|'conversaId'>&{respostaEquipe?:{texto:string}},agora:number,esperam:ReadonlySet<string>|null):boolean{
+ const g=grupoDuvida(c,agora);
+ return !!c.respostaEquipe?.texto.trim()&&(g==='antiga'||g==='esperando'&&!esperaResposta(c,agora,esperam));
+}
+
 const SAUDACAO=/^(?:\s*(?:ol[aá]+|oi+|opa|e a[ií]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|td bem|como vai)(?![\p{L}\p{N}])[\s,!.?…;:-]*)+/iu;
 const SAUDACAO_RESPOSTA=/^(?:\s*(?:ol[aá]+|oi+|bom dia|boa tarde|boa noite)\s*[!,.]+\s*)+/iu;
 /** O servidor guarda a pergunta em minúsculas (é assim que ele compara repetidas); a tela mostra com a primeira maiúscula. */

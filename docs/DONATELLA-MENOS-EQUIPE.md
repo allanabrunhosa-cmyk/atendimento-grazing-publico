@@ -1,6 +1,6 @@
 # Donatella: menos conversas na equipe
 
-Partes 1 e 2 do plano de autonomia (09/12/2026). O objetivo é que a Donatella resolva sozinha o que já sabe e chame a equipe só quando precisa de verdade. Nada aqui muda o banco: não há SQL nova.
+Partes 1, 2 e 3 do plano de autonomia (09/12/2026). O objetivo é que a Donatella resolva sozinha o que já sabe e chame a equipe só quando precisa de verdade. Nada aqui muda o banco: não há SQL nova.
 
 ## 1. Menos ruído
 
@@ -16,6 +16,20 @@ Partes 1 e 2 do plano de autonomia (09/12/2026). O objetivo é que a Donatella r
 - **Site fora do ar.** Se a ferramenta (o site) falha, a resposta sai do conhecimento aprovado. Se nada servir, vai para a equipe como antes, com o motivo `FERRAMENTA_OU_LIMITE_INDISPONIVEL`.
 - **Proteções que continuam.** A ordem da hierarquia (site, equipe, conhecimento) e as travas dos vetos seguem valendo. Um exemplo é o veto 6: não falar da situação do pedido sem consultar.
 - `CONTEUDO_COMERCIAL_MUTAVEL` continua decidindo quando a resposta do consultor fica só na conversa, sem virar conhecimento geral.
+
+## 3. Aprender com a equipe
+
+- **De onde vem.** Para cada dúvida ainda sem resposta, o servidor procura o que a equipe respondeu ao cliente na conversa nas 24 h seguintes (`respostasEquipeTx`). Entram até 3 mensagens de texto da equipe.
+- **O que fica de fora.**
+  - Confirmação solta ("Sem problemas!").
+  - Mensagem com link: produto e preço vêm do site.
+  - Pergunta de volta ao cliente.
+  - Texto com telefone, e-mail ou CPF.
+- **Nada é guardado sozinho.** A proposta vai junto do caso em `GET /duvidas` (`respostaEquipe`), só para quem pode ler as mensagens.
+- **Aba Dúvidas.** O grupo "A equipe já respondeu" fica no topo, com o selo "Equipe respondeu". O cartão já vem com a resposta da equipe preenchida (sem a saudação), para ajustar e tirar o que for só daquele cliente. "Guardar para os próximos" registra a resposta no caso (o cliente não recebe nada) e aprova o conhecimento. "Não precisa de resposta" descarta.
+- **Visão geral.** "Precisa de você" avisa quantas respostas da equipe estão para guardar.
+- **Quando a Donatella ainda segura o cliente,** nada é preenchido: ali a resposta vai para o cliente.
+- **Custo.** Não usa IA.
 
 ## Fora daqui
 
