@@ -24,6 +24,8 @@ import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fun
 import {pessoasInformadas} from './pessoas-informadas';
 import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {aberturaGenerica,saudacaoSimples} from './mensagem-solta';
+import {JANELA_RESPOSTA_EQUIPE_MS,respostaDaEquipe,type RespostaEquipe} from './resposta-equipe';
+import type {CasoDuvida} from './duvidas-aprendizagem';
 import type {FalhaSeguidaIA} from './ia-falhas';
 import type {ServicoComercialOperacao} from './operacao-comercial';
 
@@ -58,6 +60,21 @@ export type DependenciasAgenteOperacional = {
 };
 export const IDENTIDADE_AGENTE:IdentidadeOperacao={id:'service:donatella-ia',nome:'Donatella',perfilId:'servico-donatella',sessaoVersao:1,permissoes:[],tipo:'ia'};
 const atorDuvidas=(i:IdentidadeOperacao,empresaId:string):AtorDuvidas=>({id:i.id,empresaId,versaoSessao:i.sessaoVersao});
+const UUID_CASO=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Mensagens de texto da equipe nas 24 h depois de cada dúvida, já filtradas pelo que
+ * pode ensinar. Texto com telefone, e-mail ou CPF não é proposto. */
+export async function respostasEquipeTx(tx:PoolClient,casos:Pick<CasoDuvida,'id'|'conversaId'|'criadaEm'>[]):Promise<Record<string,RespostaEquipe>>{
+ const validos=casos.filter(c=>UUID_CASO.test(c.id)&&UUID_CASO.test(c.conversaId)&&Number.isFinite(Date.parse(c.criadaEm)));
+ if(!validos.length)return {};
+ const r=await tx.query<{caso_id:string;conteudo:string|null;autor_nome:string|null;criada_em:Date}>(`SELECT x.caso_id::text,m.conteudo,m.metadados->>'autorNome' autor_nome,m.criada_em FROM unnest($1::uuid[],$2::uuid[],$3::timestamptz[]) x(caso_id,conversa_id,desde)
+  JOIN LATERAL (SELECT conteudo,metadados,criada_em,id FROM atendimento_operacao.mensagem m WHERE m.conversa_id=x.conversa_id AND m.autor='humano' AND m.tipo='text' AND m.estado NOT IN ('recusado','cancelado') AND m.criada_em>x.desde AND m.criada_em<=x.desde+$4::interval ORDER BY m.criada_em,m.id LIMIT 8) m ON true ORDER BY x.caso_id,m.criada_em,m.id`,
+  [validos.map(c=>c.id),validos.map(c=>c.conversaId),validos.map(c=>c.criadaEm),`${JANELA_RESPOSTA_EQUIPE_MS/1000} seconds`]);
+ const porCaso=new Map<string,{conteudo:string;autorNome:string|null;criadaEm:string}[]>();
+ for(const m of r.rows){const l=porCaso.get(m.caso_id)??[];l.push({conteudo:m.conteudo??'',autorNome:typeof m.autor_nome==='string'&&m.autor_nome.length<=200?m.autor_nome:null,criadaEm:new Date(m.criada_em).toISOString()});porCaso.set(m.caso_id,l);}
+ const resultado:Record<string,RespostaEquipe>={};
+ for(const [id,mensagens] of porCaso){const proposta=respostaDaEquipe(mensagens);if(proposta&&!possuiDadosPessoais(proposta.texto))resultado[id]=proposta;}
+ return resultado;
+}
 /** Apresentação para a abertura sem pedido. Na mensagem pronta de atendente, ela oferece
  * a equipe: o cliente que responder pedindo um atendente vai para a equipe. */
 const APRESENTACAO='Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Posso te ajudar a escolher tábuas e caixas, ver datas e entrega e tirar dúvidas sobre pedidos.';
@@ -157,6 +174,14 @@ export class ServicoAgenteOperacional {
     await this.d.operacao.auditar(tx,i,CHAVE_CONFIGURACAO_CHAMADOS,'configurar_chamados',Number(r.rows[0].versao));return {versao:Number(r.rows[0].versao)};
    });
   });
+ }
+ /** Para cada dúvida ainda sem resposta, o que a equipe respondeu ao cliente na conversa
+  * nas 24 h seguintes. O painel propõe guardar esse texto; nada é guardado aqui. Só para
+  * quem pode ler as mensagens; sem permissão, nenhuma proposta. */
+ async respostasEquipe(i:IdentidadeOperacao,casos:CasoDuvida[]):Promise<Record<string,RespostaEquipe>>{
+  const abertos=casos.filter(c=>['aguardando','esclarecimento'].includes(c.estado)&&!c.resposta).slice(0,100);
+  if(!abertos.length)return {};
+  return this.d.operacao.transacao(async tx=>await this.d.operacao.autorizar(i,'consultar',tx)&&await this.d.operacao.autorizar(i,'mensagens.visualizar',tx)?respostasEquipeTx(tx,abertos):{});
  }
  async chamadosAbertos(i:IdentidadeOperacao){return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'consultar');return {chamados:await listarChamadosAbertosTx(tx,this.d.configuracao.empresaId),duvidas:await listarDuvidasAbertasTx(tx,this.d.configuracao.empresaId)};});}
  /** Cartão "Perguntar a mim antes da equipe": estado, templates compatíveis e o que falta. */

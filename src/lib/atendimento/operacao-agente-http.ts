@@ -41,7 +41,11 @@ export function criarExtensaoAgenteOperacional(agente:ServicoAgenteOperacional,e
   else if(path==='/agente/duvidas-consultor/configurar'&&metodo==='POST'){const dados=campos(p,['conteudo','versao','idempotencia']);resultado=await agente.configurarDuvidasConsultor(i,dados as {conteudo:EntradaDuvidas;versao:number;idempotencia:string});}
   else if(path==='/chamados'&&somente)resultado=await agente.chamadosAbertos(i);
   else if(path==='/agente/configurar'&&metodo==='POST') {const dados=campos(p,['conteudo','versao','idempotencia']);resultado=await agente.configurar(i,dados as {conteudo:ConfiguracaoAgente;versao:number;idempotencia:string});}
-  else if(path==='/duvidas'&&somente)resultado={casos:await core.listarCasos(ator)};
+  else if(path==='/duvidas'&&somente){
+   // A proposta do que a equipe respondeu vai junto de cada caso; se a leitura falhar, a lista sai sem ela.
+   const casos=await core.listarCasos(ator),respostas=await agente.respostasEquipe(i,casos).catch(()=>({} as Record<string,unknown>));
+   resultado={casos:casos.map(c=>respostas[c.id]?{...c,respostaEquipe:respostas[c.id]}:c)};
+  }
   else if(path==='/conhecimento'&&somente)resultado={candidatos:await core.listarConhecimentos(ator)};
   else if(path==='/duvidas/responder'&&metodo==='POST')resultado=await core.responder(ator,campos(p,['casoId','revisao','mensagemId','texto']) as Parameters<ServicoDuvidas['responder']>[1]);
   else if(path==='/duvidas/assumir'&&metodo==='POST') {const v=campos(p,['casoId','revisao']);resultado=await core.assumir(ator,v.casoId as string,v.revisao as number);}

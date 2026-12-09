@@ -1,5 +1,6 @@
 import {conferirArquivoCompositor} from './compositor-arquivos';
 import type { CasoDuvida, CandidatoConhecimento } from '../../src/lib/atendimento/duvidas-aprendizagem';
+import { lerRespostaEquipe, type RespostaEquipe } from '../../src/lib/atendimento/resposta-equipe';
 import type { ConfiguracaoAgente } from '../../src/lib/atendimento/repositorio-agente-pg';
 import { ESFORCOS_IA, type EsforcoIA } from '../../src/lib/atendimento/ia-modelos';
 import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../src/lib/atendimento/ia-falhas';
@@ -48,6 +49,8 @@ export type GrupoDiretoEquipeOperacao='humano'|'venda'|'revisao'|'midia';
 export type ConfiguracaoDuvidasOperacao={habilitado:boolean;telefone:string;modeloNome:string;esperaMin:number;diretoEquipe:GrupoDiretoEquipeOperacao[]};
 export type DuvidasConsultorOperacao={configuracao:ConfiguracaoDuvidasOperacao;respondeEmNomeDe:string|null;versao:number;pronto:boolean;pendencias:string[];modelos:{nome:string;categoria:string|null;variaveis:number}[];abertas:number;respondidas7d:number;guardadas7d:number;equipe7d:number;ativo:boolean};
 export type DuvidaAbertaOperacao={id:string;conversaId:string;nome:string;resumo:string;criadaEm:string;equipeEm:string;estado:'aguardando_envio'|'enviada'|'respondida'|'retomada'};
+/** Caso de dúvida como o painel recebe: com o que a equipe respondeu, quando houver. */
+export type CasoDuvidaPainel=CasoDuvida&{respostaEquipe?:RespostaEquipe};
 export type FaixaChamadosOperacao={chamados:ChamadoAbertoOperacao[];duvidas:DuvidaAbertaOperacao[]};
 export type ChamadosOperacao={configuracao:ConfiguracaoChamadosOperacao;versao:number;pronto:boolean;pendencias:string[];modelos:{nome:string;categoria:string|null;variaveis:number}[];abertos:number;avisos24h:number;ultimoAvisoEm:string|null;ativo:boolean};
 export type CategoriaFonteOficial = 'procedimento'|'produto'|'politica';
@@ -320,7 +323,8 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
   async moverCardPipeline(dados:{id:string;etapaId:string;versao:number;idempotencia:string}){const d=objeto(await pedido('/pipeline/mover','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao)};},
   async editarCardPipeline(dados:{id:string;titulo:string;valor:string|null;notas:string;versao:number;idempotencia:string}){const d=objeto(await pedido('/pipeline/editar','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao)};},
   async criarCardPipeline(dados:{id:string;conversaId:string;idempotencia:string}){const d=objeto(await pedido('/pipeline/criar','POST',dados));return {id:texto(d.id,128),versao:inteiro(d.versao),existente:booleano(d.existente)};},
-  async duvidas():Promise<CasoDuvida[]>{const d=await pedido('/duvidas');return registros(d.casos,100) as unknown as CasoDuvida[];},
+  /** Cada caso pode trazer `respostaEquipe`: o que a equipe respondeu ao cliente, para guardar. */
+  async duvidas():Promise<CasoDuvidaPainel[]>{const d=await pedido('/duvidas');return registros(d.casos,100).map(c=>{const {respostaEquipe,...caso}=c as Record<string,unknown>,r=lerRespostaEquipe(respostaEquipe);return (r?{...caso,respostaEquipe:r}:caso) as unknown as CasoDuvidaPainel;});},
   async responderDuvida(dados:{casoId:string;revisao:number;mensagemId:string;texto:string}){return pedido('/duvidas/responder','POST',dados);},
   async assumirDuvida(dados:{casoId:string;revisao:number}){return pedido('/duvidas/assumir','POST',dados);},
   async prepararDuvida(dados:{casoId:string;revisao:number;textoCliente:string;revisaoHumana:boolean}){return pedido('/duvidas/preparar','POST',dados);},

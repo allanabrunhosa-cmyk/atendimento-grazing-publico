@@ -151,6 +151,9 @@
 .donatella-duvida .donatella-item-cabeca strong{overflow-wrap:anywhere;white-space:pre-line}
 .donatella-situacao[data-situacao=espera]{background:color-mix(in srgb,var(--primary) 12%,var(--card));color:var(--primary)}
 .donatella-situacao[data-situacao=nao_guardado]{background:var(--warning-bg);color:var(--warning)}
+.donatella-situacao[data-situacao=equipe_respondeu]{background:var(--success-bg);color:var(--success)}
+.donatella-duvidas-guardar .donatella-secao-titulo{color:var(--success)}
+.donatella-duvidas-guardar>p{margin:0;font-size:13px;line-height:1.5}
 .donatella-duvidas-grupo{gap:12px}
 .donatella-duvidas-grupo>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer}
 .donatella-duvidas-grupo>summary::-webkit-details-marker{display:none}

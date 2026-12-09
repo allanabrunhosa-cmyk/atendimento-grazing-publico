@@ -1,20 +1,20 @@
 import {useCallback,useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {ArrowRight,BookOpen,CircleCheck,FlaskConical,Lock,MessageCircleQuestion,RefreshCw,SlidersHorizontal,Sparkles,TriangleAlert,LayoutDashboard} from 'lucide-react';
-import type {CandidatoConhecimento,CasoDuvida} from '../../src/lib/atendimento/duvidas-aprendizagem';
+import type {CandidatoConhecimento} from '../../src/lib/atendimento/duvidas-aprendizagem';
 import {NOME_ESFORCO,perfilModeloIA} from '../../src/lib/atendimento/ia-modelos';
-import type {ChamadosOperacao,ClienteOperacao,DuvidasConsultorOperacao,EntregaOperacao,EstadoAgenteOperacao,FaixaChamadosOperacao,SessaoOperacao,SkillsOperacao} from './operacao-api';
+import type {CasoDuvidaPainel,ChamadosOperacao,ClienteOperacao,DuvidasConsultorOperacao,EntregaOperacao,EstadoAgenteOperacao,FaixaChamadosOperacao,SessaoOperacao,SkillsOperacao} from './operacao-api';
 import PainelAgenteDonatella from './AgenteDonatella';
 import {StatusComercialOperacao} from './ComercialConversa';
 import {nomeModelo} from './SeletorModeloAgente';
 import SkillsArea from './SkillsArea';
 import ConhecimentoArea from './ConhecimentoArea';
 import DuvidasArea from './DuvidasArea';
-import {ABAS_DONATELLA,esperaResposta,numerosDuvidas7d,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
+import {ABAS_DONATELLA,esperaResposta,propostaDaEquipe,numerosDuvidas7d,rotuloMotivo,situacaoConhecimento,versaoAtual,type AbaDonatella} from './area-donatella-dados';
 import './AreaDonatella.css';
 
 type Props={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unknown)=>void;avisar:(s:string)=>void;alteracoes?:(id:string,ativo:boolean)=>void;aba:AbaDonatella;mudarAba:(a:AbaDonatella)=>void;detalhe:string|null;abrirDetalhe:(d:string|null)=>void;abrirConversa?:(conversaId:string)=>void};
 /** `lidoEm` é o instante da última leitura: vigência e contagens usam esse relógio. */
-export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null;casos:CasoDuvida[]|null;faixa:FaixaChamadosOperacao|null};
+export type ResumoDonatella={lidoEm:number;agente:EstadoAgenteOperacao|null;skills:SkillsOperacao|null;conhecimento:CandidatoConhecimento[]|null;duvidas:DuvidasConsultorOperacao|null;chamados:ChamadosOperacao|null;entrega:EntregaOperacao|null;casos:CasoDuvidaPainel[]|null;faixa:FaixaChamadosOperacao|null};
 const VAZIO:ResumoDonatella={lidoEm:0,agente:null,skills:null,conhecimento:null,duvidas:null,chamados:null,entrega:null,casos:null,faixa:null};
 const usd=(centavos:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'USD'}).format(centavos/100);
 const plural=(n:number,um:string,varios:string)=>`${n} ${n===1?um:varios}`;
@@ -42,13 +42,18 @@ function useResumoDonatella(cliente:ClienteOperacao,sessao:SessaoOperacao,falhar
 }
 
 /** Dúvidas que o cliente ainda espera (últimas 24 h, sem resposta, conversa com a Donatella). */
-const esperandoVoce=(r:ResumoDonatella,agora:number)=>{const esperam=r.faixa?new Set(r.faixa.duvidas.map(d=>d.conversaId)):null;return r.casos?.filter(c=>esperaResposta(c,agora,esperam)).length??0;};
+const esperamDoResumo=(r:ResumoDonatella)=>r.faixa?new Set(r.faixa.duvidas.map(d=>d.conversaId)):null;
+const esperandoVoce=(r:ResumoDonatella,agora:number)=>{const esperam=esperamDoResumo(r);return r.casos?.filter(c=>esperaResposta(c,agora,esperam)).length??0;};
+/** Respostas que a equipe já deu ao cliente e que ainda não viraram conhecimento. */
+const respostasParaGuardar=(r:ResumoDonatella,agora:number)=>{const esperam=esperamDoResumo(r);return r.casos?.filter(c=>propostaDaEquipe(c,agora,esperam)).length??0;};
 
 /** O que está esperando uma ação de alguém, com o atalho para resolver. */
 function pendenciasDonatella(r:ResumoDonatella,agora:number){
  const itens:{id:string;texto:string;aba?:AbaDonatella;detalhe?:string}[]=[];
  const esperando=esperandoVoce(r,agora);
  if(esperando)itens.push({id:'duvidas',texto:plural(esperando,'dúvida esperando sua resposta','dúvidas esperando sua resposta'),aba:'duvidas'});
+ const guardar=respostasParaGuardar(r,agora);
+ if(guardar)itens.push({id:'guardar',texto:plural(guardar,'resposta da equipe para guardar no conhecimento','respostas da equipe para guardar no conhecimento'),aba:'duvidas'});
  const revisar=r.conhecimento?.filter(c=>{const v=versaoAtual(c);return v&&situacaoConhecimento(v,agora)==='revisar';}).length??0;
  if(revisar)itens.push({id:'revisar',texto:plural(revisar,'conhecimento para revisar','conhecimentos para revisar'),aba:'conhecimento'});
  const entrega=r.skills?.conteudo.skills.find(s=>s.ferramentas.includes('delivery_conditions'));
