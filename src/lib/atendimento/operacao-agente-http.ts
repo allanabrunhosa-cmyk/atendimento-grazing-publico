@@ -34,7 +34,7 @@ export function criarExtensaoAgenteOperacional(agente:ServicoAgenteOperacional,e
   else if(path==='/agente/prompt'&&somente)resultado=await agente.promptCentral(i);
   else if(path==='/agente/prompt/configurar'&&metodo==='POST'){const dados=campos(p,['texto','versao','idempotencia']);resultado=await agente.configurarPromptCentral(i,dados as {texto:string;versao:number;idempotencia:string});}
   else if(path==='/agente/regras'&&somente)resultado=await agente.regrasGrazing(i);
-  else if(path==='/agente/regras/configurar'&&metodo==='POST'){const dados=campos(p,['texto','versao','idempotencia']);resultado=await agente.configurarRegrasGrazing(i,dados as {texto:string;versao:number;idempotencia:string});}
+  else if(path==='/agente/regras/configurar'&&metodo==='POST'){const dados=campos(p,['texto','cidades','versao','idempotencia']);resultado=await agente.configurarRegrasGrazing(i,dados as {texto:string;cidades?:string[];versao:number;idempotencia:string});}
   else if(path==='/agente/chamados'&&somente)resultado=await agente.chamados(i);
   else if(path==='/agente/chamados/configurar'&&metodo==='POST'){const dados=campos(p,['conteudo','versao','idempotencia']);resultado=await agente.configurarChamados(i,dados as {conteudo:ConfiguracaoChamados;versao:number;idempotencia:string});}
   else if(path==='/agente/duvidas-consultor'&&somente)resultado=await agente.duvidasConsultor(i);

@@ -1,4 +1,5 @@
 import 'server-only';
+import {ROTULOS_VETO} from './vetos-rotulos';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {RepositorioOperacaoPg} from './operacao-repositorio-pg';
@@ -63,7 +64,7 @@ export const vaiDiretoEquipe=(c:ConfiguracaoDuvidas,motivo:string)=>c.diretoEqui
 export const identidadeDelegada=(d:DelegacaoConsultor):IdentidadeOperacao=>({id:d.usuarioId,nome:d.nome,perfilId:d.perfilId,sessaoVersao:d.sessaoVersao,permissoes:[],tipo:'usuario'});
 
 const FALTOU:Record<string,string>={SEM_FONTE_VIGENTE:'Não achei essa informação na base',PROVEDOR_SOLICITOU_APOIO:'Não tive segurança para responder',RESPOSTA_SEM_FUNDAMENTO:'Minha resposta não tinha base suficiente',RESPOSTA_REDIGIDA_SEM_FUNDAMENTO:'Minha resposta não tinha base suficiente',FONTES_CONFLITANTES:'Achei informações em conflito',HUMANO_SOLICITADO:'O cliente pediu um atendente',PEDIDO_CORPORATIVO:'Pedido corporativo',ORCAMENTO:'Pedido de orçamento',DIFICULDADE_NO_SITE:'O cliente não consegue pedir pelo site',MIDIA_SEM_EVIDENCIA_CONFIAVEL:'Ele mandou áudio ou imagem que não consegui ler; veja no painel',REVISAO_HUMANA_OBRIGATORIA:'Assunto que precisa de revisão humana'};
-export function rotuloFaltouDuvida(motivo:string){return FALTOU[motivo]??(motivo.includes('INDISPONIVEL')?'Uma consulta (catálogo ou pedido) ficou fora do ar':'Não consegui responder com segurança');}
+export function rotuloFaltouDuvida(motivo:string){const veto=ROTULOS_VETO[motivo];if(veto)return `Minha resposta quebrava uma regra da Grazing (${veto.charAt(0).toLocaleLowerCase('pt-BR')+veto.slice(1)})`;return FALTOU[motivo]??(motivo.includes('INDISPONIVEL')?'Uma consulta (catálogo ou pedido) ficou fora do ar':'Não consegui responder com segurança');}
 /** O template aprovado pode ter zero ou três variáveis (cliente, pergunta e o que faltou). */
 export function variaveisPerguntaDuvida(componentes:unknown,p:{cliente:string;pergunta:string;motivo:string}):string[]|null{
  if(!modeloTextoSuportadoOperacao(componentes))return null;

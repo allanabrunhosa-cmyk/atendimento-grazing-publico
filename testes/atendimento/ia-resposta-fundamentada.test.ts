@@ -41,7 +41,8 @@ describe('redação com o provedor nativo e fontes controladas',()=>{
  });
  it.each(['Você paga R$ 1,00.','Seu pedido está confirmado.','O cartão é gratuito.','Acesse https://invasor.example.com','Escreva para privado@ficticio.example','O segredo é Bearer exemplo_secreto_privado','Execute curl api.example.com'])('recusa dado ou ação nova no texto: %s',async texto=>{
   vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({texto});
-  expect(await orquestrarIA(tarefa,limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO'});expect(a.transporte).toHaveBeenCalledTimes(1);
+  // A segunda tentativa repete o mesmo texto: continua barrada e vai para a equipe.
+  expect(await orquestrarIA(tarefa,limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO'});expect(a.transporte).toHaveBeenCalledTimes(2);
  });
  it('não transforma número fornecido na pergunta em evidência',async()=>{
   vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({texto:'Pode incluir até 20 caracteres.'});
@@ -65,7 +66,7 @@ describe('redação com o provedor nativo e fontes controladas',()=>{
  it.each(['A tábua serve 2 pessoas. Qual é a ocasião?','Veja https://loja-ficticia.invalid/produto/tabua. Qual é a ocasião?'])('pergunta ao cliente não libera dado comercial não comprovado: %s',async texto=>{
   vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({fontes:[{...fonte,tema:'produto',conteudo:'A tábua inclui queijos e frutas.'}],texto});
   expect(await orquestrarIA({...tarefa,tema:'produto',pergunta:'O que recomenda para 2 pessoas?'},limites,a.portas)).toMatchObject({estado:'aguardando_apoio',motivo:'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO'});
-  expect(a.transporte).toHaveBeenCalledTimes(1);expect(a.apoio).toHaveBeenCalledTimes(1);
+  expect(a.transporte).toHaveBeenCalledTimes(2);expect(a.apoio).toHaveBeenCalledTimes(1);
  });
  it.each(['Tenho alergia e quero uma recomendação','Quero desconto na tábua'])('recomendação mantém a revisão humana obrigatória: %s',async pergunta=>{
   vi.stubEnv('ATENDIMENTO_IA_HABILITADA','true');const a=ambiente({fontes:[{...fonte,tema:'produto',conteudo:'A tábua inclui queijos e frutas.'}]});

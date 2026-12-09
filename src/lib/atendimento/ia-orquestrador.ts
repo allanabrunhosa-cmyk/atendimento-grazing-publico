@@ -3,7 +3,9 @@ import { ajustarQuantidades, completarSugestoes, fontesDosEnderecos, incluirLink
 import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-venda';
 import { pessoasInformadas } from './pessoas-informadas';
 import { AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
-import { ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
+import { CIDADES_ENTREGA_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
+import { vetoQuebrado } from './vetos-grazing';
+import { CODIGO_VETO } from './vetos-rotulos';
 import { confirmacaoSemPedido } from './mensagem-solta';
 
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
@@ -37,6 +39,8 @@ export type PortasIA = {
   /** A integração nativa deve habilitar explicitamente o contrato de redação.
    * Transportes antigos continuam restritos à seleção literal de evidências. */
   respostaRedigida?: boolean;
+  /** Cidades atendidas (veto 8 das Regras da Grazing). Sem lista, vale a padrão. */
+  cidadesEntrega?: readonly string[];
   contextoRecente?: (tarefa: TarefaIA) => Promise<{autor:'cliente'|'humano'|'ia';texto:string}[]>;
   imagem?: (tarefa: TarefaIA) => Promise<import('./ia-direta').ImagemIA | undefined>;
   referenciaOperacional?:()=>Promise<string>;
@@ -124,7 +128,9 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
         const regra = typeof resposta.texto === "string" ? resposta.texto.trim() : "";
         const fundamentada = !resposta.truncada && !resposta.pedirApoio && !!regra && selecoes.length > 0 && selecoes.length <= MAX_FONTES_RESPOSTA && new Set(selecoes.map(s => s.id)).size === selecoes.length && escolhidas.every(Boolean);
         const fatos = escolhidas as FonteIA[];
-        if (fundamentada && validarTextoRedigidoIA(regra, fatos, pessoasInformadas([...(recente ?? []).filter(m => m.autor === "cliente").map(m => m.texto), t.pergunta])) && await p.revalidarFontes(t, fatos.map(f => ({ id: f.id, versao: f.versao })))) {
+        const clientes = [...(recente ?? []).filter(m => m.autor === "cliente").map(m => m.texto), t.pergunta];
+        // O aviso de passagem também passa pelos vetos; se quebrar, o cliente recebe só o aviso.
+        if (fundamentada && validarTextoRedigidoIA(regra, fatos, pessoasInformadas(clientes)) && !vetoQuebrado(regra, { fontes: fatos, cliente: clientes, cidades: p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO, passagem: true }) && await p.revalidarFontes(t, fatos.map(f => ({ id: f.id, versao: f.versao })))) {
           texto = JA_AVISA_PASSAGEM.test(regra) ? regra : `${regra}\n\n${AVISO_PASSAGEM}`;
           usadas = fatos;
         }
@@ -203,21 +209,41 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     const contextoRecente=await p.contextoRecente?.(t),imagem=await p.imagem?.(t),referenciaOperacional=await p.referenciaOperacional?.();
     if(contextoRecente && (!Array.isArray(contextoRecente)||contextoRecente.length>20||contextoRecente.some(m=>!['cliente','humano','ia'].includes(m.autor)||typeof m.texto!=='string'||m.texto.length>2000)))return apoio('CONTEXTO_RECENTE_INVALIDO');
     if(referenciaOperacional!==undefined&&(typeof referenciaOperacional!=='string'||referenciaOperacional.length>65536))return apoio('REFERENCIA_OPERACIONAL_INVALIDA');
-    const resposta = await chamar(signal => p.provedor({ sistema, perguntaNaoConfiavel: t.pergunta, fontes: structuredClone(fontes),...(contextoRecente?{contextoRecente}:{}),...(imagem?{imagem}:{}),...(referenciaOperacional?{referenciaOperacional}:{}) }, signal));
-    if (resposta.truncada || resposta.pedirApoio) return apoio(resposta.truncada ? "RESPOSTA_TRUNCADA" : "PROVEDOR_SOLICITOU_APOIO", fontes);
-    if (!Array.isArray(resposta.selecoes) || !resposta.selecoes.length || resposta.selecoes.length > MAX_FONTES_RESPOSTA) return semFundamento("RESPOSTA_SEM_FUNDAMENTO", fontes);
-    const escolhidas = resposta.selecoes.map(s => fontes.find(f => f.id === s.id && f.versao === s.versao && fonteVigente(f, t, agora())));
-    if (escolhidas.some(f => !f) || new Set(resposta.selecoes.map(s => s.id)).size !== resposta.selecoes.length) return semFundamento("RESPOSTA_SEM_FUNDAMENTO", fontes);
-    const fatos = escolhidas as FonteIA[];
-    // Produto ou endereço citado sem a fonte indicada: a fonte, já consultada, entra
-    // como prova. Item de composição fica com a quantidade da referência.
-    const texto0 = p.respostaRedigida && typeof resposta.texto === 'string' ? ajustarQuantidades(resposta.texto, fontes) : '', jaEnviado = (contextoRecente ?? []).filter(m => m.autor === 'ia').map(m => m.texto).join('\n');
-    if (texto0) for (const f of [...produtosCitados(texto0, fontes), ...fontesDosEnderecos(texto0, fontes), ...(t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : [])]) if (!fatos.includes(f)) fatos.push(f);
-    const referencias = fatos.map(f => ({ id: f.id, versao: f.versao }));
-    if (!await p.revalidarFontes(t, referencias)) return apoio("FONTES_RETIRADAS_OU_ALTERADAS", fatos);
-    if (p.respostaRedigida && !validarTextoRedigidoIA(texto0, fatos, pessoasInformadas([...(contextoRecente ?? []).filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta]))) return semFundamento('RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', fatos);
-    const texto = p.respostaRedigida ? incluirLinksCompra(texto0, fatos, t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : []) : fatos.map(f => f.conteudo).join("\n");
-    if (texto.length > 4096) return apoio("RESPOSTA_EXCESSIVA", fatos);
-    return salvar({ estado: contexto.modo === "simulacao" ? "simulado" : "rascunho", texto, fontes: referencias, ...(p.respostaRedigida ? {motivo:MOTIVO_RESPOSTA_REDIGIDA} : {}), enviosReais: false });
+    const clientes = [...(contextoRecente ?? []).filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta];
+    const pessoas = pessoasInformadas(clientes), jaEnviado = (contextoRecente ?? []).filter(m => m.autor === 'ia').map(m => m.texto).join('\n');
+    const cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
+    // Resposta barrada por dado sem fonte ou por um veto da Grazing: uma segunda
+    // tentativa, com o motivo, antes de passar para a equipe. Se ela também for
+    // barrada, ou se o limite de chamadas não deixar, vale o motivo da primeira.
+    let correcao = '', barrada: { motivo: string; fatos: FonteIA[] } | null = null;
+    for (;;) {
+      let resposta: Awaited<ReturnType<PortasIA['provedor']>>;
+      try { resposta = await chamar(signal => p.provedor({ sistema: sistema + correcao, perguntaNaoConfiavel: t.pergunta, fontes: structuredClone(fontes),...(contextoRecente?{contextoRecente}:{}),...(imagem?{imagem}:{}),...(referenciaOperacional?{referenciaOperacional}:{}) }, signal)); }
+      catch (e) { if (barrada) return semFundamento(barrada.motivo, barrada.fatos); throw e; }
+      if (barrada && (resposta.truncada || resposta.pedirApoio)) return semFundamento(barrada.motivo, barrada.fatos);
+      if (resposta.truncada || resposta.pedirApoio) return apoio(resposta.truncada ? "RESPOSTA_TRUNCADA" : "PROVEDOR_SOLICITOU_APOIO", fontes);
+      const escolhidas = Array.isArray(resposta.selecoes) ? resposta.selecoes.map(s => fontes.find(f => f.id === s.id && f.versao === s.versao && fonteVigente(f, t, agora()))) : [];
+      if (!Array.isArray(resposta.selecoes) || !resposta.selecoes.length || resposta.selecoes.length > MAX_FONTES_RESPOSTA || escolhidas.some(f => !f) || new Set(resposta.selecoes.map(s => s.id)).size !== resposta.selecoes.length) return semFundamento(barrada?.motivo ?? "RESPOSTA_SEM_FUNDAMENTO", barrada?.fatos ?? fontes);
+      const fatos = escolhidas as FonteIA[];
+      // Produto ou endereço citado sem a fonte indicada: a fonte, já consultada, entra
+      // como prova. Item de composição fica com a quantidade da referência.
+      const texto0 = p.respostaRedigida && typeof resposta.texto === 'string' ? ajustarQuantidades(resposta.texto, fontes) : '';
+      if (texto0) for (const f of [...produtosCitados(texto0, fontes), ...fontesDosEnderecos(texto0, fontes), ...(t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : [])]) if (!fatos.includes(f)) fatos.push(f);
+      const referencias = fatos.map(f => ({ id: f.id, versao: f.versao }));
+      if (!await p.revalidarFontes(t, referencias)) return apoio("FONTES_RETIRADAS_OU_ALTERADAS", fatos);
+      if (p.respostaRedigida) {
+        const veto = validarTextoRedigidoIA(texto0, fatos, pessoas) ? vetoQuebrado(texto0, { fontes: fatos, cliente: clientes, cidades }) : { veto: 0, motivo: 'citou número, link, valor ou condição que não está nas fontes' };
+        if (veto) {
+          const motivo = veto.veto ? CODIGO_VETO[veto.veto] ?? 'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO' : 'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO';
+          if (barrada) return semFundamento(motivo, fatos);
+          barrada = { motivo, fatos };
+          correcao = `\nSua primeira resposta a esta mensagem foi barrada antes de sair: ${veto.veto ? `quebrou o veto ${veto.veto} das Regras da Grazing (${veto.motivo})` : veto.motivo}. Ela dizia: «${texto0.slice(0, 600)}». Escreva outra resposta sem isso, usando só as fontes. Se não houver como, use {"selecoes":[],"pedirApoio":true}.`;
+          continue;
+        }
+      }
+      const texto = p.respostaRedigida ? incluirLinksCompra(texto0, fatos, t.tema === 'produto' ? completarSugestoes(texto0, fontes, jaEnviado) : []) : fatos.map(f => f.conteudo).join("\n");
+      if (texto.length > 4096) return apoio("RESPOSTA_EXCESSIVA", fatos);
+      return salvar({ estado: contexto.modo === "simulacao" ? "simulado" : "rascunho", texto, fontes: referencias, ...(p.respostaRedigida ? {motivo:MOTIVO_RESPOSTA_REDIGIDA} : {}), enviosReais: false });
+    }
   } catch { return apoio("PROVEDOR_OU_LIMITE_INDISPONIVEL", fontes); }
 }
