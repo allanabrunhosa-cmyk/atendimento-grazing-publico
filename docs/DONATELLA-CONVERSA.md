@@ -44,8 +44,10 @@ loja fora do ar, o caminho anterior continua usando as especificações do HUB.
 ## Para ligar
 
 1. Publicar o código. Sem a chave, só o catálogo muda.
-2. No painel, ajustar os limites do agente. Os atuais (3 chamadas, 15 s por chamada,
-   45 s no total) permitem uma consulta e uma resposta. Sugestão: 6 chamadas, 30 s e 90 s.
+2. Limites do agente: os atuais (3 chamadas ao modelo, 15 s por chamada, 45 s no total)
+   bastam para consultar, responder e corrigir uma vez. Consultas e conhecimento não
+   contam. O teto aceito na configuração é 5 chamadas e 60 s; o painel não tem campo para isso.
+   Medido em 09/12/2026: cerca de 1,4 s por chamada.
 3. Revisar o prompt central. O trecho "como funciona" descreve o caminho anterior
    ("o sistema já buscou as fontes", "ao pedir apoio, nada é enviado").
 4. Gravar `conversaDonatella: true` em `operacao.json`, com cópia prévia, e reiniciar o contêiner.
