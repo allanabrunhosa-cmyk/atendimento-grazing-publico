@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { buscarNoCatalogoSite, buscarPaginasSite, cepDoTexto, janelasDoDia, criarLeitorSite, modoCheckout, regrasCheckout, textoCheckout, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
+import { buscarNoCatalogoSite, buscarPaginasSite, cepDoTexto, dataDoTexto, janelasDoDia, criarLeitorSite, modoCheckout, regrasCheckout, textoCheckout, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
 import { sistemaConversa } from '../../src/lib/atendimento/ia-conversa';
 import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-fundamentada';
 import type { TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
@@ -213,5 +213,21 @@ describe('janelas de horário de cada dia, como o checkout oferece', () => {
     expect(fonte.conteudo).toContain('- sábado 19/12: 8h-9h, 19h-20h');
     expect(fonte.conteudo).toContain('- domingo 20/12: 8h-9h, 16h-17h');
     expect(fonte.conteudo).toContain('- segunda 21/12, terça 22/12: 8h-9h, 19h-20h');
+  });
+});
+
+describe('dia específico que o cliente disse', () => {
+  it('lê a data com ou sem ano; sem ano vale a próxima ocorrência', () => {
+    expect(dataDoTexto('20/12/2026', '2026-12-10')).toBe('2026-12-20');
+    expect(dataDoTexto('dia 20/12', '2026-12-10')).toBe('2026-12-20');
+    expect(dataDoTexto('17/01', '2026-12-10')).toBe('2027-01-17');
+    expect(dataDoTexto('2026-12-31', '2026-12-10')).toBe('2026-12-31');
+    expect(dataDoTexto('31/02/2027', '2026-12-10')).toBeNull();
+    expect(dataDoTexto('sábado', '2026-12-10')).toBeNull();
+  });
+  it('sem data, a consulta manda perguntar o dia ao cliente', async () => {
+    const a = ambienteComercial({ resolverWoo: async () => { throw Error('SEM_REDE'); } });
+    expect((await a.servico.fontesHorariosDia(tarefa, 'sábado', sinal()))[0].conteudo).toContain('Pergunte ao cliente');
+    expect((await a.servico.fontesHorariosDia(tarefa, '01/01/2020', sinal()))[0].conteudo).toContain('já passou');
   });
 });

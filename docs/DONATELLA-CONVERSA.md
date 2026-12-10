@@ -99,3 +99,7 @@ Para voltar: remover a chave e reiniciar.
 ### Janelas de horário por dia
 
 O leitor do checkout pergunta ao site, para cada um dos próximos 14 dias que o calendário aceita, quais janelas ele oferece (`exwf_time_delivery_slots`, a mesma chamada que a tela faz quando o cliente escolhe a data), em Entrega e em Retirada. A fonte `site_checkout` lista as janelas por dia, juntando dias seguidos iguais; assim o primeiro e o último horário de um domingo ou de uma data especial vêm do site, sem regra escrita à mão. A leitura fica guardada 15 minutos e a primeira leitura termina por trás mesmo se a chamada que a pediu desistir.
+
+### Dia específico consultado na hora
+
+`horarios_disponiveis` recebe a data que o cliente disse e consulta o checkout do site naquele momento (`LeitorSite.dia`): se o calendário aceita o dia em Entrega e em Retirada e quais janelas oferece. O bloco do checkout serve de padrão por dia da semana; a data dita pelo cliente é sempre conferida antes de confirmar horário. A consulta de um mesmo dia fica guardada 3 minutos. Checkout, páginas e catálogo são relidos a cada 5 minutos, então uma mudança no site chega à Donatella em até 5 minutos, sem aviso manual.

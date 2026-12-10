@@ -7,7 +7,7 @@ import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
-import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
+import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,dataDoTexto,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
 export type ProdutoHubLeitura={id:string;nome:string;especificacao:string;sku:string|null;versao:string|null;wooProdutoId:number|null;wooVariacaoId:number|null;consultadoEm:string};
@@ -199,7 +199,7 @@ export function fonteIndicePaginasSite(t:TarefaIA,paginas:readonly PaginaSite[],
 export function fonteCheckoutSite(t:TarefaIA,c:CheckoutSite,agora:number):FonteIA{
  // Dias seguidos com as mesmas janelas viram uma linha só, para caber e ficar fácil de ler.
  const porDia=(m:ModoCheckout)=>{const grupos:{dias:string[];janelas:string}[]=[];for(const d of m.dias??[]){const j=d.janelas.join(', '),u=grupos.at(-1);if(u&&u.janelas===j)u.dias.push(`${d.dia} ${d.data.slice(0,5)}`);else grupos.push({dias:[`${d.dia} ${d.data.slice(0,5)}`],janelas:j});}return grupos.map(g=>`  - ${g.dias.join(', ')}: ${g.janelas}`).join('\n');};
- const modo=(nome:string,m:ModoCheckout|null)=>m?`Opção ${nome}: primeira data que o calendário aceita: ${m.primeiraData||'não informada'}. Datas bloqueadas no calendário (não dá para escolher): ${m.datasIndisponiveis.join(', ')||'nenhuma'}.`+(m.dias?.length?`\n Janelas de horário que o checkout oferece em cada dia (a primeira é o primeiro horário, a última é o último):\n${porDia(m)}\n Para datas além dessas, o dia da semana costuma seguir o mesmo padrão; diga isso e peça para o cliente conferir no checkout.`:` Janelas de horário oferecidas: ${m.horarios.join(', ')||'não informadas'}.`):'';
+ const modo=(nome:string,m:ModoCheckout|null)=>m?`Opção ${nome}: primeira data que o calendário aceita: ${m.primeiraData||'não informada'}. Datas bloqueadas no calendário (não dá para escolher): ${m.datasIndisponiveis.join(', ')||'nenhuma'}.`+(m.dias?.length?`\n Janelas de horário que o checkout oferece em cada dia (a primeira é o primeiro horário, a última é o último):\n${porDia(m)}\n Isso serve de padrão por dia da semana. Assim que o cliente disser o dia que quer, consulte horarios_disponiveis com a data antes de confirmar horário: o dia pode ter regra própria.`:` Janelas de horário oferecidas: ${m.horarios.join(', ')||'não informadas'}.`):'';
  return fonteSite(t,'site_checkout',[`Checkout do site, lido agora como um cliente (é o que vale para data, horário, entrega, retirada e pagamento).`,modo('Entrega',c.entrega),modo('Retirada',c.retirada),c.regras.length?'Regras de data do checkout:\n'+c.regras.map(r=>'- '+r).join('\n'):'',c.texto?'Texto da tela do checkout: '+c.texto:''].filter(Boolean).join('\n'),agora);
 }
 /** Produto como o site mostra. O cadastro do HUB entra só como complemento. */
@@ -234,6 +234,19 @@ export class ServicoComercialOperacao{
   if(!this.site)return [];
   const agora=this.agora(),paginas=await this.site.paginas(signal);
   return buscarPaginasSite(paginas,consulta).map(p=>fontePaginaSite(t,p,agora,9000));
+ }
+ /** Dia específico consultado na hora no checkout do site, nas opções Entrega e Retirada. */
+ async fontesHorariosDia(t:TarefaIA,argumento:string,signal:AbortSignal):Promise<FonteIA[]>{
+  if(!this.site)return [];
+  const agora=this.agora(),hoje=new Date(agora-3*3_600_000).toISOString().slice(0,10),iso=dataDoTexto(argumento,hoje);
+  if(!iso)return [fonteSite(t,'site_horarios_sem_data','Para consultar os horários no checkout do site é preciso o dia. Pergunte ao cliente para que dia ele quer e consulte de novo com a data (dia/mês/ano).',agora)];
+  const id='site_horarios_'+iso.replace(/-/gu,'');
+  if(iso<hoje)return [fonteSite(t,id,`A data ${iso.split('-').reverse().join('/')} já passou. Confirme o dia com o cliente.`,agora)];
+  try{
+   const d=await this.site.dia(iso,signal),regras=(await this.site.checkout(signal).catch(()=>null))?.regras.filter(r=>r.includes(d.data))??[];
+   const opcao=(nome:string,j:string[]|null)=>j?`${nome}: o checkout oferece as janelas ${j.join(', ')} (primeiro horário ${j[0]}, último ${j.at(-1)}).`:`${nome}: o checkout NÃO deixa escolher esse dia nessa opção.`;
+   return [fonteSite(t,id,`Checkout do site consultado agora para ${d.dia}, ${d.data}. ${opcao('Entrega',d.entrega)} ${opcao('Retirada',d.retirada)}${regras.length?' Regras desse dia no checkout: '+regras.join(' '):''} É o que vale para esse dia, mesmo que seja diferente do padrão do dia da semana.`,agora)];
+  }catch{return [fonteSite(t,id,'O checkout do site não respondeu agora para esse dia. Diga o padrão do dia da semana que você já tem e avise que a confirmação do horário aparece no checkout ao escolher a data.',agora)];}
  }
  /** Frete como o cliente vê no checkout do site. Sem CEP, a fonte diz o que pedir ao cliente. */
  async fontesFrete(t:TarefaIA,argumento:string,signal:AbortSignal):Promise<FonteIA[]>{
