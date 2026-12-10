@@ -178,7 +178,8 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
       if (!Array.isArray(recente) || recente.length > 20 || recente.some(m => !['cliente', 'humano', 'ia'].includes(m.autor) || typeof m.texto !== 'string' || m.texto.length > 2000)) return apoio('CONTEXTO_RECENTE_INVALIDO');
       historico = recente;
       // Conhecimento fora do ar não impede a conversa: as consultas e a equipe continuam disponíveis.
-      const lidas = await chamar(() => p.conhecimento(t), true).catch(() => [] as FonteIA[]);
+      // Leitura do banco, sem custo: não gasta o limite de chamadas, que fica todo para o modelo.
+      const lidas = await ler(() => p.conhecimento(t)).catch(() => [] as FonteIA[]);
       const deApoio = p.apoio ? await p.apoio(t) : [];
       const base = [...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
       const imagem = await p.imagem?.(t);
