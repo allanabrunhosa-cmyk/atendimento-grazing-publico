@@ -1,0 +1,64 @@
+# Donatella — núcleo de conversa
+
+Iniciado em 09/12/2026. Motivo: em 14 dias, a Donatella respondeu 44% das mensagens;
+22% foram para a equipe sem resposta ao cliente.
+
+## O que muda
+
+Com a chave privada `conversaDonatella: true` em `operacao.json`:
+
+- O modelo recebe a conversa como diálogo e decide o que consultar. As consultas são
+  ferramentas: `buscar_produtos`, `consultar_pedido`, `condicoes_entrega`,
+  `horarios_disponiveis` e `consultar_conhecimento`. As skills habilitadas definem
+  quais ficam disponíveis.
+- `chamar_equipe` abre o caso para a equipe. O cliente não fica sabendo: recebe só uma
+  frase natural ("vou verificar e já te retorno"). Falha do modelo ou resposta recusada
+  duas vezes mandam a mesma frase padrão, uma vez. A equipe só é citada se o cliente
+  pediu para falar com uma pessoa.
+- A resposta não precisa mais citar fonte. O código confere só dinheiro, link e
+  promessa (`problemaRespostaConversa`) e as travas das Regras da Grazing (`vetoQuebrado`).
+- Antes do envio, as consultas guardadas na decisão são refeitas e o texto é conferido de novo.
+- O prompt legado (`promptReferencia`) não vai para o modelo.
+
+Continuam iguais, antes do modelo: alergia, pedido de atendente, fora do horário,
+mídia sem transcrição confiável, pedido corporativo, dificuldade no site e casos de
+pedido classificados por palavra. Pedido de atendente agora avisa o cliente.
+
+Sem a chave, vale o caminho anterior. A única mudança sem chave é o catálogo.
+
+## Catálogo
+
+Produto do HUB sem anúncio no site não é mais oferecido, nos dois caminhos. Causa: a
+view comercial do HUB traz todo produto ativo, inclusive os de outros canais. Com a
+loja fora do ar, o caminho anterior continua usando as especificações do HUB.
+
+## Arquivos
+
+- `src/lib/atendimento/ia-conversa.ts`: instruções, ferramentas e o laço da conversa. Módulo puro.
+- `ia-orquestrador.ts`: porta `conversa` e função `conversar`.
+- `ia-orquestrador-direto.ts`: `criarModeloConversaDireto`.
+- `operacao-agente.ts`: `consultarConversa`, `permitidasConversa` e a conferência no envio.
+- `operacao-comercial.ts`: `fontesProdutosConversa`.
+- Testes: `testes/atendimento/ia-conversa.test.ts`.
+
+## Para ligar
+
+1. Publicar o código. Sem a chave, só o catálogo muda.
+2. No painel, ajustar os limites do agente. Os atuais (3 chamadas, 15 s por chamada,
+   45 s no total) permitem uma consulta e uma resposta. Sugestão: 6 chamadas, 30 s e 90 s.
+3. Revisar o prompt central. O trecho "como funciona" descreve o caminho anterior
+   ("o sistema já buscou as fontes", "ao pedir apoio, nada é enviado").
+4. Gravar `conversaDonatella: true` em `operacao.json`, com cópia prévia, e reiniciar o contêiner.
+5. Acompanhar `agente_tarefa` por motivo: `RESPOSTA_CONVERSA` contra `aguardando_apoio`.
+
+Para voltar: remover a chave e reiniciar.
+
+## Pendências
+
+- O teste do painel (`testarAgente`) ainda usa o caminho anterior. A reserva de custo
+  do teste aceita uma chamada só; a conversa faz mais de uma.
+- Passagens decididas por palavra antes do modelo (venda corporativa, casos de
+  pedido, desconto) continuam sem aviso ao cliente, exceto o pedido de atendente.
+- Salvar a configuração descarta as mensagens na fila (`AGENTE_CONFIGURACAO_ALTERADA`).
+- Nenhuma conversa real foi reprocessada: o repositório proíbe testar com dados reais.
+  O comportamento com o modelo real ainda não foi observado.

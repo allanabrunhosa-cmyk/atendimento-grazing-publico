@@ -1,8 +1,10 @@
 import "server-only";
-import { ajustarQuantidades, completarSugestoes, fontesDosEnderecos, incluirLinksCompra, MOTIVO_RESPOSTA_REDIGIDA, produtosCitados, validarTextoRedigidoIA } from './ia-resposta-fundamentada';
+import { conversarIA, MOTIVO_RESPOSTA_CONVERSA, type ConsultaConversa, type NomeConsulta } from './ia-conversa';
+import type { FerramentaIA as DefinicaoFerramentaIA, MensagemIA, RespostaIADireta } from './ia-provedor-tipos';
+import { ajustarQuantidades, problemaRespostaConversa, completarSugestoes, fontesDosEnderecos, incluirLinksCompra, MOTIVO_RESPOSTA_REDIGIDA, produtosCitados, validarTextoRedigidoIA } from './ia-resposta-fundamentada';
 import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-venda';
 import { pessoasInformadas } from './pessoas-informadas';
-import { AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
+import { AVISO_HUMANO, AVISO_PASSAGEM, AVISO_VERIFICANDO, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
 import { CIDADES_ENTREGA_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
 import { vetoQuebrado } from './vetos-grazing';
 import { CODIGO_VETO } from './vetos-rotulos';
@@ -17,7 +19,7 @@ export type FonteIA = { id: string; versao: number; empresaId: string; clienteId
 export type FerramentaIA = "search_products" | "get_order" | "delivery_conditions" | "available_slots";
 export type ReferenciaFonteIA = { id: string; versao: number };
 export type PendenciaApoioIA = { estado: "apoio_pendente"; motivo: string; fontes: ReferenciaFonteIA[]; falha?: "APOIO_INDISPONIVEL"; motivoOriginalNaoPreservado?: true; casoId?: never; /** Aviso ao cliente que acompanha a passagem (caso de pedido). Só sai depois que o caso abre. */ texto?: string; enviosReais: false };
-export type DecisaoIA = PendenciaApoioIA | { estado: "rascunho" | "simulado" | "aguardando_apoio" | "invalidado"; motivo?: string; texto?: string; fontes: ReferenciaFonteIA[]; casoId?: string; enviosReais: false };
+export type DecisaoIA = PendenciaApoioIA | { estado: "rascunho" | "simulado" | "aguardando_apoio" | "invalidado"; motivo?: string; texto?: string; fontes: ReferenciaFonteIA[]; casoId?: string; /** Consultas que o modelo fez na conversa. São refeitas antes do envio. */ consultas?: ConsultaConversa[]; enviosReais: false };
 export type RegistroIA = { tarefa: TarefaIA; lease: string; leaseAte: number; chamadas: number; custoReservadoCentavos: number; decisao?: DecisaoIA };
 export type LimitesIA = { maxChamadas: number; custoPorChamadaCentavos: number; maxCustoCentavos: number; maxDuracaoMs: number; timeoutChamadaMs: number };
 export type RepositorioIA = {
@@ -36,6 +38,14 @@ export type PortasIA = {
   /** Respostas do consultor às dúvidas desta conversa. Entram em qualquer tema. */
   apoio?: (tarefa: TarefaIA) => Promise<FonteIA[]>;
   provedor: (pedido: { sistema: string; perguntaNaoConfiavel: string; fontes: FonteIA[]; contextoRecente?: {autor:'cliente'|'humano'|'ia';texto:string}[]; imagem?: import('./ia-direta').ImagemIA; referenciaOperacional?:string }, signal: AbortSignal) => Promise<{ selecoes: { id: string; versao: number }[]; truncada?: boolean; pedirApoio?: boolean; texto?: string }>;
+  /** Núcleo de conversa: o modelo lê o diálogo, decide as consultas e escreve a
+   * resposta. Sem esta porta, vale o caminho anterior (uma consulta fixa por assunto). */
+  conversa?: {
+    sistema: (base: readonly FonteIA[]) => string;
+    permitidas: readonly NomeConsulta[];
+    consultar: (consulta: ConsultaConversa, tarefa: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
+    modelo: (pedido: { sistema: string; mensagens: MensagemIA[]; ferramentas: DefinicaoFerramentaIA[] }, signal: AbortSignal) => Promise<RespostaIADireta>;
+  };
   /** A integração nativa deve habilitar explicitamente o contrato de redação.
    * Transportes antigos continuam restritos à seleção literal de evidências. */
   respostaRedigida?: boolean;
@@ -149,6 +159,50 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     const abortar=()=>controller.abort(); p.cancelamento?.addEventListener('abort',abortar,{once:true});
     try { return await Promise.race([executar(controller.signal), timeout]); } finally { clearTimeout(timer!);p.cancelamento?.removeEventListener('abort',abortar); }
   }
+  /** Consulta somente leitura: prazo e cancelamento, sem gastar o limite de chamadas ao modelo. */
+  async function ler<T>(executar: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const restante = limites.maxDuracaoMs - (agora() - inicio);
+    if (p.cancelamento?.aborted || restante <= 0) throw Error("IA_LIMITE_OU_CONTEXTO");
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_, rejeitar) => { timer = setTimeout(() => { controller.abort(); rejeitar(Error("IA_TIMEOUT")); }, Math.min(restante, 10000)); });
+    const abortar = () => controller.abort(); p.cancelamento?.addEventListener('abort', abortar, { once: true });
+    try { return await Promise.race([executar(controller.signal), timeout]); } finally { clearTimeout(timer!); p.cancelamento?.removeEventListener('abort', abortar); }
+  }
+  async function conversar(c: NonNullable<PortasIA['conversa']>): Promise<DecisaoIA> {
+    let historico: { autor: 'cliente' | 'humano' | 'ia'; texto: string }[] = [];
+    // Falha no meio do caminho: a equipe assume e o cliente é avisado uma vez, sem repetir o aviso.
+    const aviso = () => historico.filter(m => m.autor !== 'cliente').slice(-3).some(m => m.texto.includes(AVISO_VERIFICANDO)) ? undefined : AVISO_VERIFICANDO;
+    try {
+      const recente = await p.contextoRecente?.(t) ?? [];
+      if (!Array.isArray(recente) || recente.length > 20 || recente.some(m => !['cliente', 'humano', 'ia'].includes(m.autor) || typeof m.texto !== 'string' || m.texto.length > 2000)) return apoio('CONTEXTO_RECENTE_INVALIDO');
+      historico = recente;
+      // Conhecimento fora do ar não impede a conversa: as consultas e a equipe continuam disponíveis.
+      const lidas = await chamar(() => p.conhecimento(t), true).catch(() => [] as FonteIA[]);
+      const deApoio = p.apoio ? await p.apoio(t) : [];
+      const base = [...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
+      const imagem = await p.imagem?.(t);
+      const clientes = [...recente.filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta], cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
+      const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: 8 }, {
+        modelo: pedido => chamar(signal => c.modelo(pedido, signal)),
+        consultar: async consulta => (await ler(signal => c.consultar(consulta, t, signal))).filter(f => fonteVigente(f, t, agora()) && f.origem !== 'apoio'),
+        conferir: (texto, fontes, passagem) => {
+          const problema = problemaRespostaConversa(texto, fontes);
+          if (problema) return problema;
+          const veto = vetoQuebrado(texto, { fontes, cliente: clientes, cidades, ...(passagem ? { passagem: true as const } : {}) });
+          return veto ? `quebrou a regra ${veto.veto} da Grazing (${veto.motivo})` : null;
+        },
+      });
+      if (r.tipo === 'equipe') return apoio(r.motivo, [], r.texto);
+      if (r.tipo === 'falha') return apoio(r.motivo, [], aviso());
+      // Ficam como prova as fontes de onde saíram produto, preço e link. O texto
+      // inteiro é conferido de novo, com as consultas refeitas, antes do envio.
+      const usadas = [...new Set([...produtosCitados(r.texto, r.fontes), ...fontesDosEnderecos(r.texto, r.fontes)])];
+      const referencias = usadas.map(f => ({ id: f.id, versao: f.versao }));
+      if (!await p.revalidarFontes(t, referencias)) return apoio("FONTES_RETIRADAS_OU_ALTERADAS", usadas, aviso());
+      return salvar({ estado: contexto!.modo === "simulacao" ? "simulado" : "rascunho", texto: r.texto, fontes: referencias, motivo: MOTIVO_RESPOSTA_CONVERSA, consultas: r.consultas, enviosReais: false });
+    } catch { return apoio("PROVEDOR_OU_LIMITE_INDISPONIVEL", [], aviso()); }
+  }
   if (contexto.modo === "automatico" && !p.automaticoAutorizado) return apoio("AUTORIDADE_AUTOMATICA_NAO_LIBERADA");
   // Na retomada o consultor já respondeu: as checagens que mandaram a conversa
   // para apoio (pedido de atendente, revisão, venda e mídia) não se repetem.
@@ -162,7 +216,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   if (!retomada && respostaAutomaticaDeEmpresa(t.pergunta)) return salvar(decisao("invalidado", MOTIVO_SEM_RESPOSTA_NECESSARIA));
   // A mensagem pronta do anúncio ("Olá, Grazing Table & Co, gostaria de falar com um
   // atendente") não chama a equipe: ela se apresenta e oferece a equipe na resposta.
-  if (!retomada && aberturaGenerica(t.pergunta) !== "atendente" && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO");
+  if (!retomada && aberturaGenerica(t.pergunta) !== "atendente" && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO", [], p.conversa ? AVISO_HUMANO : undefined);
   if(p.politicaHorario?.foraHorario){
     const texto=p.politicaHorario.resposta;
     if(typeof texto!=='string'||!texto.trim()||texto.length>4000||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(texto))return apoio('FORA_HORARIO');
@@ -180,6 +234,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   if (!retomada && t.tema !== "alergia" && !propria && !t.motivoEquipe && !t.coletaCorporativa && midiaConfiavel && passagemComAviso(t.pergunta)) return passarComAviso();
   if (!retomada && (revisao || venda || t.tema === "excecao")) return apoio(venda ?? "REVISAO_HUMANA_OBRIGATORIA");
   if (!retomada && t.midia && (!t.midia.preservada || t.midia.tipo === "audio" && !t.midia.transcricaoConfiavel)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
+  if (p.conversa) return conversar(p.conversa);
   let fontes: FonteIA[];
   // A ferramenta (site) fora do ar não derruba o conhecimento aprovado: a resposta
   // sai dele, e a equipe só entra se nada servir.

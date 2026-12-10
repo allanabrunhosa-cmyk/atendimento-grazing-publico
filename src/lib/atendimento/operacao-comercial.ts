@@ -150,6 +150,24 @@ export function fontesProdutosComerciais(t:TarefaIA,produtos:ProdutoComercial[],
   return {...fonte(t,'hub_comercial_'+hash(p.hubId).toString('hex').slice(0,24),conteudo,valor,agora),...(o?{compra:{nome:p.nome,url:o.url,...(precoVisivel?{preco:precoVisivel}:{}),...(p.grupo?.tipo==='composicao'?{quantidade:p.grupo.quantidade,referencia:p.grupo.pessoas}:{}),...(sugerir?{sugerir:true as const}:{})}}:{})};
  });
 }
+/** Produto para a conversa: só os fatos, sem instruções embutidas. Quem decide o
+ * que fazer com eles é o modelo, pelas instruções da conversa. */
+export function fontesProdutosConversa(t:TarefaIA,produtos:ProdutoComercial[],agora:number):FonteIA[]{
+ return produtos.flatMap(p=>{
+  const o=p.oferta;if(!o)return [];
+  const preco=o.preco&&o.preco.moeda==='BRL'?`${o.preco.tipo==='a_partir'?'a partir de ':''}${new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(o.preco.valor)).replace(/s/gu,' ')}`:undefined;
+  const grupo=p.grupo?.tipo==='composicao'?`
+Faz parte da composição de referência para ${p.grupo.pessoas} pessoas: ${p.grupo.quantidade}× deste produto.`:p.grupo?.tipo==='proxima'?`
+Não é a medida exata para o grupo: ${p.grupo.unidades}× somam ${p.grupo.unidades*p.grupo.capacidade} pessoas.`:'';
+  const conteudo=`Produto: ${p.nome}
+Descrição: ${p.especificacao.slice(0,1800)}
+Preço no site: ${preco??'depende das opções escolhidas na página'}
+Link oficial: ${o.url}
+Compra no site: ${o.disponibilidade??'consulte as opções na página'}${o.tipo==='variavel'?' (o cliente escolhe as opções na página)':''}. Estar disponível para compra não garante entrega em uma data ou CEP.${grupo}`;
+  const valor={hubId:p.hubId,nome:p.nome,especificacao:p.especificacao,versao:p.fonteHub.versao,...(p.grupo?{grupo:p.grupo}:{}),oferta:{produto:o.produtoId,variacao:o.variacaoId,url:o.url,preco:o.preco,compravel:o.compravel,disponibilidade:o.disponibilidade}};
+  return [{...fonte(t,'hub_comercial_'+hash(p.hubId).toString('hex').slice(0,24),conteudo,valor,agora),compra:{nome:p.nome,url:o.url,...(preco?{preco}:{})}}];
+ });
+}
 /** Já dá para sugerir: o cliente disse para quantas pessoas é ou pediu um produto
  * pelo nome. "Quero uma tábua" ainda não diz o tamanho. */
 export function podeSugerirProdutos(busca:string,produtos:readonly {nome:string}[]){
@@ -277,10 +295,19 @@ export class ServicoComercialOperacao{
  }
  async fontesProdutos(t:TarefaIA,signal:AbortSignal,contexto:string[]=[],composicoes?:()=>Promise<readonly string[]>):Promise<FonteIA[]>{
   const busca=[...contexto.slice(-4).map(v=>v.slice(0,180)),t.pergunta].join(' ').slice(-1000),r=await this.buscar(busca,signal,composicoes),agora=this.agora();
-  return [...fontesProdutosComerciais(t,r.produtos,agora,podeSugerirProdutos(busca,r.produtos)),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
+  // Produto sem anúncio no site não é oferecido: o cliente não teria onde comprar nem
+  // preço para ver. Com a loja fora do ar, as especificações do HUB continuam valendo.
+  const produtos=this.woo&&!this.falha?r.produtos.filter(p=>p.oferta):r.produtos;
+  return [...fontesProdutosComerciais(t,produtos,agora,podeSugerirProdutos(busca,produtos)),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
  }
- async fontesPedido(i:IdentidadeOperacao,t:TarefaIA,signal:AbortSignal):Promise<FonteIA[]>{
-  const r=await this.pedidos(i,t.conversaId,numeroPedidoNaPergunta(t.pergunta),signal,t.clienteId);if(r.estado!=='consultado')throw Error('WOO_PEDIDO_NAO_VINCULADO');
+ /** Busca pedida pelo modelo na conversa. Só entra produto com anúncio conferido no site. */
+ async fontesProdutosConversa(t:TarefaIA,consulta:string,signal:AbortSignal,composicoes?:()=>Promise<readonly string[]>):Promise<FonteIA[]>{
+  const busca=consulta.replace(/[ -]/g,' ').trim().slice(0,200);if(!busca)return [];
+  const r=await this.buscar(busca,signal,composicoes),agora=this.agora();
+  return [...fontesProdutosConversa(t,r.produtos,agora),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
+ }
+ async fontesPedido(i:IdentidadeOperacao,t:TarefaIA,signal:AbortSignal,numero?:string):Promise<FonteIA[]>{
+  const r=await this.pedidos(i,t.conversaId,numero!==undefined?(/^#?[A-Za-z0-9_-]{1,40}$/.test(numero)?numero:''):numeroPedidoNaPergunta(t.pergunta),signal,t.clienteId);if(r.estado!=='consultado')throw Error('WOO_PEDIDO_NAO_VINCULADO');
   return r.pedidos.map(p=>fonte(t,'woo_pedido_'+hash(p.numero).toString('hex').slice(0,24),`Pedido #${p.numero}, feito em ${p.data}: ${p.status.rotulo}. Itens comprados: ${p.itens.map(v=>`${v.quantidade} × ${v.nome}`).join('; ')}. Modalidade: ${p.modalidadeEntrega}. ${p.agendamento??'Agendamento não informado.'} ${p.rastreio??'Rastreio não informado.'} ${r.mensagem}`,{numero:p.numero,data:p.data,status:p.status,itens:p.itens,modalidade:p.modalidadeEntrega,agendamento:p.agendamento,rastreio:p.rastreio},this.agora()));
  }
 }

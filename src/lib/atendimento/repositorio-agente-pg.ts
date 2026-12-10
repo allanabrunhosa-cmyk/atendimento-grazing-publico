@@ -1,5 +1,6 @@
 import 'server-only';
 import {MOTIVO_RESPOSTA_REDIGIDA} from './ia-resposta-fundamentada';
+import {MOTIVO_RESPOSTA_CONVERSA} from './ia-conversa';
 import {clienteInforma,coletaCorporativa,dadosDeOrcamento,estadoVenda,motivoVendaEquipe,pedidoOrcamento,VENDA_LIVRE,type EstadoVenda,type MotivoVendaEquipe} from './encaminhamento-venda';
 import {SKILL_CONSULTORA_VENDAS} from './skill-consultora-vendas';
 import {ALERGIA,MUDANCA_PEDIDO_FEITO,PROBLEMA_NO_PEDIDO,RECLAMACAO} from './passagem-avisada';
@@ -321,7 +322,7 @@ export class RepositorioAgentePg implements RepositorioIA {
   const cfg=await travarConfiguracaoTx(tx);
   const a=(await tx.query<{decisao:DecisaoIA|null;configuracao_versao:string}>(`SELECT decisao,configuracao_versao FROM atendimento_operacao.agente_tarefa WHERE id=$1 AND empresa_id=$2 AND hash=$3 AND lease=$4 AND lease_ate>$5 FOR UPDATE`,[t.id,this.empresaId,hashTarefa(t),lease,new Date(agora)])).rows[0];if(!a)return null;if(a.decisao&&a.decisao.estado!=='apoio_pendente')return a.decisao;
   const c=(await tx.query<{estado:string;versao:string}>('SELECT estado,versao FROM atendimento_operacao.conversa WHERE id=$1 FOR SHARE',[t.conversaId])).rows[0];let final:DecisaoIA=c?.estado==='ia'&&Number(c.versao)===t.versao&&a.configuracao_versao===cfg.versao?d:{estado:'invalidado',motivo:'CONTEXTO_OU_CONFIGURACAO_INVALIDO',fontes:[],enviosReais:false};
-  if(final.estado==='rascunho'&&final.texto&&final.motivo!=='FORA_HORARIO'&&final.motivo!==MOTIVO_RESPOSTA_REDIGIDA){
+  if(final.estado==='rascunho'&&final.texto&&final.motivo!=='FORA_HORARIO'&&final.motivo!==MOTIVO_RESPOSTA_REDIGIDA&&final.motivo!==MOTIVO_RESPOSTA_CONVERSA){
    const estilizado=comporTextoAgente([final.texto],cfg.tom??TOM_AGENTE_PADRAO);
    final=estilizado.length<=4096?{...final,texto:estilizado}:{estado:'invalidado',motivo:'AGENTE_ESTILO_LIMITE_EXCEDIDO',fontes:final.fontes,enviosReais:false};
   }

@@ -1,6 +1,6 @@
 import 'server-only';
 import {FalhaProvedorIA,type ConsumoIA,type PedidoIADireta,type ProvedorIA,type ChamadaIA,type ImagemIA} from './ia-provedor-tipos';
-export const ferramentasConhecidasIA=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products']);
+export const ferramentasConhecidasIA=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products','buscar_produtos','consultar_pedido','condicoes_entrega','horarios_disponiveis','consultar_conhecimento','chamar_equipe']);
 export const identificadorIA=/^[A-Za-z0-9_-]{1,200}$/;
 export const objetoIA=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 export function falharRespostaIA():never{throw Error('IA_RESPOSTA_INVALIDA');}
@@ -12,7 +12,7 @@ export function validarPedidoIA(p:PedidoIADireta,provedor:ProvedorIA){
  if(p.chave.length>512||/[\r\n]/.test(p.chave)||!modeloCompativelIA(provedor,p.modelo)||!Number.isInteger(p.maxTokens)||p.maxTokens<1||p.maxTokens>8192||typeof p.sistema!=='string'||p.sistema.length>128000||!Array.isArray(p.mensagens)||!p.mensagens.length||p.mensagens.length>100)throw Error('IA_PEDIDO_INVALIDO');
  if(p.signal?.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
  try{
-  const nomes=new Set<string>();for(const f of p.ferramentas??[]){if(f.type!=='function'||!objetoIA(f.function)||!ferramentasConhecidasIA.has(f.function.name)||nomes.has(f.function.name)||typeof f.function.description!=='string'||f.function.description.length>8000||!objetoIA(f.function.parameters)||f.function.parameters.type!=='object')falharRespostaIA();nomes.add(f.function.name);}if(nomes.size>5)falharRespostaIA();
+  const nomes=new Set<string>();for(const f of p.ferramentas??[]){if(f.type!=='function'||!objetoIA(f.function)||!ferramentasConhecidasIA.has(f.function.name)||nomes.has(f.function.name)||typeof f.function.description!=='string'||f.function.description.length>8000||!objetoIA(f.function.parameters)||f.function.parameters.type!=='object')falharRespostaIA();nomes.add(f.function.name);}if(nomes.size>8)falharRespostaIA();
   const pendentes=new Set<string>(),vistos=new Set<string>();
   for(const m of p.mensagens){
    if(!['user','assistant','tool'].includes(m.role)||m.content!==null&&(typeof m.content!=='string'||m.content.length>64000))falharRespostaIA();
