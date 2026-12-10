@@ -154,3 +154,18 @@ describe('frete como o checkout do site calcula', () => {
     expect(cepDoTexto('11 99999-0000')).toBeNull();
   });
 });
+
+describe('leitura vencida do site não segura a conversa', () => {
+  it('devolve a última leitura na hora e renova por trás', async () => {
+    let agora = 0, lojaAtual = loja.slice(0, 2), soltar: () => void = () => undefined;
+    const transporte = vi.fn<typeof fetch>(async u => { const url = new URL(String(u)); if (agora > 0) await new Promise<void>(r => { soltar = r; }); return url.pathname.endsWith('/wc/store/v1/products') ? Response.json(lojaAtual) : responder(url); });
+    const leitor = criarLeitorSite(site, transporte, () => agora);
+    expect(await leitor.catalogo(sinal())).toHaveLength(2);
+    agora = 6 * 60_000; lojaAtual = loja;
+    expect(await leitor.catalogo(sinal())).toHaveLength(2);
+    await leitor.catalogo(sinal());
+    expect(transporte).toHaveBeenCalledTimes(2);
+    soltar(); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
+    expect(await leitor.catalogo(sinal())).toHaveLength(3);
+  });
+});
