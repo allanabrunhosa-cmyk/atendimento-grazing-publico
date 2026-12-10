@@ -9,7 +9,10 @@ export type FreteSite =
   | { situacao: 'calculado'; cep: string; endereco: string; valor: string }
   | { situacao: 'fora_da_area'; cep: string; endereco: string }
   | { situacao: 'cep_nao_encontrado' | 'falta_rua' | 'indisponivel'; cep: string };
-export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
+/** O que o checkout mostra em cada opção (Entrega ou Retirada), lido como visitante. */
+export type ModoCheckout = { rotuloData: string; primeiraData: string; datasIndisponiveis: string[]; horarios: string[] };
+export type CheckoutSite = { texto: string; entrega: ModoCheckout | null; retirada: ModoCheckout | null; regras: string[] };
+export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; checkout: (signal: AbortSignal) => Promise<CheckoutSite>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
 /** Tira o CEP de um texto livre: "04548-004", "cep 04548004, rua tal". O resto é a rua, se houver. */
 export function cepDoTexto(texto: string): { cep: string; rua: string } | null {
   const m = /(?<!\d)(\d{5})[-. ]?(\d{3})(?!\d)/u.exec(texto);
@@ -19,7 +22,50 @@ export function cepDoTexto(texto: string): { cep: string; rua: string } | null {
 }
 
 /** Páginas de informação lidas para a conversa, na ordem em que ajudam o cliente. */
-export const PAGINAS_SITE = ['faq-perguntas-frequentes', 'fale-conosco', 'ingredientes', 'tempo-de-garantia', 'corporativo', 'sobre'] as const;
+export const PAGINAS_SITE = ['pedir', 'faq-perguntas-frequentes', 'fale-conosco', 'ingredientes', 'tempo-de-garantia', 'corporativo', 'sobre'] as const;
+/** Páginas de máquina, sem informação para o cliente. Todas as outras páginas publicadas são lidas. */
+const PAGINAS_TECNICAS = new Set(['checkout', 'checkout-multi', 'carrinho', 'cart', 'minha-conta', 'my-account', 'finalizar-compra']);
+export const paginaPrincipal = (slug: string) => (PAGINAS_SITE as readonly string[]).includes(slug);
+const dataBr = (iso: string) => iso.split('-').reverse().join('/');
+const METODO: Record<string, string> = { delivery: 'entrega', takeaway: 'retirada', dinein: 'consumo no local' };
+/** Lê do HTML do checkout o que o cliente vê na escolha de data e horário de uma opção. */
+export function modoCheckout(html: string): ModoCheckout | null {
+  const semEntidade = (v: string) => v.replace(/&quot;/gu, '"').replace(/&amp;/gu, '&');
+  const campo = /<input[^>]*id="exwfood_date_deli"[^>]*>/u.exec(html)?.[0];
+  if (!campo) return null;
+  const lista = (texto: string | undefined): string[] => { try { const v: unknown = JSON.parse(semEntidade(texto ?? '[]')); return Array.isArray(v) ? v.filter((d): d is string => typeof d === 'string') : []; } catch { return []; } };
+  const primeira = /data-mindate="(\d{4}-\d{2}-\d{2})"/u.exec(campo)?.[1] ?? '';
+  const indisponiveis = lista(/data-disdate="([^"]*)"/u.exec(campo)?.[1]).flatMap(d => { const m = /^(\d{2})-(\d{2})-(\d{4})$/u.exec(d); return m ? [`${m[3]}-${m[2]}-${m[1]}`] : []; }).filter(d => !primeira || d >= primeira).sort();
+  const seletor = semEntidade(/<select[^>]*id="exwfood_time_deli"[^>]*>/u.exec(html)?.[0] ?? '');
+  const horarios = [...seletor.matchAll(/"name-ts":"([^"]{1,40})"/gu)].map(m => m[1]);
+  return { rotuloData: textoHtml(/<label for="exwfood_date_deli"[^>]*>([^<]*)/u.exec(html)?.[1] ?? '', 60), primeiraData: primeira ? dataBr(primeira) : '', datasIndisponiveis: indisponiveis.map(dataBr).slice(0, 40), horarios: horarios.slice(0, 40) };
+}
+/** Regras de data publicadas pelo checkout: dia que só aceita uma opção e horário especial. */
+export function regrasCheckout(html: string): string[] {
+  const objeto = (nome: string): Record<string, unknown> => { try { const v: unknown = JSON.parse(new RegExp('var ' + nome + ' = (\\{[^;<]*\\});', 'u').exec(html)?.[1] ?? '{}'); return v && typeof v === 'object' ? v as Record<string, unknown> : {}; } catch { return {}; } };
+  const horas = objeto('PixelFoodSpecialHours'), datas = objeto('PixelFoodDates'), regras = new Map<string, string>();
+  const so = { ...(datas.rules as Record<string, unknown> | undefined), ...(horas.blockedDates as Record<string, unknown> | undefined) };
+  for (const [dia, metodo] of Object.entries(so)) if (/^\d{4}-\d{2}-\d{2}$/u.test(dia) && typeof metodo === 'string' && METODO[metodo]) regras.set(dia + '|so', `${dataBr(dia)}: somente ${METODO[metodo]}; nesse dia as outras opções não aceitam pedido.`);
+  for (const [dia, porMetodo] of Object.entries((horas.rules as Record<string, unknown> | undefined) ?? {})) if (/^\d{4}-\d{2}-\d{2}$/u.test(dia) && porMetodo && typeof porMetodo === 'object')
+    for (const [metodo, h] of Object.entries(porMetodo as Record<string, { start?: unknown; end?: unknown }>)) if (METODO[metodo] && typeof h?.start === 'string' && typeof h.end === 'string') regras.set(dia + '|' + metodo, `${dataBr(dia)}: horário especial de ${METODO[metodo]}, das ${h.start} às ${h.end}.`);
+  return [...regras].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v).slice(0, 40);
+}
+/** Texto que o cliente lê na tela do checkout: avisos, campos pedidos e formas de pagamento. */
+export function textoCheckout(html: string): string {
+  const principal = /<main[\s\S]*<\/main>/u.exec(html)?.[0] ?? '';
+  return principal.replace(/<(script|style|noscript|select|svg)\b[\s\S]*?<\/\1>/giu, ' ').replace(/<form[^>]*class="[^"]*login[^"]*"[\s\S]*?<\/form>/giu, ' ').replace(/<[^>]*>/gu, ' ')
+    .replace(/&#82;&#36;|&#x52;&#x24;/giu, 'R$').replace(/&(?:nbsp|#160);/gu, ' ').replace(/&(?:ldquo|rdquo|quot|#8220|#8221);/gu, '"').replace(/&times;|&#215;/gu, 'x').replace(/&amp;/gu, '&')
+    .replace(/"[^"]{0,120}" foi adicionado ao seu carrinho\.?\s*Ver carrinho/gu, ' ').replace(/\d{4}-\d{2}-\d{2}T[\d:+-]+/gu, ' ').replace(/Seu navegador não suporta JavaScript[\s\S]*$/u, ' ').replace(/\s+/gu, ' ').trim().slice(0, 2200);
+}
+/** Páginas que respondem a um pedido de leitura: pelo endereço, pelo título ou pelo assunto. */
+export function buscarPaginasSite(paginas: readonly PaginaSite[], consulta: string, max = 2): PaginaSite[] {
+  const plano = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR'), alvo = plano(consulta).trim();
+  if (!alvo) return [];
+  const termos = (alvo.match(/[\p{L}\p{N}]{3,}/gu) ?? []).slice(0, 8);
+  return paginas.map(p => { const slug = plano(p.slug), titulo = plano(p.titulo), texto = plano(p.texto); return { p, pontos: (alvo.includes(slug) || slug === alvo.replace(/\s+/gu, '-') ? 100 : 0) + (titulo && alvo.includes(titulo) ? 60 : 0) + termos.reduce((n, t) => n + (slug.includes(t) ? 12 : 0) + (titulo.includes(t) ? 10 : 0) + (texto.includes(t) ? 3 : 0), 0) }; })
+    .filter(v => v.pontos > 0).sort((a, b) => b.pontos - a.pontos).slice(0, max).map(v => v.p);
+}
+const VALIDADE_CHECKOUT_MS = 10 * 60_000;
 const VALIDADE_FRETE_MS = 30 * 60_000, SERVICO_CEP = 'https://viacep.com.br';
 const VALIDADE_CATALOGO_MS = 5 * 60_000, VALIDADE_PAGINAS_MS = 15 * 60_000, TOLERANCIA_FORA_DO_AR_MS = 6 * 3_600_000, MAX_BYTES = 4_000_000;
 const ENTIDADES: Record<string, string> = { amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lt: '<', gt: '>', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', deg: '°' };
@@ -81,6 +127,17 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       try { return await renovar(signal); } catch { throw Error('SITE_INDISPONIVEL'); }
     };
   }
+  /** Sessão de visitante no site: guarda os cookies entre as idas, como um navegador. */
+  function novaSessao(signal: AbortSignal) {
+    const biscoitos = new Map<string, string>();
+    return async (caminho: string, corpo?: URLSearchParams) => {
+      const r = await transporte(origem + caminho, { method: corpo ? 'POST' : 'GET', redirect: 'manual', signal, ...(corpo ? { body: corpo.toString() } : {}),
+        headers: { ...(corpo ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } : {}), ...(biscoitos.size ? { Cookie: [...biscoitos].map(([k, v]) => `${k}=${v}`).join('; ') } : {}) } });
+      for (const c of r.headers.getSetCookie?.() ?? []) { const par = c.split(';')[0], i = par.indexOf('='); if (i > 0) biscoitos.set(par.slice(0, i).trim(), par.slice(i + 1)); }
+      const texto = await r.text(); if (texto.length > MAX_BYTES) throw Error('SITE_RESPOSTA_EXCESSIVA');
+      return texto;
+    };
+    }
   /** Simula o que o cliente faz no checkout: põe um produto no carrinho, informa o
    * endereço e lê o "Valor do Frete". Sessão de visitante, descartada ao final; nenhum pedido é criado. */
   async function simularFrete(cep: string, ruaInformada: string, signal: AbortSignal): Promise<FreteSite> {
@@ -91,14 +148,7 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
     const rua = (typeof via.logradouro === 'string' && via.logradouro.trim()) || ruaInformada, bairro = typeof via.bairro === 'string' ? via.bairro : '';
     if (!rua) return { situacao: 'falta_rua', cep };
     const endereco = [rua, bairro, `${via.localidade}/${via.uf}`].filter(Boolean).join(', ');
-    const biscoitos = new Map<string, string>();
-    const ir = async (caminho: string, corpo?: URLSearchParams) => {
-      const r = await transporte(origem + caminho, { method: corpo ? 'POST' : 'GET', redirect: 'manual', signal, ...(corpo ? { body: corpo.toString() } : {}),
-        headers: { ...(corpo ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } : {}), ...(biscoitos.size ? { Cookie: [...biscoitos].map(([k, v]) => `${k}=${v}`).join('; ') } : {}) } });
-      for (const c of r.headers.getSetCookie?.() ?? []) { const par = c.split(';')[0], i = par.indexOf('='); if (i > 0) biscoitos.set(par.slice(0, i).trim(), par.slice(i + 1)); }
-      const texto = await r.text(); if (texto.length > MAX_BYTES) throw Error('SITE_RESPOSTA_EXCESSIVA');
-      return texto;
-    };
+    const ir = novaSessao(signal);
     // Qualquer produto simples serve: o frete do site depende só do endereço.
     const candidatos = (await catalogo(signal)).filter(p => p.emEstoque && !p.opcoes.length).slice(0, 3);
     let chave = '';
@@ -114,6 +164,19 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
     const numero = lido ? Number(lido.replace(/,/gu, '')) : NaN;
     return Number.isFinite(numero) && numero >= 0 ? { situacao: 'calculado', cep, endereco, valor: 'R$ ' + numero.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } : { situacao: 'indisponivel', cep };
   }
+  /** Abre o checkout nas duas opções, como o cliente, e guarda o que a tela mostra. */
+  async function lerCheckout(signal: AbortSignal): Promise<CheckoutSite[]> {
+    const ir = novaSessao(signal);
+    for (const p of (await catalogo(signal)).filter(v => v.emEstoque && !v.opcoes.length).slice(0, 3)) {
+      await ir(`/?add-to-cart=${p.id}&quantity=1`);
+      const entrega = await ir('/checkout/?change-method=delivery');
+      if (!/update_order_review_nonce/u.test(entrega)) continue;
+      const retirada = await ir('/checkout/?change-method=takeaway');
+      return [{ texto: textoCheckout(entrega), entrega: modoCheckout(entrega), retirada: /exwf-order-take[^"]*at-method/u.test(retirada) ? modoCheckout(retirada) : null, regras: regrasCheckout(entrega) }];
+    }
+    throw Error('SITE_CHECKOUT_INDISPONIVEL');
+  }
+  const checkout = comMemoria<CheckoutSite>(VALIDADE_CHECKOUT_MS, lerCheckout);
   const fretes = new Map<string, { em: number; frete: FreteSite }>();
   const catalogo = comMemoria<ProdutoSite>(VALIDADE_CATALOGO_MS, async signal => {
       const produtos: ProdutoSite[] = [];
@@ -127,6 +190,7 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
     });
   return {
     catalogo,
+    checkout: async signal => (await checkout(signal))[0],
     /** Mesmo CEP na mesma meia hora devolve o mesmo valor: o que ela disse é o que a conferência relê. */
     frete: async (cep, rua, signal) => {
       const chave = cep + '|' + rua.toLocaleLowerCase('pt-BR'), guardado = fretes.get(chave);
@@ -136,15 +200,16 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       return frete;
     },
     paginas: comMemoria<PaginaSite>(VALIDADE_PAGINAS_MS, async signal => {
-      const lidas = await json(`/wp-json/wp/v2/pages?slug=${PAGINAS_SITE.join(',')}&_fields=slug,title,link,content&per_page=20`, signal);
+      const lidas = await json('/wp-json/wp/v2/pages?_fields=slug,title,link,content&per_page=100', signal);
       if (!Array.isArray(lidas)) throw Error('SITE_RESPOSTA_INVALIDA');
       const paginas = lidas.flatMap((p): PaginaSite[] => {
         const b = p as { slug?: unknown; link?: unknown; title?: { rendered?: unknown }; content?: { rendered?: unknown } };
-        if (typeof b.slug !== 'string' || !(PAGINAS_SITE as readonly string[]).includes(b.slug) || typeof b.link !== 'string' || !b.link.startsWith(origem + '/')) return [];
-        const texto = textoHtml(b.content?.rendered, 5000);
+        if (typeof b.slug !== 'string' || PAGINAS_TECNICAS.has(b.slug) || typeof b.link !== 'string' || !b.link.startsWith(origem + '/')) return [];
+        const texto = textoHtml(b.content?.rendered, 9000);
         return texto ? [{ slug: b.slug, titulo: textoHtml(b.title?.rendered, 120) || b.slug, url: b.link, texto }] : [];
       });
-      return paginas.sort((a, b) => PAGINAS_SITE.indexOf(a.slug as typeof PAGINAS_SITE[number]) - PAGINAS_SITE.indexOf(b.slug as typeof PAGINAS_SITE[number]));
+      const ordem = (p: PaginaSite) => { const i = (PAGINAS_SITE as readonly string[]).indexOf(p.slug); return i < 0 ? PAGINAS_SITE.length : i; };
+      return paginas.sort((a, b) => ordem(a) - ordem(b) || a.titulo.localeCompare(b.titulo, 'pt-BR')).slice(0, 60);
     }),
   };
 }

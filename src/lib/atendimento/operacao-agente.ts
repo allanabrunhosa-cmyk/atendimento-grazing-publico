@@ -466,7 +466,7 @@ export class ServicoAgenteOperacional {
  }
  private permitidasConversa(skills:ConfiguracaoSkillsAgente):NomeConsulta[]{
   const tem=(f:FerramentaSkillAgente)=>skills.skills.some(s=>s.habilitada&&s.ferramentas.includes(f));
-  return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('delivery_conditions')&&this.d.comercial?['calcular_frete' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
+  return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('delivery_conditions')&&this.d.comercial?['calcular_frete' as const]:[]),...(this.d.comercial?['ler_pagina_site' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
  }
  /** Consulta pedida pelo modelo na conversa. Somente leitura; a mesma função refaz a
   * consulta antes do envio. Pedido que não é deste contato volta vazio, sem detalhe. */
@@ -478,6 +478,7 @@ export class ServicoAgenteOperacional {
    case 'consultar_pedido':return this.d.comercial!.fontesPedido(IDENTIDADE_AGENTE,t,signal,c.argumento).catch(e=>{if(e instanceof Error&&e.message==='WOO_PEDIDO_NAO_VINCULADO')return [];throw e;});
    case 'condicoes_entrega':return leitura('delivery_conditions',t,signal);
    case 'calcular_frete':return this.d.comercial!.fontesFrete(t,c.argumento,signal);
+   case 'ler_pagina_site':return this.d.comercial!.fontesPaginaSite(t,c.argumento,signal);
    case 'horarios_disponiveis':return leitura('available_slots',t,signal);
    case 'consultar_conhecimento':return c.argumento?this.conhecimento({...t,pergunta:c.argumento}):[];
   }
