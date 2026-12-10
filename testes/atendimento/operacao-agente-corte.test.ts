@@ -19,7 +19,7 @@ vi.mock('pg',()=>({Pool:class{
   if(sql.startsWith('UPDATE atendimento_operacao.configuracao SET conteudo=')){f.pg=JSON.parse(String(v[0]));f.versao++;return {rows:[],rowCount:1};}
   if(sql.startsWith('INSERT INTO atendimento_operacao.auditoria')){f.auditorias.push(v);return {rows:[],rowCount:1};}
   if(sql.startsWith('INSERT INTO atendimento_operacao.comando')){f.comandos.set(String(v[0]),{autor_id:String(v[1]),hash:String(v[2]),resultado:JSON.parse(String(v[3]))});return {rows:[],rowCount:1};}
-  if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.startsWith('SET LOCAL')||sql.startsWith('SELECT pg_advisory_xact_lock')||sql.includes('AGENTE_CONFIGURACAO_ALTERADA'))return vazia;
+  if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.startsWith('SET LOCAL')||sql.startsWith('SELECT pg_advisory_xact_lock')||sql.includes('AGENTE_CONFIGURACAO_ALTERADA')||sql.startsWith('UPDATE atendimento_operacao.agente_tarefa a SET configuracao_versao=c.versao'))return vazia;
   throw Error('SQL_FICTICIA_NAO_PREVISTA');
  }
 }}));
