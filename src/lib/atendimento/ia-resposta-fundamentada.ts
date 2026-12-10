@@ -43,6 +43,14 @@ const PROMESSAS = [/\bgratis\b/gu, /\bgratuit[oa]s?\b/gu, /\bsem custo\b/gu, /\b
  * reembolso, estorno e garantia só saem se uma fonte falar disso. Números que o
  * cliente disse (horário, endereço, quantidade) podem ser repetidos. Devolve o
  * motivo da recusa, para o modelo corrigir, ou null. */
+/** O valor é a soma de preços que estão na própria resposta e nas fontes: no máximo
+ * seis unidades ao todo, para um total inventado não passar por coincidência. */
+function somaDeParcelas(alvo: number, parcelas: readonly number[], de = 0, unidades = 6): boolean {
+  if (alvo === 0) return true;
+  if (alvo < 0 || de >= parcelas.length || unidades <= 0) return false;
+  for (let q = Math.min(unidades, Math.floor(alvo / parcelas[de])); q >= 0; q--) if (somaDeParcelas(alvo - q * parcelas[de], parcelas, de + 1, unidades - q)) return true;
+  return false;
+}
 export function problemaRespostaConversa(texto: unknown, fontes: readonly FonteIA[]): string | null {
   if (typeof texto !== 'string' || texto !== texto.trim() || !texto || texto.length > 2000 ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(texto) || texto.includes('```') ||
@@ -50,7 +58,10 @@ export function problemaRespostaConversa(texto: unknown, fontes: readonly FonteI
     /<(?:script|iframe)|\b(?:sudo|curl|wget|powershell|cmd\.exe)\b|\b(?:DROP|DELETE|UPDATE|INSERT)\s+(?:TABLE|FROM|INTO)\b/iu.test(texto)) return 'o texto está vazio, passa de 2000 caracteres ou traz conteúdo técnico que não vai para cliente';
   const fatos = fontes.map(f => normalizar(f.conteudo)).join('\n'), resposta = normalizar(texto);
   const numeros = new Set((fatos.match(padraoNumero) ?? []).flatMap(v => [v, v.replace(/[.,]00$/u, '')]));
-  const valor = [...resposta.matchAll(VALOR_DITO)].map(m => m[1] ?? m[2]).find(v => !numeros.has(v) && !numeros.has(v.replace(/,00$/u, '')));
+  const ditos = [...resposta.matchAll(VALOR_DITO)].map(m => m[1] ?? m[2]), naFonte = (v: string) => numeros.has(v) || numeros.has(v.replace(/,00$/u, ''));
+  const centavos = (v: string) => Math.round(Number(v.replace(/\./gu, '').replace(',', '.')) * 100);
+  const parcelas = [...new Set(ditos.filter(naFonte).map(centavos))].filter(v => v > 0).slice(0, 8);
+  const valor = ditos.find(v => !naFonte(v) && !somaDeParcelas(centavos(v), parcelas));
   if (valor) return `citou o valor R$ ${valor}, que não está em nenhuma consulta feita`;
   const permitidos = enderecos(fontes.map(f => f.conteudo).join('\n'));
   const link = [...enderecos(texto)].find(v => !permitidos.has(v));

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { buscarNoCatalogoSite, criarLeitorSite, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
+import { buscarNoCatalogoSite, cepDoTexto, criarLeitorSite, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
 import { sistemaConversa } from '../../src/lib/atendimento/ia-conversa';
 import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-fundamentada';
 import type { TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
@@ -104,5 +104,53 @@ describe('a Donatella responde primeiro pelo site', () => {
     expect(await a.servico.fontesSite(tarefa, sinal())).toEqual([]);
     const fontes = await a.servico.fontesProdutosConversa(tarefa, 'tábua presente', sinal());
     expect(fontes.filter(f => f.compra).map(f => f.compra?.url)).toEqual([site + '/produto/oficial/']);
+  });
+});
+
+describe('frete como o checkout do site calcula', () => {
+  const checkout = (o: { cep?: unknown; distancia?: unknown; revisao?: string } = {}) => {
+    const idas: { caminho: string; corpo: string; cookie: string }[] = [];
+    const transporte = vi.fn<typeof fetch>(async (u, init) => {
+      const url = new URL(String(u)), corpo = String(init?.body ?? ''), cookie = String((init?.headers as Record<string, string> | undefined)?.Cookie ?? '');
+      idas.push({ caminho: url.host + url.pathname + url.search, corpo, cookie });
+      if (url.host === 'viacep.com.br') return Response.json(o.cep ?? { logradouro: 'Avenida Fictícia', bairro: 'Centro', localidade: 'São Paulo', uf: 'SP' });
+      if (url.searchParams.has('add-to-cart')) return new Response('ok', { headers: { 'set-cookie': 'wp_woocommerce_session_x=abc; path=/' } });
+      if (url.pathname === '/checkout/') return new Response('<script>var wc_checkout_params = {"update_order_review_nonce":"abc123"}</script>');
+      if (url.pathname === '/wp-admin/admin-ajax.php') return Response.json(o.distancia ?? { distance: 6.4, mes: '' });
+      if (url.searchParams.get('wc-ajax') === 'update_order_review') return Response.json({ result: 'success', fragments: { '.tabela': o.revisao ?? '<tr><th>Valor do Frete</th><td><span>&#82;&#36;</span>1,022.50</td></tr><tr><th>Total</th><td>R$1,421.50</td></tr>' } });
+      return responder(url);
+    });
+    return { leitor: criarLeitorSite(site, transporte), idas, transporte };
+  };
+  it('põe um produto simples no carrinho, informa o endereço do CEP e lê o valor do frete', async () => {
+    const { leitor, idas, transporte } = checkout();
+    expect(await leitor.frete('01000-000', '', sinal())).toEqual({ situacao: 'calculado', cep: '01000-000', endereco: 'Avenida Fictícia, Centro, São Paulo/SP', valor: 'R$ 1.022,50' });
+    expect(idas.find(i => i.caminho.includes('add-to-cart'))?.caminho).toContain('add-to-cart=1');
+    const distancia = idas.find(i => i.caminho.includes('admin-ajax'))!, revisao = idas.find(i => i.caminho.includes('update_order_review'))!;
+    expect(new URLSearchParams(distancia.corpo).get('action')).toBe('exwf_update_shipping_fee_bykm');
+    expect(new URLSearchParams(distancia.corpo).get('city')).toBe('São Paulo - SP');
+    expect(distancia.cookie).toContain('wp_woocommerce_session_x=abc');
+    expect(new URLSearchParams(revisao.corpo).get('security')).toBe('abc123');
+    // Mesmo CEP de novo não refaz o checkout.
+    const chamadas = transporte.mock.calls.length;
+    await leitor.frete('01000-000', '', sinal());
+    expect(transporte.mock.calls.length).toBe(chamadas);
+  });
+  it('fora da zona de entrega, CEP inexistente, CEP sem rua e checkout sem resposta', async () => {
+    expect(await checkout({ distancia: { distance: 444.9, limit: '60', mes: 'Seu endereço está inválido ou fora da nossa zona de entrega.' } }).leitor.frete('20000-000', '', sinal())).toMatchObject({ situacao: 'fora_da_area' });
+    expect(await checkout({ cep: { erro: 'true' } }).leitor.frete('00000-000', '', sinal())).toEqual({ situacao: 'cep_nao_encontrado', cep: '00000-000' });
+    const geral = checkout({ cep: { logradouro: '', bairro: '', localidade: 'Cotia', uf: 'SP' } });
+    expect(await geral.leitor.frete('06700-000', '', sinal())).toEqual({ situacao: 'falta_rua', cep: '06700-000' });
+    expect(await geral.leitor.frete('06700-000', 'Rua das Flores', sinal())).toMatchObject({ situacao: 'calculado', endereco: 'Rua das Flores, Cotia/SP' });
+    expect(await checkout({ revisao: '<tr><th>Total</th><td>R$399.00</td></tr>' }).leitor.frete('01000-000', '', sinal())).toEqual({ situacao: 'indisponivel', cep: '01000-000' });
+  });
+  it('a consulta vira fonte com o valor, e sem CEP manda pedir o CEP', async () => {
+    const c = checkout(), a = ambienteComercial({ resolverWoo: async (u: URL, init?: RequestInit) => c.transporte(u, init) });
+    const [f] = await a.servico.fontesFrete(tarefa, 'meu cep é 01000-000', sinal());
+    expect(f.conteudo).toContain('CEP 01000-000 (Avenida Fictícia, Centro, São Paulo/SP): R$ 1.022,50');
+    expect(problemaRespostaConversa('Para o seu CEP o frete fica R$ 1.022,50.', [f])).toBeNull();
+    expect((await a.servico.fontesFrete(tarefa, 'Vila Olímpia', sinal()))[0].conteudo).toContain('Peça o CEP ao cliente');
+    expect(cepDoTexto('cep 06700000, Rua das Flores')).toEqual({ cep: '06700-000', rua: 'Rua das Flores' });
+    expect(cepDoTexto('11 99999-0000')).toBeNull();
   });
 });

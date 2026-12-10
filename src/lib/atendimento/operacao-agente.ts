@@ -458,7 +458,7 @@ export class ServicoAgenteOperacional {
  });}
  private permitidasConversa(skills:ConfiguracaoSkillsAgente):NomeConsulta[]{
   const tem=(f:FerramentaSkillAgente)=>skills.skills.some(s=>s.habilitada&&s.ferramentas.includes(f));
-  return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
+  return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('delivery_conditions')&&this.d.comercial?['calcular_frete' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
  }
  /** Consulta pedida pelo modelo na conversa. Somente leitura; a mesma função refaz a
   * consulta antes do envio. Pedido que não é deste contato volta vazio, sem detalhe. */
@@ -469,6 +469,7 @@ export class ServicoAgenteOperacional {
    case 'buscar_produtos':return this.d.comercial?this.d.comercial.fontesProdutosConversa(t,c.argumento,signal,async()=>(await this.conhecimento(t)).map(f=>f.conteudo)):leitura('search_products',{...t,pergunta:c.argumento||t.pergunta},signal);
    case 'consultar_pedido':return this.d.comercial!.fontesPedido(IDENTIDADE_AGENTE,t,signal,c.argumento).catch(e=>{if(e instanceof Error&&e.message==='WOO_PEDIDO_NAO_VINCULADO')return [];throw e;});
    case 'condicoes_entrega':return leitura('delivery_conditions',t,signal);
+   case 'calcular_frete':return this.d.comercial!.fontesFrete(t,c.argumento,signal);
    case 'horarios_disponiveis':return leitura('available_slots',t,signal);
    case 'consultar_conhecimento':return c.argumento?this.conhecimento({...t,pergunta:c.argumento}):[];
   }
@@ -587,11 +588,14 @@ export class ServicoAgenteOperacional {
    const conversa=this.d.configuracao.conversaHabilitada===true?{conversa:{
     sistema:(base:readonly FonteIA[])=>sistemaConversa({promptCentral:cfg.prompt.texto,tom:cfg.tom,skills:cfg.skills.skills.filter(s=>s.habilitada).map(s=>({nome:s.nome,finalidade:s.finalidade})),regras:cfg.regras.texto,cidades:cidadesDasRegras(cfg.regras),agora:new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',weekday:'long',day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})},base),
     permitidas:this.permitidasConversa(cfg.skills),
+    registrar:(p:TarefaIA,e:{tipo:string;detalhe:string})=>console.log(JSON.stringify({evento:'donatella_conversa',tarefa:p.id,tipo:e.tipo,detalhe:e.detalhe.slice(0,300)})),
     ...(this.d.comercial?{site:async(p:TarefaIA,s:AbortSignal)=>{const f=await this.d.comercial!.fontesSite(p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;}}:{}),
     consultar:async(c:ConsultaConversa,p:TarefaIA,s:AbortSignal)=>{const f=await this.consultarConversa(cfg.skills,c,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return modeloConversa(p,s);},
    }}:{};
-   const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{...conversa,repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
+   // A conversa consulta, responde e se corrige: precisa de mais rodadas que o caminho de uma chamada só.
+   const lim=cfg.configuracao.limites,limites=this.d.configuracao.conversaHabilitada===true?{...lim,maxChamadas:Math.max(lim.maxChamadas,6),maxCustoCentavos:Math.max(lim.maxCustoCentavos,6*lim.custoPorChamadaCentavos),maxDuracaoMs:Math.max(lim.maxDuracaoMs,90000),timeoutChamadaMs:Math.max(lim.timeoutChamadaMs,25000)}:lim;
+   const decisao=await orquestrarIA(tarefa,limites,{...conversa,repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),
     apoio:p=>this.apoio(p),

@@ -4,10 +4,23 @@
  * Sem credencial, sem escrita. O cadastro do HUB só complementa. */
 export type ProdutoSite = { id: number; nome: string; url: string; categorias: string[]; descricao: string; preco: string | null; opcoes: string[]; emEstoque: boolean };
 export type PaginaSite = { slug: string; titulo: string; url: string; texto: string };
-export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]> };
+/** Frete como o checkout do site calcula para um CEP. */
+export type FreteSite =
+  | { situacao: 'calculado'; cep: string; endereco: string; valor: string }
+  | { situacao: 'fora_da_area'; cep: string; endereco: string }
+  | { situacao: 'cep_nao_encontrado' | 'falta_rua' | 'indisponivel'; cep: string };
+export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
+/** Tira o CEP de um texto livre: "04548-004", "cep 04548004, rua tal". O resto é a rua, se houver. */
+export function cepDoTexto(texto: string): { cep: string; rua: string } | null {
+  const m = /(?<!\d)(\d{5})[-. ]?(\d{3})(?!\d)/u.exec(texto);
+  if (!m) return null;
+  const rua = (texto.slice(0, m.index) + ' ' + texto.slice(m.index + m[0].length)).replace(/\bcep\b/giu, ' ').replace(/^[\s,;:.-]+|[\s,;:.-]+$/gu, '').replace(/\s+/gu, ' ');
+  return { cep: m[1] + '-' + m[2], rua: /\p{L}{3}/u.test(rua) ? rua.slice(0, 120) : '' };
+}
 
 /** Páginas de informação lidas para a conversa, na ordem em que ajudam o cliente. */
 export const PAGINAS_SITE = ['faq-perguntas-frequentes', 'fale-conosco', 'ingredientes', 'tempo-de-garantia', 'corporativo', 'sobre'] as const;
+const VALIDADE_FRETE_MS = 30 * 60_000, SERVICO_CEP = 'https://viacep.com.br';
 const VALIDADE_CATALOGO_MS = 5 * 60_000, VALIDADE_PAGINAS_MS = 15 * 60_000, TOLERANCIA_FORA_DO_AR_MS = 6 * 3_600_000, MAX_BYTES = 4_000_000;
 const ENTIDADES: Record<string, string> = { amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lt: '<', gt: '>', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', deg: '°' };
 
@@ -65,8 +78,41 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       catch { if (atual && agora() - atual.em < TOLERANCIA_FORA_DO_AR_MS) return atual.dados; throw Error('SITE_INDISPONIVEL'); }
     };
   }
-  return {
-    catalogo: comMemoria<ProdutoSite>(VALIDADE_CATALOGO_MS, async signal => {
+  /** Simula o que o cliente faz no checkout: põe um produto no carrinho, informa o
+   * endereço e lê o "Valor do Frete". Sessão de visitante, descartada ao final; nenhum pedido é criado. */
+  async function simularFrete(cep: string, ruaInformada: string, signal: AbortSignal): Promise<FreteSite> {
+    const rc = await transporte(`${SERVICO_CEP}/ws/${cep.replace('-', '')}/json/`, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error', signal });
+    if (!rc.ok) return { situacao: 'indisponivel', cep };
+    const via = await rc.json() as { erro?: unknown; logradouro?: unknown; bairro?: unknown; localidade?: unknown; uf?: unknown };
+    if (via.erro || typeof via.localidade !== 'string' || typeof via.uf !== 'string') return { situacao: 'cep_nao_encontrado', cep };
+    const rua = (typeof via.logradouro === 'string' && via.logradouro.trim()) || ruaInformada, bairro = typeof via.bairro === 'string' ? via.bairro : '';
+    if (!rua) return { situacao: 'falta_rua', cep };
+    const endereco = [rua, bairro, `${via.localidade}/${via.uf}`].filter(Boolean).join(', ');
+    const biscoitos = new Map<string, string>();
+    const ir = async (caminho: string, corpo?: URLSearchParams) => {
+      const r = await transporte(origem + caminho, { method: corpo ? 'POST' : 'GET', redirect: 'manual', signal, ...(corpo ? { body: corpo.toString() } : {}),
+        headers: { ...(corpo ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } : {}), ...(biscoitos.size ? { Cookie: [...biscoitos].map(([k, v]) => `${k}=${v}`).join('; ') } : {}) } });
+      for (const c of r.headers.getSetCookie?.() ?? []) { const par = c.split(';')[0], i = par.indexOf('='); if (i > 0) biscoitos.set(par.slice(0, i).trim(), par.slice(i + 1)); }
+      const texto = await r.text(); if (texto.length > MAX_BYTES) throw Error('SITE_RESPOSTA_EXCESSIVA');
+      return texto;
+    };
+    // Qualquer produto simples serve: o frete do site depende só do endereço.
+    const candidatos = (await catalogo(signal)).filter(p => p.emEstoque && !p.opcoes.length).slice(0, 3);
+    let chave = '';
+    for (const p of candidatos) { await ir(`/?add-to-cart=${p.id}&quantity=1`); chave = /"update_order_review_nonce":"([a-z0-9]+)"/u.exec(await ir('/checkout/'))?.[1] ?? ''; if (chave) break; }
+    if (!chave) return { situacao: 'indisponivel', cep };
+    const cidade = via.localidade, uf = via.uf;
+    const distancia = JSON.parse(await ir('/wp-admin/admin-ajax.php', new URLSearchParams({ action: 'exwf_update_shipping_fee_bykm', address: rua, city: `${cidade} - ${uf}`, country: 'BR', loc: '' }))) as { mes?: unknown } | string;
+    if (typeof distancia === 'object' && distancia && typeof distancia.mes === 'string' && distancia.mes.trim()) return { situacao: 'fora_da_area', cep, endereco };
+    const campos = Object.fromEntries(['billing', 'shipping'].flatMap(t => [[t + '_country', 'BR'], [t + '_postcode', cep], [t + '_address_1', rua], [t + '_neighborhood', bairro], [t + '_city', cidade], [t + '_state', uf]]));
+    const revisao = JSON.parse(await ir('/?wc-ajax=update_order_review', new URLSearchParams({ security: chave, country: 'BR', state: uf, postcode: cep, city: cidade, address: rua, address_2: '', s_country: 'BR', s_state: uf, s_postcode: cep, s_city: cidade, s_address: rua, s_address_2: '', has_full_address: 'true', post_data: new URLSearchParams(campos).toString() }))) as { fragments?: Record<string, unknown> };
+    const lido = /Valor do Frete\D{0,40}?(\d[\d.,]*\d|\d)/u.exec(textoHtml(Object.values(revisao.fragments ?? {}).filter(v => typeof v === 'string').join(' '), 20000))?.[1];
+    // O checkout escreve "1,358.00"; para o cliente vai "R$ 1.358,00".
+    const numero = lido ? Number(lido.replace(/,/gu, '')) : NaN;
+    return Number.isFinite(numero) && numero >= 0 ? { situacao: 'calculado', cep, endereco, valor: 'R$ ' + numero.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } : { situacao: 'indisponivel', cep };
+  }
+  const fretes = new Map<string, { em: number; frete: FreteSite }>();
+  const catalogo = comMemoria<ProdutoSite>(VALIDADE_CATALOGO_MS, async signal => {
       const produtos: ProdutoSite[] = [];
       for (let pagina = 1; pagina <= 4; pagina++) {
         const lote = await json(`/wp-json/wc/store/v1/products?per_page=100&page=${pagina}`, signal);
@@ -75,7 +121,17 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
         if (lote.length < 100) break;
       }
       return produtos;
-    }),
+    });
+  return {
+    catalogo,
+    /** Mesmo CEP na mesma meia hora devolve o mesmo valor: o que ela disse é o que a conferência relê. */
+    frete: async (cep, rua, signal) => {
+      const chave = cep + '|' + rua.toLocaleLowerCase('pt-BR'), guardado = fretes.get(chave);
+      if (guardado && agora() - guardado.em < VALIDADE_FRETE_MS) return guardado.frete;
+      const frete = await simularFrete(cep, rua, signal).catch((): FreteSite => ({ situacao: 'indisponivel', cep }));
+      if (frete.situacao === 'calculado' || frete.situacao === 'fora_da_area') { if (fretes.size > 500) fretes.clear(); fretes.set(chave, { em: agora(), frete }); }
+      return frete;
+    },
     paginas: comMemoria<PaginaSite>(VALIDADE_PAGINAS_MS, async signal => {
       const lidas = await json(`/wp-json/wp/v2/pages?slug=${PAGINAS_SITE.join(',')}&_fields=slug,title,link,content&per_page=20`, signal);
       if (!Array.isArray(lidas)) throw Error('SITE_RESPOSTA_INVALIDA');
