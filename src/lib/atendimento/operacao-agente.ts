@@ -6,6 +6,7 @@ import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from './conhecimento-r
 import { criarRepositorioDuvidasPg } from './repositorio-duvidas-pg';
 import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA } from './ia-orquestrador';
 import { criarModeloConversaDireto, criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
+import { FalhaProvedorIA } from './ia-provedor-tipos';
 import { MAX_CONSULTAS_CONVERSA, MOTIVO_RESPOSTA_CONVERSA, sistemaConversa, type ConsultaConversa, type NomeConsulta } from './ia-conversa';
 import type { FerramentaSkillAgente } from './repositorio-agente-pg';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
@@ -456,6 +457,13 @@ export class ServicoAgenteOperacional {
   const repetida=await tx.query(`SELECT 1 FROM atendimento_operacao.agente_tarefa WHERE conversa_id=$1 AND decisao->>'motivo'='FORA_HORARIO' AND intencao_id IS NOT NULL AND ($3::uuid IS NULL OR id<>$3::uuid) AND emitida_em>now()-($2::int*interval '1 minute') LIMIT 1`,[t.conversaId,Math.min(Math.max(c.cooldownMinutos,1),10080),ignorarTarefaId??null]);
   return {referencia:legado.promptReferencia??'',politica:{foraHorario:true as const,resposta:repetida.rowCount?'':h.resposta}};
  });}
+ /** Chamada barrada aqui dentro, antes de sair para o provedor (pedido inválido ou grande
+  * demais): fica registrada como recusada. Sem isso ela ficaria "incerta" e a tarefa
+  * não faria mais nenhuma chamada. Falha do provedor já chega registrada. */
+ private async concluirBarrada<T>(tarefa:TarefaIA,cfg:{configuracao:{provedor?:ProvedorAgente;modelo:string}},chamar:()=>Promise<T>):Promise<T>{
+  try{return await chamar();}
+  catch(e){if(!(e instanceof FalhaProvedorIA))await this.repositorio.registrarConsumo(tarefa,{provedor:cfg.configuracao.provedor??'anthropic',modelo:cfg.configuracao.modelo,resultado:'recusada',consumo:{observado:false}}).catch(()=>undefined);throw e;}
+ }
  private permitidasConversa(skills:ConfiguracaoSkillsAgente):NomeConsulta[]{
   const tem=(f:FerramentaSkillAgente)=>skills.skills.some(s=>s.habilitada&&s.ferramentas.includes(f));
   return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('delivery_conditions')&&this.d.comercial?['calcular_frete' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
@@ -591,7 +599,7 @@ export class ServicoAgenteOperacional {
     registrar:(p:TarefaIA,e:{tipo:string;detalhe:string})=>console.log(JSON.stringify({evento:'donatella_conversa',tarefa:p.id,tipo:e.tipo,detalhe:e.detalhe.slice(0,300)})),
     ...(this.d.comercial?{site:async(p:TarefaIA,s:AbortSignal)=>{const f=await this.d.comercial!.fontesSite(p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;}}:{}),
     consultar:async(c:ConsultaConversa,p:TarefaIA,s:AbortSignal)=>{const f=await this.consultarConversa(cfg.skills,c,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
-    modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return modeloConversa(p,s);},
+    modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return this.concluirBarrada(tarefa,cfg,()=>modeloConversa(p,s));},
    }}:{};
    // A conversa consulta, responde e se corrige: precisa de mais rodadas que o caminho de uma chamada só.
    const lim=cfg.configuracao.limites,limites=this.d.configuracao.conversaHabilitada===true?{...lim,maxChamadas:Math.max(lim.maxChamadas,6),maxCustoCentavos:Math.max(lim.maxCustoCentavos,6*lim.custoPorChamadaCentavos),maxDuracaoMs:Math.max(lim.maxDuracaoMs,90000),timeoutChamadaMs:Math.max(lim.timeoutChamadaMs,25000)}:lim;
@@ -601,7 +609,7 @@ export class ServicoAgenteOperacional {
     apoio:p=>this.apoio(p),
     contextoRecente:p=>this.repositorio.contextoRecente(p),imagem:async()=>preparado.imagem,
     ferramenta:async(n,p,s)=>{if(!skillPermiteAgente(cfg.skills,p.tema,n))return [];const f=await leitura(n,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
-    provedor:async(p,s)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return provedor(p,s);},
+    provedor:async(p,s)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return this.concluirBarrada(tarefa,cfg,()=>provedor(p,s));},
     revalidarFontes:async(p,refs)=>{
      // O conhecimento entra em todos os assuntos: junto da ferramenta e no aviso de passagem.
      const fontes=[...await this.conhecimento(p),...fontesFerramenta.values(),...await this.apoio(p)];return refs.every(r=>fontes.some(f=>f.id===r.id&&f.versao===r.versao&&f.fim>Date.now()));

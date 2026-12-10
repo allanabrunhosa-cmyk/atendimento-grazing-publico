@@ -71,11 +71,14 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
   }
   /** Site fora do ar por pouco tempo não derruba a conversa: vale a última leitura boa. */
   function comMemoria<T>(validade: number, ler: (signal: AbortSignal) => Promise<T[]>) {
-    let atual: { em: number; dados: T[] } | undefined;
+    let atual: { em: number; dados: T[] } | undefined, renovando: Promise<T[]> | undefined;
+    const renovar = (signal: AbortSignal) => renovando ??= (async () => { const dados = await ler(signal); if (!dados.length) throw Error('SITE_SEM_CONTEUDO'); atual = { em: agora(), dados }; return dados; })().finally(() => { renovando = undefined; });
     return async (signal: AbortSignal): Promise<T[]> => {
       if (atual && agora() - atual.em < validade) return atual.dados;
-      try { const dados = await ler(signal); if (!dados.length) throw Error('SITE_SEM_CONTEUDO'); atual = { em: agora(), dados }; return dados; }
-      catch { if (atual && agora() - atual.em < TOLERANCIA_FORA_DO_AR_MS) return atual.dados; throw Error('SITE_INDISPONIVEL'); }
+      // Leitura vencida mas recente: a conversa não espera o site. Ela segue com a
+      // última leitura boa e a nova chega por trás, para a próxima mensagem.
+      if (atual && agora() - atual.em < TOLERANCIA_FORA_DO_AR_MS) { void renovar(AbortSignal.timeout(30_000)).catch(() => undefined); return atual.dados; }
+      try { return await renovar(signal); } catch { throw Error('SITE_INDISPONIVEL'); }
     };
   }
   /** Simula o que o cliente faz no checkout: põe um produto no carrinho, informa o
