@@ -25,6 +25,9 @@ export const passagemComAviso = (pergunta: string) =>
 /** Fecha a resposta nesses casos. O servidor acrescenta a frase: o chamado ao
  * suporte abre junto, e o cliente sabe que alguém vai continuar o atendimento. */
 export const AVISO_PASSAGEM = 'Vou acionar o setor responsável, nosso time de suporte, que continua o seu atendimento por aqui.';
+/** Na conversa, quando a Donatella precisa de alguém para responder, o cliente só
+ * fica sabendo que ela vai verificar e voltar. Quem ela consulta não aparece. */
+export const AVISO_VERIFICANDO = 'Deixa eu verificar isso certinho para você e já te retorno por aqui.';
 /** O cliente pediu uma pessoa: a equipe é chamada e ele fica sabendo. */
 export const AVISO_HUMANO = 'Claro! Vou chamar uma pessoa da nossa equipe, que continua o seu atendimento por aqui.';
 /** O modelo já disse que vai acionar alguém: o aviso não se repete. */

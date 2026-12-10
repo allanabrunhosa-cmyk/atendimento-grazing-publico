@@ -4,7 +4,7 @@ import { conversarIA, ferramentasConversa, mensagensDaConversa, sistemaConversa,
 import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-fundamentada';
 import { orquestrarIA, type ContextoIA, type DecisaoIA, type FonteIA, type PortasIA, type TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
 import { vetoQuebrado } from '../../src/lib/atendimento/vetos-grazing';
-import { AVISO_HUMANO, AVISO_PASSAGEM } from '../../src/lib/atendimento/passagem-avisada';
+import { AVISO_HUMANO, AVISO_VERIFICANDO } from '../../src/lib/atendimento/passagem-avisada';
 import type { RespostaIADireta } from '../../src/lib/atendimento/ia-provedor-tipos';
 import { ambienteComercial, produtoHub, conversaId, contatoId, configWoo } from './comercial-fixtures';
 
@@ -47,11 +47,11 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
   });
   it('duas respostas recusadas: a equipe assume e o cliente recebe o aviso, não o silêncio', async () => {
     const { p } = portas([fala('Sai por R$ 10,00.'), fala('Sai por R$ 12,00.')]);
-    expect(await conversarIA(entrada('quanto é?'), p)).toMatchObject({ tipo: 'equipe', motivo: 'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', texto: AVISO_PASSAGEM });
+    expect(await conversarIA(entrada('quanto é?'), p)).toMatchObject({ tipo: 'equipe', motivo: 'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', texto: AVISO_VERIFICANDO });
   });
   it('chamar a equipe leva o motivo para o caso e a mensagem do modelo para o cliente', async () => {
-    const { p } = portas([chama('chamar_equipe', { motivo: 'falta_informacao', mensagem_ao_cliente: 'Obrigada por avisar, Thiago! Vou verificar com a nossa equipe e alguém retorna por aqui.' })]);
-    expect(await conversarIA(entrada('A portaria fecha às 22h, se passarem deste horário posso passar a outra rua?'), p)).toEqual({ tipo: 'equipe', motivo: 'PROVEDOR_SOLICITOU_APOIO', texto: 'Obrigada por avisar, Thiago! Vou verificar com a nossa equipe e alguém retorna por aqui.', fontes: [] });
+    const { p } = portas([chama('chamar_equipe', { motivo: 'falta_informacao', mensagem_ao_cliente: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.' })]);
+    expect(await conversarIA(entrada('A portaria fecha às 22h, se passarem deste horário posso passar a outra rua?'), p)).toEqual({ tipo: 'equipe', motivo: 'PROVEDOR_SOLICITOU_APOIO', texto: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.', fontes: [] });
   });
   it('consulta fora do ar vira "indisponível" para o modelo, que segue a conversa', async () => {
     const { p, pedidos } = portas([chama('consultar_pedido', { numero: '' }), fala('Não consegui consultar agora. Me passa o número do pedido?')], async () => { throw Error('WOO_LEITURA_INDISPONIVEL'); });
@@ -68,7 +68,7 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
   });
   it('as instruções levam o jeito de atender, o conhecimento e as regras da equipe', () => {
     const s = sistemaConversa({ promptCentral: 'Seja breve.', regras: 'Nunca ofereça desconto.', cidades: ['São Paulo'], agora: 'quarta-feira' }, [fonte('k1', 'Pedidos com 24 horas de antecedência.', { origem: 'conhecimento' })]);
-    for (const trecho of ['Seja breve.', 'Nunca ofereça desconto.', 'Cidades atendidas: São Paulo.', 'Pedidos com 24 horas de antecedência.', 'chamar_equipe']) expect(s).toContain(trecho);
+    for (const trecho of ['Seja breve.', 'Nunca ofereça desconto.', 'Cidades atendidas: São Paulo.', 'Pedidos com 24 horas de antecedência.', 'chamar_equipe', 'O cliente conversa só com a Donatella']) expect(s).toContain(trecho);
   });
 });
 
@@ -121,7 +121,7 @@ describe('orquestrador com o núcleo de conversa ligado', () => {
   });
   it('falha do modelo: a equipe assume e o cliente é avisado', async () => {
     const a = ambienteIA([]);
-    expect(await orquestrarIA(tarefa, limites, a.p)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'PROVEDOR_OU_LIMITE_INDISPONIVEL', texto: AVISO_PASSAGEM });
+    expect(await orquestrarIA(tarefa, limites, a.p)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'PROVEDOR_OU_LIMITE_INDISPONIVEL', texto: AVISO_VERIFICANDO });
   });
   it('pedido de atendente continua indo direto para a equipe, agora com aviso ao cliente', async () => {
     const a = ambienteIA([]), t = { ...tarefa, pergunta: 'Quero falar com um atendente', tema: 'procedimento' as const };

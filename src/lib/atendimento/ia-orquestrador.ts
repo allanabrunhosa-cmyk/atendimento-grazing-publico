@@ -4,7 +4,7 @@ import type { FerramentaIA as DefinicaoFerramentaIA, MensagemIA, RespostaIADiret
 import { ajustarQuantidades, problemaRespostaConversa, completarSugestoes, fontesDosEnderecos, incluirLinksCompra, MOTIVO_RESPOSTA_REDIGIDA, produtosCitados, validarTextoRedigidoIA } from './ia-resposta-fundamentada';
 import { motivoVendaEquipe, type MotivoVendaEquipe } from './encaminhamento-venda';
 import { pessoasInformadas } from './pessoas-informadas';
-import { AVISO_HUMANO, AVISO_PASSAGEM, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
+import { AVISO_HUMANO, AVISO_PASSAGEM, AVISO_VERIFICANDO, JA_AVISA_PASSAGEM, ORIENTACAO_PASSAGEM, passagemComAviso } from './passagem-avisada';
 import { CIDADES_ENTREGA_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
 import { vetoQuebrado } from './vetos-grazing';
 import { CODIGO_VETO } from './vetos-rotulos';
@@ -172,7 +172,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   async function conversar(c: NonNullable<PortasIA['conversa']>): Promise<DecisaoIA> {
     let historico: { autor: 'cliente' | 'humano' | 'ia'; texto: string }[] = [];
     // Falha no meio do caminho: a equipe assume e o cliente é avisado uma vez, sem repetir o aviso.
-    const aviso = () => historico.filter(m => m.autor !== 'cliente').slice(-3).some(m => m.texto.includes(AVISO_PASSAGEM)) ? undefined : AVISO_PASSAGEM;
+    const aviso = () => historico.filter(m => m.autor !== 'cliente').slice(-3).some(m => m.texto.includes(AVISO_VERIFICANDO)) ? undefined : AVISO_VERIFICANDO;
     try {
       const recente = await p.contextoRecente?.(t) ?? [];
       if (!Array.isArray(recente) || recente.length > 20 || recente.some(m => !['cliente', 'humano', 'ia'].includes(m.autor) || typeof m.texto !== 'string' || m.texto.length > 2000)) return apoio('CONTEXTO_RECENTE_INVALIDO');

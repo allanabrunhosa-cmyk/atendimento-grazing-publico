@@ -11,8 +11,10 @@ Com a chave privada `conversaDonatella: true` em `operacao.json`:
   ferramentas: `buscar_produtos`, `consultar_pedido`, `condicoes_entrega`,
   `horarios_disponiveis` e `consultar_conhecimento`. As skills habilitadas definem
   quais ficam disponíveis.
-- `chamar_equipe` passa a conversa para a equipe e envia ao cliente a mensagem que o
-  modelo escreveu. Falha do modelo ou resposta recusada duas vezes também avisam o cliente.
+- `chamar_equipe` abre o caso para a equipe. O cliente não fica sabendo: recebe só uma
+  frase natural ("vou verificar e já te retorno"). Falha do modelo ou resposta recusada
+  duas vezes mandam a mesma frase padrão, uma vez. A equipe só é citada se o cliente
+  pediu para falar com uma pessoa.
 - A resposta não precisa mais citar fonte. O código confere só dinheiro, link e
   promessa (`problemaRespostaConversa`) e as travas das Regras da Grazing (`vetoQuebrado`).
 - Antes do envio, as consultas guardadas na decisão são refeitas e o texto é conferido de novo.
