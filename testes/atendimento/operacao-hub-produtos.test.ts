@@ -20,9 +20,9 @@ describe('catálogo HUB pela projeção comercial, sem rede ou banco real',()=>{
  it('usa descrição comercial quando especificação não foi preenchida',async()=>{
   const f=fixture([linha({especificacao:null,descricao:'<p>Opção para presente.</p>'})]);expect((await f.catalogo.buscar('',new AbortController().signal)).produtos[0].especificacao).toBe('Opção para presente.');
  });
- it('não oferece produto sem especificação factual nem repassa campos privados adicionais',async()=>{
+ it('produto sem especificação volta só com o nome, sem repassar campos privados adicionais',async()=>{
   const f=fixture([linha({especificacao:' ',descricao:'<p></p>',custo:'segredo-ficticio'}),linha({id:'outra-ficticia',custo:'segredo-ficticio'})]);
-  const r=await f.catalogo.buscar('',new AbortController().signal);expect(r.produtos).toHaveLength(1);expect(JSON.stringify(r)).not.toMatch(/custo|segredo/);
+  const r=await f.catalogo.buscar('',new AbortController().signal);expect(r.produtos).toHaveLength(2);expect(r.produtos[0].especificacao).toBe('');expect(JSON.stringify(r)).not.toMatch(/custo|segredo/);
  });
  it('limita resultados e sinaliza que há mais, sem copiar catálogo completo',async()=>{
   const f=fixture(Array.from({length:11},(_,i)=>linha({id:'ficticio-'+i})));const r=await f.catalogo.buscar('',new AbortController().signal);expect(r.produtos).toHaveLength(10);expect(r.mais).toBe(true);

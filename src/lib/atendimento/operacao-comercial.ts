@@ -155,12 +155,12 @@ export function fontesProdutosComerciais(t:TarefaIA,produtos:ProdutoComercial[],
 export function fontesProdutosConversa(t:TarefaIA,produtos:ProdutoComercial[],agora:number):FonteIA[]{
  return produtos.flatMap(p=>{
   const o=p.oferta;if(!o)return [];
-  const preco=o.preco&&o.preco.moeda==='BRL'?`${o.preco.tipo==='a_partir'?'a partir de ':''}${new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(o.preco.valor)).replace(/s/gu,' ')}`:undefined;
+  const preco=o.preco&&o.preco.moeda==='BRL'?`${o.preco.tipo==='a_partir'?'a partir de ':''}${new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(o.preco.valor)).replace(/\s/gu,' ')}`:undefined;
   const grupo=p.grupo?.tipo==='composicao'?`
 Faz parte da composição de referência para ${p.grupo.pessoas} pessoas: ${p.grupo.quantidade}× deste produto.`:p.grupo?.tipo==='proxima'?`
 Não é a medida exata para o grupo: ${p.grupo.unidades}× somam ${p.grupo.unidades*p.grupo.capacidade} pessoas.`:'';
   const conteudo=`Produto: ${p.nome}
-Descrição: ${p.especificacao.slice(0,1800)}
+Descrição: ${p.especificacao.trim()?p.especificacao.slice(0,1800):'sem descrição cadastrada; os detalhes estão na página do produto'}
 Preço no site: ${preco??'depende das opções escolhidas na página'}
 Link oficial: ${o.url}
 Compra no site: ${o.disponibilidade??'consulte as opções na página'}${o.tipo==='variavel'?' (o cliente escolhe as opções na página)':''}. Estar disponível para compra não garante entrega em uma data ou CEP.${grupo}`;
@@ -232,12 +232,17 @@ export class ServicoComercialOperacao{
   });
  }
  async produtos(i:IdentidadeOperacao,busca:string,signal:AbortSignal):Promise<ProdutosComerciaisResposta>{await this.autorizar(i);return this.buscar(busca,signal);}
- async buscar(busca:string,signal:AbortSignal,composicoes?:()=>Promise<readonly string[]>):Promise<ProdutosComerciaisResposta>{
+ async buscar(busca:string,signal:AbortSignal,composicoes?:()=>Promise<readonly string[]>,ampla=false):Promise<ProdutosComerciaisResposta>{
   validarTextoOperacao(busca,1000,true);if(signal.aborted)throw Error('COMERCIAL_CONSULTA_CANCELADA');
   if(!this.d.hub)throw Error('HUB_CATALOGO_INDISPONIVEL');
   const hub=this.d.hub;let mais=false,encontrados=0;
   // A classificação usa somente fatos do HUB. Nomes da loja não selecionam produto.
   const candidatas=await escolherCatalogo(busca,async consulta=>{const r=await hub.buscar(consulta,signal);mais||=r.mais;encontrados=Math.max(encontrados,r.produtos.length);return r.produtos;},composicoes);
+  if(ampla){
+   // Na conversa, o anúncio do site basta: produto sem descrição no HUB também entra.
+   const diretos=(await hub.buscar((termosComerciais(busca).join(' ')||busca).slice(0,160),signal)).produtos;
+   for(const produto of diretos)if(candidatas.length<8&&!candidatas.some(c=>c.produto.id===produto.id))candidatas.push({produto});
+  }
   const vinculos=(await this.vinculos()).vinculos;
   const avisos:string[]=[];
   const produtos=await Promise.all(candidatas.map(async({produto:p,grupo}):Promise<ProdutoComercial>=>{
@@ -303,7 +308,7 @@ export class ServicoComercialOperacao{
  /** Busca pedida pelo modelo na conversa. Só entra produto com anúncio conferido no site. */
  async fontesProdutosConversa(t:TarefaIA,consulta:string,signal:AbortSignal,composicoes?:()=>Promise<readonly string[]>):Promise<FonteIA[]>{
   const busca=consulta.replace(/[ -]/g,' ').trim().slice(0,200);if(!busca)return [];
-  const r=await this.buscar(busca,signal,composicoes),agora=this.agora();
+  const r=await this.buscar(busca,signal,composicoes,true),agora=this.agora();
   return [...fontesProdutosConversa(t,r.produtos,agora),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
  }
  async fontesPedido(i:IdentidadeOperacao,t:TarefaIA,signal:AbortSignal,numero?:string):Promise<FonteIA[]>{
