@@ -88,3 +88,10 @@ Para voltar: remover a chave e reiniciar.
 - A soma de preços citados na própria resposta é aceita pela conferência (até seis unidades).
 - `calcular_frete` simula o checkout do site como visitante: consulta o CEP (ViaCEP), põe um produto simples no carrinho, chama `exwf_update_shipping_fee_bykm` (plugin WooFood, frete por distância) e lê "Valor do Frete" em `update_order_review`. Nenhum pedido é criado. O valor fica em memória por 30 minutos por CEP. Se o plugin ou o tema do checkout mudar, a consulta devolve "indisponível" e ela orienta o cliente a ver o frete no checkout.
 - Na conversa, os limites mínimos são 6 chamadas ao modelo, 25 s por chamada e 90 s no total, mesmo que a configuração do painel traga menos.
+
+## Site inteiro como fonte (10/12/2026)
+
+- Todas as páginas publicadas do site são lidas (`/wp-json/wp/v2/pages`), menos as de máquina (checkout, carrinho, minha conta). As principais (`PAGINAS_SITE`, incluindo a página inicial) vão inteiras no prompt; as demais entram num índice (título, endereço, começo do texto) e são lidas por inteiro pela consulta `ler_pagina_site`. Página nova no site aparece sozinha, sem mudar código.
+- O checkout é lido como visitante nas opções Entrega e Retirada (`site_checkout`, renovado a cada 10 minutos): primeira data aceita, datas bloqueadas, janelas de horário, regras de data (dia só com retirada, horário especial) e o texto da tela (avisos, campos, pagamento). Os dados vêm do HTML do plugin WooFood (`exwfood_date_deli`, `exwfood_time_deli`) e do `pixel-food-date-rules` (`PixelFoodDates`, `PixelFoodSpecialHours`).
+- Em divergência, vale o site sobre conhecimento, condições de entrega e textos do painel.
+- Leitura vencida do site é devolvida na hora e renovada por trás.

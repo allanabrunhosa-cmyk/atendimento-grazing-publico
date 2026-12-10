@@ -1,6 +1,6 @@
 import 'server-only';
 import {FalhaProvedorIA,type ConsumoIA,type PedidoIADireta,type ProvedorIA,type ChamadaIA,type ImagemIA} from './ia-provedor-tipos';
-export const ferramentasConhecidasIA=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products','buscar_produtos','consultar_pedido','condicoes_entrega','calcular_frete','horarios_disponiveis','consultar_conhecimento','chamar_equipe']);
+export const ferramentasConhecidasIA=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products','buscar_produtos','consultar_pedido','condicoes_entrega','calcular_frete','ler_pagina_site','horarios_disponiveis','consultar_conhecimento','chamar_equipe']);
 export const identificadorIA=/^[A-Za-z0-9_-]{1,200}$/;
 export const objetoIA=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 export function falharRespostaIA():never{throw Error('IA_RESPOSTA_INVALIDA');}

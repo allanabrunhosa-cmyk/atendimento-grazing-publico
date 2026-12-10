@@ -7,7 +7,7 @@ import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
-import {buscarNoCatalogoSite,cepDoTexto,criarLeitorSite,termosBuscaSite,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
+import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
 export type ProdutoHubLeitura={id:string;nome:string;especificacao:string;sku:string|null;versao:string|null;wooProdutoId:number|null;wooVariacaoId:number|null;consultadoEm:string};
@@ -188,8 +188,17 @@ export function fonteCatalogoSite(t:TarefaIA,produtos:readonly ProdutoSite[],ago
  const linhas=[...produtos].sort((a,b)=>(a.categorias[0]??'').localeCompare(b.categorias[0]??'','pt-BR')||a.nome.localeCompare(b.nome,'pt-BR')).slice(0,150).map(p=>`- ${p.nome} | ${p.categorias.join(', ')||'sem categoria'} | ${p.preco??'preço na página'} | ${p.url}`);
  return fonteSite(t,'site_catalogo',linhas.join('\n').slice(0,24000),agora);
 }
-export function fontePaginaSite(t:TarefaIA,p:PaginaSite,agora:number):FonteIA{
- return fonteSite(t,'site_pagina_'+p.slug.replace(/[^a-z0-9]+/g,'_').slice(0,60),`Página do site: ${p.titulo} (${p.url})\n${p.texto}`,agora);
+export function fontePaginaSite(t:TarefaIA,p:PaginaSite,agora:number,max=5000):FonteIA{
+ return fonteSite(t,'site_pagina_'+p.slug.replace(/[^a-z0-9]+/g,'_').slice(0,60),`Página do site: ${p.titulo} (${p.url})\n${p.texto.slice(0,max)}`,agora);
+}
+/** As demais páginas publicadas: título, endereço e começo do texto. A página inteira vem por ler_pagina_site. */
+export function fonteIndicePaginasSite(t:TarefaIA,paginas:readonly PaginaSite[],agora:number):FonteIA{
+ return fonteSite(t,'site_indice_paginas',paginas.slice(0,50).map(p=>`- ${p.titulo} | ${p.slug} | ${p.url} | ${p.texto.replace(/\s+/g,' ').slice(0,160)}`).join('\n'),agora);
+}
+/** O checkout como o cliente vê hoje: avisos, datas e horários de cada opção e pagamento. */
+export function fonteCheckoutSite(t:TarefaIA,c:CheckoutSite,agora:number):FonteIA{
+ const modo=(nome:string,m:ModoCheckout|null)=>m?`Opção ${nome}: primeira data que o calendário aceita: ${m.primeiraData||'não informada'}. Datas bloqueadas no calendário (não dá para escolher): ${m.datasIndisponiveis.join(', ')||'nenhuma'}. Janelas de horário oferecidas: ${m.horarios.join(', ')||'não informadas'}.`:'';
+ return fonteSite(t,'site_checkout',[`Checkout do site, lido agora como um cliente (é o que vale para data, horário, entrega, retirada e pagamento).`,modo('Entrega',c.entrega),modo('Retirada',c.retirada),c.regras.length?'Regras de data do checkout:\n'+c.regras.map(r=>'- '+r).join('\n'):'',c.texto?'Texto da tela do checkout: '+c.texto:''].filter(Boolean).join('\n'),agora);
 }
 /** Produto como o site mostra. O cadastro do HUB entra só como complemento. */
 export function fonteProdutoSite(t:TarefaIA,p:ProdutoSite,agora:number,complementoHub?:string):FonteIA{
@@ -214,8 +223,15 @@ export class ServicoComercialOperacao{
  /** O que a Donatella sempre tem em mãos na conversa: catálogo e páginas de informação do site. */
  async fontesSite(t:TarefaIA,signal:AbortSignal):Promise<FonteIA[]>{
   if(!this.site)return [];
-  const agora=this.agora(),[catalogo,paginas]=await Promise.all([this.site.catalogo(signal).catch(()=>[] as ProdutoSite[]),this.site.paginas(signal).catch(()=>[] as PaginaSite[])]);
-  return [...(catalogo.length?[fonteCatalogoSite(t,catalogo,agora)]:[]),...paginas.map(p=>fontePaginaSite(t,p,agora))];
+  const agora=this.agora(),[catalogo,paginas,checkout]=await Promise.all([this.site.catalogo(signal).catch(()=>[] as ProdutoSite[]),this.site.paginas(signal).catch(()=>[] as PaginaSite[]),this.site.checkout(signal).catch(()=>null)]);
+  const principais=paginas.filter(p=>paginaPrincipal(p.slug)),outras=paginas.filter(p=>!paginaPrincipal(p.slug));
+  return [...(catalogo.length?[fonteCatalogoSite(t,catalogo,agora)]:[]),...(checkout?[fonteCheckoutSite(t,checkout,agora)]:[]),...principais.map(p=>fontePaginaSite(t,p,agora)),...(outras.length?[fonteIndicePaginasSite(t,outras,agora)]:[])];
+ }
+ /** Página inteira do site, pedida pelo nome, endereço ou assunto. */
+ async fontesPaginaSite(t:TarefaIA,consulta:string,signal:AbortSignal):Promise<FonteIA[]>{
+  if(!this.site)return [];
+  const agora=this.agora(),paginas=await this.site.paginas(signal);
+  return buscarPaginasSite(paginas,consulta).map(p=>fontePaginaSite(t,p,agora,9000));
  }
  /** Frete como o cliente vê no checkout do site. Sem CEP, a fonte diz o que pedir ao cliente. */
  async fontesFrete(t:TarefaIA,argumento:string,signal:AbortSignal):Promise<FonteIA[]>{

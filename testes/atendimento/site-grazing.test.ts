@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { buscarNoCatalogoSite, cepDoTexto, criarLeitorSite, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
+import { buscarNoCatalogoSite, buscarPaginasSite, cepDoTexto, criarLeitorSite, modoCheckout, regrasCheckout, textoCheckout, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
 import { sistemaConversa } from '../../src/lib/atendimento/ia-conversa';
 import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-fundamentada';
 import type { TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
@@ -167,5 +167,33 @@ describe('leitura vencida do site não segura a conversa', () => {
     expect(transporte).toHaveBeenCalledTimes(2);
     soltar(); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
     expect(await leitor.catalogo(sinal())).toHaveLength(3);
+  });
+});
+
+describe('site inteiro: todas as páginas e o checkout como o cliente vê', () => {
+  const campoData = (bloqueadas: string[]) => `<label for="exwfood_date_deli" class="required_field">Data de entrega&nbsp;<span>*</span></label><input type="text" name="exwfood_date_deli" id="exwfood_date_deli" data-fm="dd-mm-yyyy" data-disdate="${JSON.stringify(bloqueadas).replace(/"/g, '&quot;')}" data-mindate="2026-12-10" readonly />`;
+  const horas = `<select name="exwfood_time_deli" id="exwfood_time_deli" data-time="[{&quot;start-time&quot;:&quot;08:00&quot;,&quot;name-ts&quot;:&quot;8h-9h&quot;},{&quot;start-time&quot;:&quot;09:00&quot;,&quot;name-ts&quot;:&quot;9h-10h&quot;}]"><option>8h-9h</option></select>`;
+  const tela = (metodo: 'delivery' | 'takeaway', bloqueadas: string[]) => `<html><script>var wc_checkout_params = {"update_order_review_nonce":"abc123"};</script><script>var PixelFoodSpecialHours = {"rules":{"2026-12-31":{"delivery":{"start":"08:00","end":"17:00"}}},"blockedDates":{"2026-12-24":"takeaway"},"method":"${metodo}"};</script><main><a class="exwf-order-deli ${metodo === 'delivery' ? ' at-method' : ''}">Entrega</a><a class="exwf-order-take ${metodo === 'takeaway' ? ' at-method' : ''}">Retirada</a><div>Pedidos para dia 24/12 apenas para RETIRADA</div><form class="checkout">${campoData(bloqueadas)}${horas}<p>Pix: você terá 24 horas para realizar o pagamento.</p></form></main></html>`;
+  it('lê datas bloqueadas, janelas de horário, regras e avisos do checkout', () => {
+    const html = tela('delivery', ['12-06-2026', '25-12-2026', '24-12-2026']);
+    expect(modoCheckout(html)).toEqual({ rotuloData: 'Data de entrega', primeiraData: '10/12/2026', datasIndisponiveis: ['24/12/2026', '25/12/2026'], horarios: ['8h-9h', '9h-10h'] });
+    expect(regrasCheckout(html)).toEqual(['24/12/2026: somente retirada; nesse dia as outras opções não aceitam pedido.', '31/12/2026: horário especial de entrega, das 08:00 às 17:00.']);
+    expect(textoCheckout(html)).toContain('Pedidos para dia 24/12 apenas para RETIRADA');
+    expect(modoCheckout('<main>sem campo de data</main>')).toBeNull();
+  });
+  it('a base da conversa traz o checkout nas duas opções, as páginas principais e o índice das demais', async () => {
+    const todas = [...paginas, { slug: 'emporio', link: site + '/emporio/', title: { rendered: 'Empório' }, content: { rendered: '<p>Vinhos e geleias para acompanhar a tábua.</p>' } }];
+    const a = ambienteComercial({ resolverWoo: async (u: URL) => u.pathname.endsWith('/wp/v2/pages') ? Response.json(todas) : u.pathname === '/checkout/' ? new Response(tela(u.searchParams.get('change-method') === 'takeaway' ? 'takeaway' : 'delivery', u.searchParams.get('change-method') === 'takeaway' ? ['25-12-2026'] : ['24-12-2026', '25-12-2026'])) : u.searchParams.has('add-to-cart') ? new Response('ok') : responder(u) });
+    const base = await a.servico.fontesSite(tarefa, sinal()), checkout = base.find(f => f.id === 'site_checkout')!.conteudo;
+    expect(checkout).toContain('Opção Entrega: primeira data que o calendário aceita: 10/12/2026. Datas bloqueadas no calendário (não dá para escolher): 24/12/2026, 25/12/2026. Janelas de horário oferecidas: 8h-9h, 9h-10h.');
+    expect(checkout).toContain('Opção Retirada: primeira data que o calendário aceita: 10/12/2026. Datas bloqueadas no calendário (não dá para escolher): 25/12/2026.');
+    expect(checkout).toContain('24/12/2026: somente retirada');
+    expect(base.find(f => f.id === 'site_indice_paginas')!.conteudo).toContain('Empório | emporio | ' + site + '/emporio/');
+    expect(base.some(f => f.id === 'site_pagina_checkout')).toBe(false);
+    const sistema = sistemaConversa({ agora: 'quinta-feira, 10/12/2026, 01:00' }, base);
+    for (const trecho of ['<checkout_do_site>', '<outras_paginas_do_site>', 'O site vale mais que qualquer outro texto', 'ler_pagina_site']) expect(sistema).toContain(trecho);
+    const [pagina] = await a.servico.fontesPaginaSite(tarefa, 'empório', sinal());
+    expect(pagina.conteudo).toContain('Vinhos e geleias');
+    expect(buscarPaginasSite([{ slug: 'emporio', titulo: 'Empório', url: 'x', texto: 'vinhos' }], 'privacidade')).toEqual([]);
   });
 });
