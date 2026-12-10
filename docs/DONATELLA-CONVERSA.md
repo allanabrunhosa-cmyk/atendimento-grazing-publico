@@ -18,7 +18,8 @@ Com a chave privada `conversaDonatella: true` em `operacao.json`:
 - A resposta não precisa mais citar fonte. O código confere só dinheiro, link e
   promessa (`problemaRespostaConversa`) e as travas das Regras da Grazing (`vetoQuebrado`).
 - Antes do envio, as consultas guardadas na decisão são refeitas e o texto é conferido de novo.
-- O prompt legado (`promptReferencia`) não vai para o modelo.
+- O prompt legado (`promptReferencia`) não vai para o modelo. Do prompt central, o trecho
+  `<como_funciona>` fica de fora: ele descreve o caminho anterior.
 
 Continuam iguais, antes do modelo: alergia, pedido de atendente, fora do horário,
 mídia sem transcrição confiável, pedido corporativo, dificuldade no site e casos de

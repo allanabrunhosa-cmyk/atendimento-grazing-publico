@@ -67,8 +67,9 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
     expect(ferramentasConversa(['buscar_produtos']).map(f => f.function.name)).toEqual(['buscar_produtos', 'chamar_equipe']);
   });
   it('as instruções levam o jeito de atender, o conhecimento e as regras da equipe', () => {
-    const s = sistemaConversa({ promptCentral: 'Seja breve.', regras: 'Nunca ofereça desconto.', cidades: ['São Paulo'], agora: 'quarta-feira' }, [fonte('k1', 'Pedidos com 24 horas de antecedência.', { origem: 'conhecimento' })]);
+    const s = sistemaConversa({ promptCentral: '<como_funciona>\n- O sistema já buscou as fontes.\n</como_funciona>\nSeja breve.', regras: 'Nunca ofereça desconto.', cidades: ['São Paulo'], agora: 'quarta-feira' }, [fonte('k1', 'Pedidos com 24 horas de antecedência.', { origem: 'conhecimento' })]);
     for (const trecho of ['Seja breve.', 'Nunca ofereça desconto.', 'Cidades atendidas: São Paulo.', 'Pedidos com 24 horas de antecedência.', 'chamar_equipe', 'O cliente conversa só com a Donatella']) expect(s).toContain(trecho);
+    expect(s).not.toContain('já buscou as fontes');
   });
 });
 
