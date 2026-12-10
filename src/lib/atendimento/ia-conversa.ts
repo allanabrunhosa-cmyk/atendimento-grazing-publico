@@ -27,8 +27,8 @@ const MOTIVOS_EQUIPE: Readonly<Record<string, string>> = {
 const texto = (descricao: string) => ({ type: 'string', description: descricao });
 const DEFINICOES: Readonly<Record<NomeConsulta, { descricao: string; parametro?: { nome: string; descricao: string; obrigatorio: boolean } }>> = {
   buscar_produtos: {
-    descricao: 'Busca produtos à venda no site, com descrição, preço atual e link oficial. Use sempre que for falar de produto, preço ou link. Pode chamar de novo com outras palavras.',
-    parametro: { nome: 'consulta', descricao: 'O que procurar, em poucas palavras: tipo de produto, quantidade de pessoas, ocasião. Ex.: "cesta café da manhã 2 pessoas".', obrigatorio: true },
+    descricao: 'Busca produtos à venda no site, com descrição, preço atual e link oficial. Use sempre que for falar de produto, preço ou link. Uma busca curta costuma bastar; se precisar de mais de uma, peça todas de uma vez.',
+    parametro: { nome: 'consulta', descricao: 'O que procurar, em poucas palavras: tipo de produto, quantidade de pessoas, ocasião. Ex.: "cesta café da manhã 2 pessoas", "natal".', obrigatorio: true },
   },
   consultar_pedido: {
     descricao: 'Consulta a situação do pedido do site ligado a este cliente. Só devolve pedido de quem está falando.',
@@ -152,7 +152,10 @@ export async function conversarIA(e: EntradaConversa, p: PortasConversa): Promis
   const consultas: ConsultaConversa[] = [];
   let recusada: string | null = null;
   for (let passo = 0; passo < e.maxPassos; passo++) {
-    const r = await p.modelo({ sistema: e.sistema, mensagens: structuredClone(mensagens), ferramentas });
+    const ultima = passo === e.maxPassos - 1 && passo > 0;
+    const r = await p.modelo(ultima
+      ? { sistema: e.sistema + '\n\nVocê já consultou o que podia nesta mensagem. Responda agora ao cliente com o que encontrou. Se não achou o que ele pediu, diga o que tem de mais próximo ou indique o site.', mensagens: structuredClone(mensagens), ferramentas: ferramentas.filter(f => f.function.name === FERRAMENTA_EQUIPE) }
+      : { sistema: e.sistema, mensagens: structuredClone(mensagens), ferramentas });
     if (r.truncada) return { tipo: 'falha', motivo: 'RESPOSTA_TRUNCADA', fontes: [...fontes.values()] };
     if (r.chamadas.length) {
       const equipe = r.chamadas.find(c => c.function.name === FERRAMENTA_EQUIPE);

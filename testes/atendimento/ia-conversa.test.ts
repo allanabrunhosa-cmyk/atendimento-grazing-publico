@@ -63,6 +63,13 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
     await conversarIA(entrada('entregam?'), p);
     expect(p.consultar).not.toHaveBeenCalled();
   });
+  it('na última chamada permitida ela responde com o que achou, em vez de consultar de novo', async () => {
+    const { p, pedidos } = portas([chama('buscar_produtos', { consulta: 'natal' }), chama('buscar_produtos', { consulta: 'ceia' }, 'c2'), fala('Para o Natal temos a cesta por R$ 229,00.')]);
+    const r = await conversarIA({ ...entrada('o que vocês têm de natal?'), maxPassos: 3 }, p);
+    expect(r).toMatchObject({ tipo: 'resposta' });
+    expect(pedidos[2].ferramentas.map(f => f.function.name)).toEqual(['chamar_equipe']);
+    expect(pedidos[2].sistema).toContain('Responda agora');
+  });
   it('oferece só as consultas liberadas, mais a passagem para a equipe', () => {
     expect(ferramentasConversa(['buscar_produtos']).map(f => f.function.name)).toEqual(['buscar_produtos', 'chamar_equipe']);
   });
@@ -143,5 +150,14 @@ describe('catálogo da conversa: só o que está à venda no site', () => {
     expect(produtos.map(f => f.compra?.nome)).toEqual(['Cesta de café da manhã para 2']);
     expect(produtos[0].conteudo).toContain(configWoo.site + '/produto/oficial/');
     expect(fontes.map(f => f.conteudo).join('\n')).not.toContain('outro canal');
+  });
+  it('produto com anúncio no site entra mesmo sem descrição no HUB, com preço e link', async () => {
+    const a = ambienteComercial({ produtos: [produtoHub({ nome: 'Grazing para 4 Natalina', especificacao: '', wooProdutoId: null })], anuncio: { name: 'Grazing para 4 Natalina (tábua de frios)' } });
+    const fontes = await a.servico.fontesProdutosConversa({ ...tarefa, pergunta: 'quais produtos de natal vocês têm?' }, 'natal', new AbortController().signal);
+    const produtos = fontes.filter(f => f.compra);
+    expect(produtos.map(f => f.compra?.nome)).toEqual(['Grazing para 4 Natalina']);
+    expect(produtos[0].conteudo).toContain('R$ 49,90');
+    expect(produtos[0].conteudo).toContain(configWoo.site + '/produto/oficial/');
+    expect(a.hub.buscar).toHaveBeenCalledWith('natal', expect.any(AbortSignal));
   });
 });

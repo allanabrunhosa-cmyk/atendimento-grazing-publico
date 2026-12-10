@@ -20,7 +20,6 @@ const consulta=`SELECT id,nome,especificacao,descricao,versao,sku,woo_produto_id
   ELSE 0 END),0) relevancia FROM unnest($3::text[]) termo) r
  WHERE ($1::text IS NULL OR id=$1)
  AND ($2::text='' OR id=$2 OR r.relevancia>0)
- AND length(btrim(concat_ws(' ',especificacao,descricao)))>0
  ORDER BY CASE WHEN id=$2 OR lower(nome)=lower($2) THEN 0 ELSE 1 END,r.relevancia DESC,nome,id LIMIT $4`;
 function entrada(v:string,max:number){if(typeof v!=='string'||v.length>max||/[\x00-\x1f\x7f]/.test(v))throw Error('HUB_BUSCA_INVALIDA');return v.normalize('NFKC').trim();}
 function cancelar(signal:AbortSignal){if(signal.aborted)throw Error('HUB_CONSULTA_CANCELADA');}
@@ -32,7 +31,7 @@ function produto(l:Linha,consultadoEm:string):ProdutoHubLeitura|null{
  // identidade de outra origem, código interno ou número sugerido pelo modelo.
  if(l.sku!==null||l.woo_produto_id!==null||l.woo_variacao_id!==null)throw Error('HUB_VINCULO_NAO_CONFERIDO');
  const especificacao=[base,descricao].map(limpar).filter(Boolean).join('\n');
- return especificacao?{id:l.id,nome:limpar(l.nome),especificacao,sku:null,versao:l.versao,wooProdutoId:null,wooVariacaoId:null,consultadoEm}:null;
+ return {id:l.id,nome:limpar(l.nome),especificacao,sku:null,versao:l.versao,wooProdutoId:null,wooVariacaoId:null,consultadoEm};
 }
 /** Usa o mesmo pool central. Só consulta a view comercial com SELECT; nunca
  * lê tabelas comerciais completas nem copia cadastro para o Atendimento.

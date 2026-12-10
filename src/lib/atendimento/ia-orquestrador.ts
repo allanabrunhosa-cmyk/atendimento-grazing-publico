@@ -184,7 +184,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
       const base = [...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
       const imagem = await p.imagem?.(t);
       const clientes = [...recente.filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta], cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
-      const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: 8 }, {
+      const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: Math.max(2, Math.min(8, limites.maxChamadas)) }, {
         modelo: pedido => chamar(signal => c.modelo(pedido, signal)),
         consultar: async consulta => (await ler(signal => c.consultar(consulta, t, signal))).filter(f => fonteVigente(f, t, agora()) && f.origem !== 'apoio'),
         conferir: (texto, fontes, passagem) => {
