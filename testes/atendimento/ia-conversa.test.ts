@@ -45,13 +45,30 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
     expect(r).toMatchObject({ tipo: 'resposta', texto: 'A cesta sai por R$ 229,00.' });
     expect(String(pedidos[2].mensagens.at(-1)?.content)).toContain('R$ 199,90');
   });
-  it('duas respostas recusadas: a equipe assume e o cliente recebe o aviso, não o silêncio', async () => {
-    const { p } = portas([fala('Sai por R$ 10,00.'), fala('Sai por R$ 12,00.')]);
+  it('três respostas recusadas: a equipe assume e o cliente recebe o aviso, não o silêncio', async () => {
+    const { p } = portas([fala('Sai por R$ 10,00.'), fala('Sai por R$ 12,00.'), fala('Sai por R$ 13,00.')]);
     expect(await conversarIA(entrada('quanto é?'), p)).toMatchObject({ tipo: 'equipe', motivo: 'RESPOSTA_REDIGIDA_SEM_FUNDAMENTO', texto: AVISO_VERIFICANDO });
   });
   it('chamar a equipe leva o motivo para o caso e a mensagem do modelo para o cliente', async () => {
-    const { p } = portas([chama('chamar_equipe', { motivo: 'falta_informacao', mensagem_ao_cliente: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.' })]);
-    expect(await conversarIA(entrada('A portaria fecha às 22h, se passarem deste horário posso passar a outra rua?'), p)).toEqual({ tipo: 'equipe', motivo: 'PROVEDOR_SOLICITOU_APOIO', texto: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.', fontes: [] });
+    const { p } = portas([chama('chamar_equipe', { motivo: 'caso_de_pedido', mensagem_ao_cliente: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.' })]);
+    expect(await conversarIA(entrada('A portaria fecha às 22h, se passarem deste horário posso passar a outra rua?'), p)).toEqual({ tipo: 'equipe', motivo: 'REVISAO_HUMANA_OBRIGATORIA', texto: 'Obrigada por avisar, Thiago! Vou verificar isso e já te retorno por aqui.', fontes: [] });
+  });
+  it('"não achei" sem ter procurado: ela volta, tenta com o site e responde sem chamar a equipe', async () => {
+    const registros: string[] = [];
+    const { p, pedidos } = portas([chama('chamar_equipe', { motivo: 'orcamento', o_que_falta: 'composição para 14 pessoas', mensagem_ao_cliente: 'Vou pedir apoio da nossa especialista.' }), fala('Para 14 pessoas dá para combinar duas tábuas. Me conta a ocasião?')]);
+    const r = await conversarIA(entrada('para 14 pessoas! O que me indica?'), { ...p, registrar: e => registros.push(e.tipo) });
+    expect(r).toMatchObject({ tipo: 'resposta' });
+    expect(String(pedidos[1].mensagens.at(-1)?.content)).toContain('A equipe ainda não foi chamada');
+    expect(registros).toEqual(['equipe_adiada']);
+  });
+  it('insistiu em chamar a equipe: o caso abre e o cliente não lê "especialista" nem "equipe"', async () => {
+    const pedir = () => chama('chamar_equipe', { motivo: 'falta_informacao', o_que_falta: 'valor do frete', mensagem_ao_cliente: 'Vou pedir apoio da nossa especialista, ela continua com você.' });
+    const { p } = portas([pedir(), pedir()]);
+    expect(await conversarIA(entrada('quanto fica o frete?'), p)).toMatchObject({ tipo: 'equipe', motivo: 'PROVEDOR_SOLICITOU_APOIO', texto: AVISO_VERIFICANDO });
+  });
+  it('quando o cliente pede uma pessoa, o aviso pode citar a equipe', async () => {
+    const { p } = portas([chama('chamar_equipe', { motivo: 'cliente_pediu', o_que_falta: 'cliente quer falar com uma pessoa', mensagem_ao_cliente: 'Claro! Nossa equipe continua com você por aqui.' })]);
+    expect(await conversarIA(entrada('me passa para alguém'), p)).toMatchObject({ tipo: 'equipe', motivo: 'HUMANO_SOLICITADO', texto: 'Claro! Nossa equipe continua com você por aqui.' });
   });
   it('consulta fora do ar vira "indisponível" para o modelo, que segue a conversa', async () => {
     const { p, pedidos } = portas([chama('consultar_pedido', { numero: '' }), fala('Não consegui consultar agora. Me passa o número do pedido?')], async () => { throw Error('WOO_LEITURA_INDISPONIVEL'); });
@@ -75,7 +92,7 @@ describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas',
   });
   it('as instruções levam o jeito de atender, o conhecimento e as regras da equipe', () => {
     const s = sistemaConversa({ promptCentral: '<como_funciona>\n- O sistema já buscou as fontes.\n</como_funciona>\nSeja breve.', regras: 'Nunca ofereça desconto.', cidades: ['São Paulo'], agora: 'quarta-feira' }, [fonte('k1', 'Pedidos com 24 horas de antecedência.', { origem: 'conhecimento' })]);
-    for (const trecho of ['Seja breve.', 'Nunca ofereça desconto.', 'Cidades atendidas: São Paulo.', 'Pedidos com 24 horas de antecedência.', 'chamar_equipe', 'O cliente conversa só com a Donatella']) expect(s).toContain(trecho);
+    for (const trecho of ['Seja breve.', 'Nunca ofereça desconto.', 'Cidades atendidas: São Paulo.', 'Pedidos com 24 horas de antecedência.', 'chamar_equipe', 'O cliente conversa só com a Donatella', 'uma Grazing para 10 e uma Grazing para 4', 'é o último recurso']) expect(s).toContain(trecho);
     expect(s).not.toContain('já buscou as fontes');
   });
 });
@@ -89,6 +106,12 @@ describe('conferência da resposta: só dinheiro, link e promessa', () => {
     expect(problemaRespostaConversa('Sai por 229 reais.', [cesta])).toBeNull();
     expect(problemaRespostaConversa('Sai por R$ 199,90.', [cesta])).toContain('199,90');
     expect(problemaRespostaConversa('Veja em https://outro.example/x', [cesta])).toContain('outro.example');
+  });
+  it('soma de preços citados vale; total inventado não', () => {
+    const dez = fonte('site_produto_10', 'Produto: Grazing para 10\nPreço no site: R$ 959,00'), quatro = fonte('site_produto_4', 'Produto: Grazing para 4\nPreço no site: R$ 399,00');
+    expect(problemaRespostaConversa('Grazing para 10 por R$ 959,00 e Grazing para 4 por R$ 399,00. Juntas ficam R$ 1.358,00.', [dez, quatro])).toBeNull();
+    expect(problemaRespostaConversa('Duas Grazing para 4 por R$ 399,00 cada: R$ 798,00.', [quatro])).toBeNull();
+    expect(problemaRespostaConversa('Grazing para 10 por R$ 959,00 e Grazing para 4 por R$ 399,00. Juntas ficam R$ 1.300,00.', [dez, quatro])).toContain('1.300,00');
   });
   it('desconto, frete grátis e garantia só com fonte', () => {
     expect(problemaRespostaConversa('Consigo um desconto para você.', [cesta])).toContain('desconto');

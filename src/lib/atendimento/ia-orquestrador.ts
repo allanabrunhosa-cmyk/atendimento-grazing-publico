@@ -43,6 +43,8 @@ export type PortasIA = {
   conversa?: {
     /** Catálogo e páginas do site: a fonte principal, sempre à mão na conversa. */
     site?: (t: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
+    /** Diário técnico da conversa, sem texto de cliente. */
+    registrar?: (t: TarefaIA, evento: { tipo: string; detalhe: string }) => void;
     sistema: (base: readonly FonteIA[]) => string;
     permitidas: readonly NomeConsulta[];
     consultar: (consulta: ConsultaConversa, tarefa: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
@@ -189,6 +191,7 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
       const clientes = [...recente.filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta], cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
       const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: Math.max(2, Math.min(8, limites.maxChamadas)) }, {
         modelo: pedido => chamar(signal => c.modelo(pedido, signal)),
+        registrar: evento => { try { c.registrar?.(t, evento); } catch { /* o diário nunca derruba a conversa */ } },
         consultar: async consulta => (await ler(signal => c.consultar(consulta, t, signal))).filter(f => fonteVigente(f, t, agora()) && f.origem !== 'apoio'),
         conferir: (texto, fontes, passagem) => {
           const problema = problemaRespostaConversa(texto, fontes);

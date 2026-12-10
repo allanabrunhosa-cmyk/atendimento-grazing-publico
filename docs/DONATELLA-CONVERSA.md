@@ -79,3 +79,12 @@ Para voltar: remover a chave e reiniciar.
 - Página nova de informação no site: acrescentar o slug em `PAGINAS_SITE`.
 - Depois do aviso "vou verificar", a tarefa pode ser retomada quando a equipe responde a
   dúvida: o aviso e a resposta têm envios separados.
+
+## Autonomia e frete (10/12/2026)
+
+- A equipe é o último recurso. Recomendar, combinar produtos para o número de pessoas (ex.: 14 pessoas = Grazing para 10 + Grazing para 4) e tirar dúvidas que o site responde é trabalho da Donatella. Se ela chamar a equipe por "falta de informação" ou "orçamento" sem ter consultado nada, a chamada é adiada uma vez e ela tenta de novo.
+- O aviso ao cliente nunca cita equipe, especialista ou apoio, a não ser que o cliente tenha pedido uma pessoa.
+- Uma resposta recusada pela conferência pode ser corrigida até duas vezes. Cada recusa e cada chamada à equipe ficam no log do contêiner como `donatella_conversa` (tarefa, tipo, detalhe), sem texto do cliente.
+- A soma de preços citados na própria resposta é aceita pela conferência (até seis unidades).
+- `calcular_frete` simula o checkout do site como visitante: consulta o CEP (ViaCEP), põe um produto simples no carrinho, chama `exwf_update_shipping_fee_bykm` (plugin WooFood, frete por distância) e lê "Valor do Frete" em `update_order_review`. Nenhum pedido é criado. O valor fica em memória por 30 minutos por CEP. Se o plugin ou o tema do checkout mudar, a consulta devolve "indisponível" e ela orienta o cliente a ver o frete no checkout.
+- Na conversa, os limites mínimos são 6 chamadas ao modelo, 25 s por chamada e 90 s no total, mesmo que a configuração do painel traga menos.

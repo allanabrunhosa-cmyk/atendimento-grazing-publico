@@ -7,7 +7,7 @@ import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
-import {buscarNoCatalogoSite,criarLeitorSite,termosBuscaSite,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
+import {buscarNoCatalogoSite,cepDoTexto,criarLeitorSite,termosBuscaSite,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
 export type ProdutoHubLeitura={id:string;nome:string;especificacao:string;sku:string|null;versao:string|null;wooProdutoId:number|null;wooVariacaoId:number|null;consultadoEm:string};
@@ -216,6 +216,20 @@ export class ServicoComercialOperacao{
   if(!this.site)return [];
   const agora=this.agora(),[catalogo,paginas]=await Promise.all([this.site.catalogo(signal).catch(()=>[] as ProdutoSite[]),this.site.paginas(signal).catch(()=>[] as PaginaSite[])]);
   return [...(catalogo.length?[fonteCatalogoSite(t,catalogo,agora)]:[]),...paginas.map(p=>fontePaginaSite(t,p,agora))];
+ }
+ /** Frete como o cliente vê no checkout do site. Sem CEP, a fonte diz o que pedir ao cliente. */
+ async fontesFrete(t:TarefaIA,argumento:string,signal:AbortSignal):Promise<FonteIA[]>{
+  if(!this.site)return [];
+  const agora=this.agora(),lido=cepDoTexto(argumento);
+  if(!lido)return [fonteSite(t,'site_frete_sem_cep','Para calcular o frete o checkout do site precisa do CEP de entrega (8 números). Peça o CEP ao cliente e consulte de novo.',agora)];
+  const f=await this.site.frete(lido.cep,lido.rua,signal),id='site_frete_'+lido.cep.replace('-','');
+  switch(f.situacao){
+   case 'calculado':return [fonteSite(t,id,`Frete de entrega calculado pelo checkout do site para o CEP ${f.cep} (${f.endereco}): ${f.valor}. É o valor que o cliente vê ao finalizar o pedido no site, na opção Entrega. Na opção Retirada não há frete.`,agora)];
+   case 'fora_da_area':return [fonteSite(t,id,`O checkout do site não entrega no CEP ${f.cep} (${f.endereco}): fica fora da zona de entrega. O cliente pode pedir no modo Retirada e mandar um portador buscar.`,agora)];
+   case 'cep_nao_encontrado':return [fonteSite(t,id,`O CEP ${f.cep} não foi encontrado. Peça ao cliente para conferir o CEP.`,agora)];
+   case 'falta_rua':return [fonteSite(t,id,`O CEP ${f.cep} é geral da cidade e não traz a rua. Peça ao cliente o nome da rua e consulte de novo com o CEP e a rua.`,agora)];
+   default:return [fonteSite(t,id,'O cálculo de frete do site não respondeu agora. Diga ao cliente que o valor do frete aparece no checkout do site assim que ele informa o CEP, antes de pagar.',agora)];
+  }
  }
  private async autorizar(i:IdentidadeOperacao,pedido=false){
   if(!await this.d.repo.autorizar(i,'consultar')||pedido&&!await this.d.repo.autorizar(i,'contatos.visualizar'))throw Error('OPERACAO_ACESSO_NEGADO');
