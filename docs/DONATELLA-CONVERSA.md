@@ -62,7 +62,10 @@ Para voltar: remover a chave e reiniciar.
   do teste aceita uma chamada só; a conversa faz mais de uma.
 - Passagens decididas por palavra antes do modelo (venda corporativa, casos de
   pedido, desconto) continuam sem aviso ao cliente, exceto o pedido de atendente.
-- Salvar a configuração descarta as mensagens na fila (`AGENTE_CONFIGURACAO_ALTERADA`).
+- Salvar a configuração descarta as mensagens que a Donatella ainda não respondeu e os
+  envios pendentes (`AGENTE_CONFIGURACAO_ALTERADA`). Desde 10/12, quem já espera a equipe
+  continua na fila: a tarefa passa para a versão nova, o alerta ao plantão segue e a
+  resposta do consultor ainda retoma a conversa.
 - Nenhuma conversa real foi reprocessada: o repositório proíbe testar com dados reais.
   O comportamento com o modelo real ainda não foi observado.
 
