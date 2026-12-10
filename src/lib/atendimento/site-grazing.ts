@@ -13,7 +13,7 @@ export type FreteSite =
 export type DiaCheckout = { data: string; dia: string; janelas: string[] };
 export type ModoCheckout = { rotuloData: string; primeiraData: string; datasIndisponiveis: string[]; horarios: string[]; dias?: DiaCheckout[] };
 export type CheckoutSite = { texto: string; entrega: ModoCheckout | null; retirada: ModoCheckout | null; regras: string[] };
-export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; checkout: (signal: AbortSignal) => Promise<CheckoutSite>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
+export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; checkout: (signal: AbortSignal) => Promise<CheckoutSite>; dia: (iso: string, signal: AbortSignal) => Promise<DiaSite>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
 /** Tira o CEP de um texto livre: "04548-004", "cep 04548004, rua tal". O resto é a rua, se houver. */
 export function cepDoTexto(texto: string): { cep: string; rua: string } | null {
   const m = /(?<!\d)(\d{5})[-. ]?(\d{3})(?!\d)/u.exec(texto);
@@ -41,6 +41,19 @@ export function modoCheckout(html: string): ModoCheckout | null {
   const horarios = [...seletor.matchAll(/"name-ts":"([^"]{1,40})"/gu)].map(m => m[1]);
   return { rotuloData: textoHtml(/<label for="exwfood_date_deli"[^>]*>([^<]*)/u.exec(html)?.[1] ?? '', 60), primeiraData: primeira ? dataBr(primeira) : '', datasIndisponiveis: indisponiveis.map(dataBr).slice(0, 40), horarios: horarios.slice(0, 40) };
 }
+/** Um dia consultado no checkout: null quando o calendário daquela opção não deixa escolher o dia. */
+export type DiaSite = { data: string; dia: string; entrega: string[] | null; retirada: string[] | null };
+/** Lê a data que o cliente disse ("20/12", "20/12/2026", "2026-12-20"). Sem ano, vale a próxima ocorrência a partir de hoje. */
+export function dataDoTexto(texto: string, hojeIso: string): string | null {
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/u.exec(texto), br = /\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}|\d{2}))?\b/u.exec(texto);
+  const monta = (a: number, m: number, d: number) => { const v = new Date(Date.UTC(a, m - 1, d)); return v.getUTCFullYear() === a && v.getUTCMonth() === m - 1 && v.getUTCDate() === d ? v.toISOString().slice(0, 10) : null; };
+  if (iso) return monta(+iso[1], +iso[2], +iso[3]);
+  if (!br) return null;
+  if (br[3]) return monta(br[3].length === 2 ? 2000 + +br[3] : +br[3], +br[2], +br[1]);
+  const ano = +hojeIso.slice(0, 4), esteAno = monta(ano, +br[2], +br[1]);
+  return esteAno && esteAno >= hojeIso ? esteAno : monta(ano + 1, +br[2], +br[1]);
+}
+const VALIDADE_DIA_MS = 3 * 60_000;
 const DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const DIAS_LIDOS = 14;
 /** Janelas que o checkout oferece para um dia, lidas da resposta que ele dá quando o cliente escolhe a data. */
@@ -73,9 +86,9 @@ export function buscarPaginasSite(paginas: readonly PaginaSite[], consulta: stri
   return paginas.map(p => { const slug = plano(p.slug), titulo = plano(p.titulo), texto = plano(p.texto); return { p, pontos: (alvo.includes(slug) || slug === alvo.replace(/\s+/gu, '-') ? 100 : 0) + (titulo && alvo.includes(titulo) ? 60 : 0) + termos.reduce((n, t) => n + (slug.includes(t) ? 12 : 0) + (titulo.includes(t) ? 10 : 0) + (texto.includes(t) ? 3 : 0), 0) }; })
     .filter(v => v.pontos > 0).sort((a, b) => b.pontos - a.pontos).slice(0, max).map(v => v.p);
 }
-const VALIDADE_CHECKOUT_MS = 15 * 60_000;
+const VALIDADE_CHECKOUT_MS = 5 * 60_000;
 const VALIDADE_FRETE_MS = 30 * 60_000, SERVICO_CEP = 'https://viacep.com.br';
-const VALIDADE_CATALOGO_MS = 5 * 60_000, VALIDADE_PAGINAS_MS = 15 * 60_000, TOLERANCIA_FORA_DO_AR_MS = 6 * 3_600_000, MAX_BYTES = 4_000_000;
+const VALIDADE_CATALOGO_MS = 5 * 60_000, VALIDADE_PAGINAS_MS = 5 * 60_000, TOLERANCIA_FORA_DO_AR_MS = 6 * 3_600_000, MAX_BYTES = 4_000_000;
 const ENTIDADES: Record<string, string> = { amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lt: '<', gt: '>', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', deg: '°' };
 
 /** HTML do site vira texto corrido: sem marcação, sem script e com as entidades resolvidas. */
@@ -147,6 +160,25 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       return texto;
     };
     }
+  const janelasEm = (ir: ReturnType<typeof novaSessao>, d: Date) => ir('/wp-admin/admin-ajax.php', new URLSearchParams({ action: 'exwf_time_delivery_slots', date: String(d.getTime() / 1000), loc: '' })).then(t => janelasDoDia(JSON.parse(t)));
+  /** Consulta um dia específico como o cliente faria: abre o checkout em cada opção e escolhe a data. */
+  async function lerDia(iso: string, signal: AbortSignal): Promise<DiaSite> {
+    const ir = novaSessao(signal), d = new Date(iso + 'T00:00:00Z'), data = dataBr(iso);
+    const noModo = async (html: string): Promise<string[] | null> => {
+      const modo = modoCheckout(html), inicio = /data-mindate="(\d{4}-\d{2}-\d{2})"/u.exec(html)?.[1];
+      if (!modo || (inicio && iso < inicio) || new RegExp(`data-disdate="[^"]*${data.replace(/\//gu, '-')}`, 'u').test(html)) return null;
+      const janelas = await janelasEm(ir, d);
+      return janelas.length ? janelas : null;
+    };
+    for (const p of (await catalogo(signal)).filter(v => v.emEstoque && !v.opcoes.length).slice(0, 3)) {
+      await ir(`/?add-to-cart=${p.id}&quantity=1`);
+      const entrega = await ir('/checkout/?change-method=delivery');
+      if (!/update_order_review_nonce/u.test(entrega)) continue;
+      const naEntrega = await noModo(entrega), retirada = await ir('/checkout/?change-method=takeaway');
+      return { data, dia: DIAS_SEMANA[d.getUTCDay()], entrega: naEntrega, retirada: /exwf-order-take[^"]*at-method/u.test(retirada) ? await noModo(retirada) : null };
+    }
+    throw Error('SITE_CHECKOUT_INDISPONIVEL');
+  }
   /** Para cada um dos próximos dias que o calendário aceita, pergunta ao checkout quais janelas ele oferece. */
   async function diasDoModo(ir: ReturnType<typeof novaSessao>, modo: ModoCheckout | null, html: string): Promise<ModoCheckout | null> {
     const inicio = /data-mindate="(\d{4}-\d{2}-\d{2})"/u.exec(html)?.[1];
@@ -154,7 +186,7 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
     const bloqueadas = new Set(modo.datasIndisponiveis), base = Date.parse(inicio + 'T00:00:00Z'), dias: DiaCheckout[] = [];
     const datas = Array.from({ length: DIAS_LIDOS }, (_, i) => new Date(base + i * 86_400_000)).filter(d => !bloqueadas.has(dataBr(d.toISOString().slice(0, 10))));
     for (let i = 0; i < datas.length; i += 7) dias.push(...await Promise.all(datas.slice(i, i + 7).map(async (d): Promise<DiaCheckout> => {
-      const janelas = await ir('/wp-admin/admin-ajax.php', new URLSearchParams({ action: 'exwf_time_delivery_slots', date: String(d.getTime() / 1000), loc: '' })).then(t => janelasDoDia(JSON.parse(t))).catch(() => [] as string[]);
+      const janelas = await janelasEm(ir, d).catch(() => [] as string[]);
       return { data: dataBr(d.toISOString().slice(0, 10)), dia: DIAS_SEMANA[d.getUTCDay()], janelas };
     })));
     return { ...modo, dias: dias.filter(d => d.janelas.length) };
@@ -202,6 +234,7 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
   }
   const checkout = comMemoria<CheckoutSite>(VALIDADE_CHECKOUT_MS, lerCheckout);
   const fretes = new Map<string, { em: number; frete: FreteSite }>();
+  const diasLidos = new Map<string, { em: number; dia: DiaSite }>();
   const catalogo = comMemoria<ProdutoSite>(VALIDADE_CATALOGO_MS, async signal => {
       const produtos: ProdutoSite[] = [];
       for (let pagina = 1; pagina <= 4; pagina++) {
@@ -215,6 +248,15 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
   return {
     catalogo,
     checkout: async signal => (await checkout(signal))[0],
+    /** Dia específico, consultado na hora; a mesma data nos minutos seguintes devolve a mesma leitura. */
+    dia: async (iso, signal) => {
+      const guardado = diasLidos.get(iso);
+      if (guardado && agora() - guardado.em < VALIDADE_DIA_MS) return guardado.dia;
+      const dia = await lerDia(iso, signal);
+      if (diasLidos.size > 200) diasLidos.clear();
+      diasLidos.set(iso, { em: agora(), dia });
+      return dia;
+    },
     /** Mesmo CEP na mesma meia hora devolve o mesmo valor: o que ela disse é o que a conferência relê. */
     frete: async (cep, rua, signal) => {
       const chave = cep + '|' + rua.toLocaleLowerCase('pt-BR'), guardado = fretes.get(chave);

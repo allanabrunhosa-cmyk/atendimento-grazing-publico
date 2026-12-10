@@ -43,7 +43,10 @@ const DEFINICOES: Readonly<Record<NomeConsulta, { descricao: string; parametro?:
     descricao: 'Calcula o valor do frete de entrega exatamente como o checkout do site calcula. Precisa só do CEP de entrega. Se o cliente ainda não informou o CEP, pergunte a ele antes de usar.',
     parametro: { nome: 'cep', descricao: 'CEP de entrega com 8 números. Se o CEP for geral da cidade, acrescente a rua. Ex.: "04548-004" ou "06700-000, Rua das Flores".', obrigatorio: true },
   },
-  horarios_disponiveis: { descricao: 'Próximos horários disponíveis para confirmar com a equipe.' },
+  horarios_disponiveis: {
+    descricao: 'Consulta agora no checkout do site as janelas de horário de um dia específico, em Entrega e em Retirada, e se o dia aceita cada opção. Use sempre que o cliente disser o dia que quer, antes de confirmar horário.',
+    parametro: { nome: 'data', descricao: 'Dia que o cliente quer, com dia, mês e ano. Ex.: "20/12/2026".', obrigatorio: true },
+  },
   consultar_conhecimento: {
     descricao: 'Busca regras e respostas aprovadas pela equipe sobre um assunto que não está no conhecimento já fornecido.',
     parametro: { nome: 'assunto', descricao: 'Assunto em poucas palavras. Ex.: "formas de pagamento", "personalização".', obrigatorio: true },
@@ -133,6 +136,7 @@ Como você trabalha:
 - Antes de responder sobre data, dia, horário, entrega, retirada ou pagamento, confira o bloco do checkout do site: ele mostra o que o cliente consegue de fato escolher hoje (datas bloqueadas, dia que só tem retirada, janelas de horário, horário especial, avisos). Responda com a precisão que ele dá: se perguntarem o primeiro horário, diga a primeira janela; se a data estiver bloqueada para entrega, diga que nesse dia não há entrega e ofereça o que o checkout permite.
 - O site vale mais que qualquer outro texto. Se o conhecimento da equipe, as condições de entrega, o jeito de atender ou algo que você mesma disse antes divergir do checkout, do catálogo ou de uma página do site, vale o site, e você corrige com naturalidade o que tiver dito errado.
 - O site tem outras páginas além das que já estão aqui; elas aparecem na lista de outras páginas. Se a resposta puder estar em uma delas, leia com ler_pagina_site antes de dizer que não sabe.
+- Dia específico: o bloco do checkout dá o padrão dos próximos dias. Assim que o cliente disser o dia que quer (data ou "sábado que vem"), use horarios_disponiveis com a data desse dia antes de confirmar qualquer horário, mesmo que o dia pareça comum: ele pode ter regra própria. Enquanto o cliente não disser o dia, pode responder pelo padrão do dia da semana.
 - Frete: você mesma calcula. Peça o CEP de entrega e use calcular_frete; é o mesmo valor que o cliente vê no checkout do site. Nunca chame a equipe para saber frete.
 - Na dúvida sobre como algo funciona para o cliente, pense no caminho que ele faz no site (produto, carrinho, checkout) e responda com o que o site mostra nesse caminho.
 - Se faltar um dado para responder (número de pessoas, data, cidade, CEP, endereço), pergunte ao cliente e siga a conversa quando ele responder. Falta de um dado que o cliente pode dar não é motivo para chamar a equipe.
