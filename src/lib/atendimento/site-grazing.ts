@@ -10,7 +10,8 @@ export type FreteSite =
   | { situacao: 'fora_da_area'; cep: string; endereco: string }
   | { situacao: 'cep_nao_encontrado' | 'falta_rua' | 'indisponivel'; cep: string };
 /** O que o checkout mostra em cada opção (Entrega ou Retirada), lido como visitante. */
-export type ModoCheckout = { rotuloData: string; primeiraData: string; datasIndisponiveis: string[]; horarios: string[] };
+export type DiaCheckout = { data: string; dia: string; janelas: string[] };
+export type ModoCheckout = { rotuloData: string; primeiraData: string; datasIndisponiveis: string[]; horarios: string[]; dias?: DiaCheckout[] };
 export type CheckoutSite = { texto: string; entrega: ModoCheckout | null; retirada: ModoCheckout | null; regras: string[] };
 export type LeitorSite = { catalogo: (signal: AbortSignal) => Promise<ProdutoSite[]>; paginas: (signal: AbortSignal) => Promise<PaginaSite[]>; checkout: (signal: AbortSignal) => Promise<CheckoutSite>; frete: (cep: string, rua: string, signal: AbortSignal) => Promise<FreteSite> };
 /** Tira o CEP de um texto livre: "04548-004", "cep 04548004, rua tal". O resto é a rua, se houver. */
@@ -40,6 +41,13 @@ export function modoCheckout(html: string): ModoCheckout | null {
   const horarios = [...seletor.matchAll(/"name-ts":"([^"]{1,40})"/gu)].map(m => m[1]);
   return { rotuloData: textoHtml(/<label for="exwfood_date_deli"[^>]*>([^<]*)/u.exec(html)?.[1] ?? '', 60), primeiraData: primeira ? dataBr(primeira) : '', datasIndisponiveis: indisponiveis.map(dataBr).slice(0, 40), horarios: horarios.slice(0, 40) };
 }
+const DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const DIAS_LIDOS = 14;
+/** Janelas que o checkout oferece para um dia, lidas da resposta que ele dá quando o cliente escolhe a data. */
+export function janelasDoDia(resposta: unknown): string[] {
+  const html = resposta && typeof resposta === 'object' && typeof (resposta as { html_timesl?: unknown }).html_timesl === 'string' ? (resposta as { html_timesl: string }).html_timesl : '';
+  return [...html.matchAll(/<option([^>]*)>([^<]*)</gu)].filter(m => !/\bdisabled\b/u.test(m[1])).map(m => m[2].replace(/\s+/gu, '').trim()).filter(v => /\d/u.test(v)).slice(0, 40);
+}
 /** Regras de data publicadas pelo checkout: dia que só aceita uma opção e horário especial. */
 export function regrasCheckout(html: string): string[] {
   const objeto = (nome: string): Record<string, unknown> => { try { const v: unknown = JSON.parse(new RegExp('var ' + nome + ' = (\\{[^;<]*\\});', 'u').exec(html)?.[1] ?? '{}'); return v && typeof v === 'object' ? v as Record<string, unknown> : {}; } catch { return {}; } };
@@ -65,7 +73,7 @@ export function buscarPaginasSite(paginas: readonly PaginaSite[], consulta: stri
   return paginas.map(p => { const slug = plano(p.slug), titulo = plano(p.titulo), texto = plano(p.texto); return { p, pontos: (alvo.includes(slug) || slug === alvo.replace(/\s+/gu, '-') ? 100 : 0) + (titulo && alvo.includes(titulo) ? 60 : 0) + termos.reduce((n, t) => n + (slug.includes(t) ? 12 : 0) + (titulo.includes(t) ? 10 : 0) + (texto.includes(t) ? 3 : 0), 0) }; })
     .filter(v => v.pontos > 0).sort((a, b) => b.pontos - a.pontos).slice(0, max).map(v => v.p);
 }
-const VALIDADE_CHECKOUT_MS = 10 * 60_000;
+const VALIDADE_CHECKOUT_MS = 15 * 60_000;
 const VALIDADE_FRETE_MS = 30 * 60_000, SERVICO_CEP = 'https://viacep.com.br';
 const VALIDADE_CATALOGO_MS = 5 * 60_000, VALIDADE_PAGINAS_MS = 15 * 60_000, TOLERANCIA_FORA_DO_AR_MS = 6 * 3_600_000, MAX_BYTES = 4_000_000;
 const ENTIDADES: Record<string, string> = { amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lt: '<', gt: '>', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', deg: '°' };
@@ -124,7 +132,8 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       // Leitura vencida mas recente: a conversa não espera o site. Ela segue com a
       // última leitura boa e a nova chega por trás, para a próxima mensagem.
       if (atual && agora() - atual.em < TOLERANCIA_FORA_DO_AR_MS) { void renovar(AbortSignal.timeout(30_000)).catch(() => undefined); return atual.dados; }
-      try { return await renovar(signal); } catch { throw Error('SITE_INDISPONIVEL'); }
+      const leitura = renovar(AbortSignal.timeout(60_000));
+      try { return await new Promise<T[]>((ok, erro) => { signal.addEventListener('abort', () => erro(Error('SITE_INDISPONIVEL')), { once: true }); if (signal.aborted) erro(Error('SITE_INDISPONIVEL')); leitura.then(ok, erro); }); } catch { throw Error('SITE_INDISPONIVEL'); }
     };
   }
   /** Sessão de visitante no site: guarda os cookies entre as idas, como um navegador. */
@@ -138,6 +147,18 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       return texto;
     };
     }
+  /** Para cada um dos próximos dias que o calendário aceita, pergunta ao checkout quais janelas ele oferece. */
+  async function diasDoModo(ir: ReturnType<typeof novaSessao>, modo: ModoCheckout | null, html: string): Promise<ModoCheckout | null> {
+    const inicio = /data-mindate="(\d{4}-\d{2}-\d{2})"/u.exec(html)?.[1];
+    if (!modo || !inicio) return modo;
+    const bloqueadas = new Set(modo.datasIndisponiveis), base = Date.parse(inicio + 'T00:00:00Z'), dias: DiaCheckout[] = [];
+    const datas = Array.from({ length: DIAS_LIDOS }, (_, i) => new Date(base + i * 86_400_000)).filter(d => !bloqueadas.has(dataBr(d.toISOString().slice(0, 10))));
+    for (let i = 0; i < datas.length; i += 7) dias.push(...await Promise.all(datas.slice(i, i + 7).map(async (d): Promise<DiaCheckout> => {
+      const janelas = await ir('/wp-admin/admin-ajax.php', new URLSearchParams({ action: 'exwf_time_delivery_slots', date: String(d.getTime() / 1000), loc: '' })).then(t => janelasDoDia(JSON.parse(t))).catch(() => [] as string[]);
+      return { data: dataBr(d.toISOString().slice(0, 10)), dia: DIAS_SEMANA[d.getUTCDay()], janelas };
+    })));
+    return { ...modo, dias: dias.filter(d => d.janelas.length) };
+  }
   /** Simula o que o cliente faz no checkout: põe um produto no carrinho, informa o
    * endereço e lê o "Valor do Frete". Sessão de visitante, descartada ao final; nenhum pedido é criado. */
   async function simularFrete(cep: string, ruaInformada: string, signal: AbortSignal): Promise<FreteSite> {
@@ -171,8 +192,11 @@ export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, 
       await ir(`/?add-to-cart=${p.id}&quantity=1`);
       const entrega = await ir('/checkout/?change-method=delivery');
       if (!/update_order_review_nonce/u.test(entrega)) continue;
+      // As janelas de cada dia dependem da opção ativa na sessão: primeiro Entrega, depois Retirada.
+      const modoEntrega = await diasDoModo(ir, modoCheckout(entrega), entrega);
       const retirada = await ir('/checkout/?change-method=takeaway');
-      return [{ texto: textoCheckout(entrega), entrega: modoCheckout(entrega), retirada: /exwf-order-take[^"]*at-method/u.test(retirada) ? modoCheckout(retirada) : null, regras: regrasCheckout(entrega) }];
+      const modoRetirada = /exwf-order-take[^"]*at-method/u.test(retirada) ? await diasDoModo(ir, modoCheckout(retirada), retirada) : null;
+      return [{ texto: textoCheckout(entrega), entrega: modoEntrega, retirada: modoRetirada, regras: regrasCheckout(entrega) }];
     }
     throw Error('SITE_CHECKOUT_INDISPONIVEL');
   }

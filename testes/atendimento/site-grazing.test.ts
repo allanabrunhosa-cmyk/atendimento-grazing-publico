@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { buscarNoCatalogoSite, buscarPaginasSite, cepDoTexto, criarLeitorSite, modoCheckout, regrasCheckout, textoCheckout, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
+import { buscarNoCatalogoSite, buscarPaginasSite, cepDoTexto, janelasDoDia, criarLeitorSite, modoCheckout, regrasCheckout, textoCheckout, textoHtml, type ProdutoSite } from '../../src/lib/atendimento/site-grazing';
 import { sistemaConversa } from '../../src/lib/atendimento/ia-conversa';
 import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-fundamentada';
 import type { TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
+import { fonteCheckoutSite } from '../../src/lib/atendimento/operacao-comercial';
 import { ambienteComercial, produtoHub, conversaId, contatoId, configWoo } from './comercial-fixtures';
 
 const site = configWoo.site, sinal = () => new AbortController().signal;
@@ -195,5 +196,22 @@ describe('site inteiro: todas as páginas e o checkout como o cliente vê', () =
     const [pagina] = await a.servico.fontesPaginaSite(tarefa, 'empório', sinal());
     expect(pagina.conteudo).toContain('Vinhos e geleias');
     expect(buscarPaginasSite([{ slug: 'emporio', titulo: 'Empório', url: 'x', texto: 'vinhos' }], 'privacidade')).toEqual([]);
+  });
+});
+
+describe('janelas de horário de cada dia, como o checkout oferece', () => {
+  it('lê as janelas da resposta do checkout e ignora a opção vazia e as desabilitadas', () => {
+    const html = '<select id="exwfood_time_deli"><option value="">-- Selecione --</option><option value="a">8h - 9h</option><option value="b" disabled>9h - 10h</option><option value="c">16h - 17h</option></select>';
+    expect(janelasDoDia({ html_timesl: html })).toEqual(['8h-9h', '16h-17h']);
+    expect(janelasDoDia(null)).toEqual([]);
+    expect(janelasDoDia({ html_timesl: 5 })).toEqual([]);
+  });
+  it('a fonte mostra as janelas por dia, juntando dias iguais: domingo termina mais cedo', () => {
+    const semana = ['8h-9h', '19h-20h'], domingo = ['8h-9h', '16h-17h'];
+    const modo = { rotuloData: 'Data de entrega', primeiraData: '19/12/2026', datasIndisponiveis: ['24/12/2026'], horarios: semana, dias: [{ data: '19/12/2026', dia: 'sábado', janelas: semana }, { data: '20/12/2026', dia: 'domingo', janelas: domingo }, { data: '21/12/2026', dia: 'segunda', janelas: semana }, { data: '22/12/2026', dia: 'terça', janelas: semana }] };
+    const fonte = fonteCheckoutSite({ id: 't', empresaId: 'e', clienteId: 'c', tema: 'produto' } as unknown as TarefaIA, { texto: '', entrega: modo, retirada: null, regras: [] }, Date.now());
+    expect(fonte.conteudo).toContain('- sábado 19/12: 8h-9h, 19h-20h');
+    expect(fonte.conteudo).toContain('- domingo 20/12: 8h-9h, 16h-17h');
+    expect(fonte.conteudo).toContain('- segunda 21/12, terça 22/12: 8h-9h, 19h-20h');
   });
 });

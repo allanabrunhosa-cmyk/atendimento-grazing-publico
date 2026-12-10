@@ -197,7 +197,9 @@ export function fonteIndicePaginasSite(t:TarefaIA,paginas:readonly PaginaSite[],
 }
 /** O checkout como o cliente vê hoje: avisos, datas e horários de cada opção e pagamento. */
 export function fonteCheckoutSite(t:TarefaIA,c:CheckoutSite,agora:number):FonteIA{
- const modo=(nome:string,m:ModoCheckout|null)=>m?`Opção ${nome}: primeira data que o calendário aceita: ${m.primeiraData||'não informada'}. Datas bloqueadas no calendário (não dá para escolher): ${m.datasIndisponiveis.join(', ')||'nenhuma'}. Janelas de horário oferecidas: ${m.horarios.join(', ')||'não informadas'}.`:'';
+ // Dias seguidos com as mesmas janelas viram uma linha só, para caber e ficar fácil de ler.
+ const porDia=(m:ModoCheckout)=>{const grupos:{dias:string[];janelas:string}[]=[];for(const d of m.dias??[]){const j=d.janelas.join(', '),u=grupos.at(-1);if(u&&u.janelas===j)u.dias.push(`${d.dia} ${d.data.slice(0,5)}`);else grupos.push({dias:[`${d.dia} ${d.data.slice(0,5)}`],janelas:j});}return grupos.map(g=>`  - ${g.dias.join(', ')}: ${g.janelas}`).join('\n');};
+ const modo=(nome:string,m:ModoCheckout|null)=>m?`Opção ${nome}: primeira data que o calendário aceita: ${m.primeiraData||'não informada'}. Datas bloqueadas no calendário (não dá para escolher): ${m.datasIndisponiveis.join(', ')||'nenhuma'}.`+(m.dias?.length?`\n Janelas de horário que o checkout oferece em cada dia (a primeira é o primeiro horário, a última é o último):\n${porDia(m)}\n Para datas além dessas, o dia da semana costuma seguir o mesmo padrão; diga isso e peça para o cliente conferir no checkout.`:` Janelas de horário oferecidas: ${m.horarios.join(', ')||'não informadas'}.`):'';
  return fonteSite(t,'site_checkout',[`Checkout do site, lido agora como um cliente (é o que vale para data, horário, entrega, retirada e pagamento).`,modo('Entrega',c.entrega),modo('Retirada',c.retirada),c.regras.length?'Regras de data do checkout:\n'+c.regras.map(r=>'- '+r).join('\n'):'',c.texto?'Texto da tela do checkout: '+c.texto:''].filter(Boolean).join('\n'),agora);
 }
 /** Produto como o site mostra. O cadastro do HUB entra só como complemento. */
