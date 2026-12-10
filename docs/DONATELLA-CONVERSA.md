@@ -95,3 +95,7 @@ Para voltar: remover a chave e reiniciar.
 - O checkout é lido como visitante nas opções Entrega e Retirada (`site_checkout`, renovado a cada 10 minutos): primeira data aceita, datas bloqueadas, janelas de horário, regras de data (dia só com retirada, horário especial) e o texto da tela (avisos, campos, pagamento). Os dados vêm do HTML do plugin WooFood (`exwfood_date_deli`, `exwfood_time_deli`) e do `pixel-food-date-rules` (`PixelFoodDates`, `PixelFoodSpecialHours`).
 - Em divergência, vale o site sobre conhecimento, condições de entrega e textos do painel.
 - Leitura vencida do site é devolvida na hora e renovada por trás.
+
+### Janelas de horário por dia
+
+O leitor do checkout pergunta ao site, para cada um dos próximos 14 dias que o calendário aceita, quais janelas ele oferece (`exwf_time_delivery_slots`, a mesma chamada que a tela faz quando o cliente escolhe a data), em Entrega e em Retirada. A fonte `site_checkout` lista as janelas por dia, juntando dias seguidos iguais; assim o primeiro e o último horário de um domingo ou de uma data especial vêm do site, sem regra escrita à mão. A leitura fica guardada 15 minutos e a primeira leitura termina por trás mesmo se a chamada que a pediu desistir.
