@@ -63,7 +63,30 @@ export function criarAutenticacaoHub(c:{central:Pool;local:Pool;origem:string;cs
   // O papel da aplicação possui SELECT/INSERT/UPDATE, sem exclusão de registros.
   const token=randomBytes(32).toString('base64url');await c.local.query("INSERT INTO atendimento_acesso.sessao(token_hash,hub_usuario_id,versao,expira_em) VALUES($1,$2,$3,now()+interval '8 hours')",[hash(token),atual!.id,atual!.sessaoVersao]);await c.local.query('UPDATE atendimento_acesso.tentativa SET falhas=0,ate=now() WHERE chave=$1',[chave]);emitir(res,token,28800);return {status:200,usuario:identidade(atual!),csrfToken:csrf(token)};
  }
+ // Entrada pelo HUB: quem já tem sessão aberta no HUB chega com um passe de uso único e
+ // vida curta, sem digitar a senha de novo. Só o hash do passe existe no banco central,
+ // lido pela view da integração, que já ignora o que expirou. O token da sessão deriva
+ // do passe com o segredo do servidor: repetir o passe colide na chave primária e não
+ // abre outra sessão, e conhecer o passe não revela o cookie. As condições são as do
+ // login, com a versão da sessão do HUB no lugar da senha.
+ // Antes da migration do HUB a view não existe (42P01): tratar como passe ausente.
+ async function entrarPeloHub(res:ServerResponse,passe:unknown){
+  if(typeof passe!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(passe))return false;
+  let linhas:{usuario_id:string;sessao_versao:number}[];
+  try{linhas=(await c.central.query<{usuario_id:string;sessao_versao:number}>('SELECT usuario_id,sessao_versao FROM atendimento_integracao.entrada_hub WHERE token_hash=$1',[hash(passe)])).rows;}
+  catch(e){if((e as {code?:unknown}|null)?.code==='42P01')return false;throw e;}
+  if(linhas.length!==1)return false;
+  const u=await central(linhas[0].usuario_id,true);
+  if(!u||!u.ativo||u.excluido||u.senhaDefinida===false||u.sessaoVersao!==Number(linhas[0].sessao_versao)||!permitidas(u).includes('consultar'))return false;
+  // Mesmo vínculo técnico do login: DO NOTHING preserva o que foi revogado explicitamente.
+  await c.local.query('INSERT INTO atendimento_acesso.vinculo(hub_usuario_id,revisado_em) VALUES($1,now()) ON CONFLICT(hub_usuario_id) DO NOTHING',[u.id]);
+  if(!await vinculo(u.id))return false;
+  const token=createHmac('sha256',c.csrfSecret).update('entrada-hub:'+passe).digest('base64url');
+  const criada=await c.local.query("INSERT INTO atendimento_acesso.sessao(token_hash,hub_usuario_id,versao,expira_em) VALUES($1,$2,$3,now()+interval '8 hours') ON CONFLICT(token_hash) DO NOTHING",[hash(token),u.id,u.sessaoVersao]);
+  if(criada.rowCount!==1)return false;
+  emitir(res,token,28800);return true;
+ }
  async function logout(req:IncomingMessage,res:ServerResponse){if(!conferirCsrf(req))return false;const t=cookie(req);if(t)await c.local.query('UPDATE atendimento_acesso.sessao SET revogada_em=now() WHERE token_hash=$1',[hash(t)]);emitir(res,'',0);return true;}
  function tokenCsrf(req:IncomingMessage){const t=cookie(req);return t?csrf(t):null;}
- return {autenticar,autenticarDelegado,autorizar,conferirCsrf,listarEquipe,login,logout,tokenCsrf};
+ return {autenticar,autenticarDelegado,autorizar,conferirCsrf,entrarPeloHub,listarEquipe,login,logout,tokenCsrf};
 }
