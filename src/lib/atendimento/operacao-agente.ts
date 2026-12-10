@@ -5,7 +5,9 @@ import { ServicoDuvidas, possuiDadosPessoais, type AtorDuvidas, type PermissaoDu
 import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from './conhecimento-relevancia';
 import { criarRepositorioDuvidasPg } from './repositorio-duvidas-pg';
 import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA } from './ia-orquestrador';
-import { criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
+import { criarModeloConversaDireto, criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
+import { MAX_CONSULTAS_CONVERSA, MOTIVO_RESPOSTA_CONVERSA, sistemaConversa, type ConsultaConversa, type NomeConsulta } from './ia-conversa';
+import type { FerramentaSkillAgente } from './repositorio-agente-pg';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
 import { RepositorioAgentePg, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,validarRegrasGrazingAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
 import { criarFerramentasWoo, criarLeituraFerramentas, criarVozDireta, type CredenciaisVoz, type CredenciaisWoo } from './operacao-ferramentas';
@@ -20,7 +22,7 @@ import {processarAlertaApoio,registrarAlertaApoioTx,validarEnvioAlertaApoioTx,ob
 import {abrirChamadoTx,configuracaoChamadosTx,listarChamadosAbertosTx,observarChamadosTx,processarChamados,validarConfiguracaoChamados,validarEnvioChamadoTx,variaveisAvisoChamado,CHAVE_CONFIGURACAO_CHAMADOS,type ConfiguracaoChamados} from './operacao-chamado-humano';
 import {estadoPainel,controlarAgente,testarAgente,reconciliarAgente,type PedidoReconciliacaoAgente} from './operacao-agente-painel';
 import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidadeDelegada,listarDuvidasAbertasTx,observarDuvidasTx,processarDuvidas,registrarDuvidaTx,retomadaSemRespostaTx,validarEntradaDuvidas,validarEnvioDuvidaTx,variaveisPerguntaDuvida,VALIDADE_CONHECIMENTO_CONSULTOR_MS,type EntradaDuvidas} from './operacao-duvida-consultor';
-import {MOTIVO_RESPOSTA_REDIGIDA,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
+import {MOTIVO_RESPOSTA_REDIGIDA,problemaRespostaConversa,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
 import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {aberturaGenerica,saudacaoSimples} from './mensagem-solta';
@@ -37,6 +39,9 @@ export type ConfiguracaoPrivadaAgente = {
   * da credencial usada para transcrever áudios recebidos e do legado importado. */
  sinteseVozHabilitada?:boolean;
  inferenciaHabilitada?:boolean;
+ /** Núcleo de conversa: o modelo lê o diálogo e decide as consultas. Desligado,
+  * vale o caminho anterior, com uma consulta fixa por assunto. */
+ conversaHabilitada?:boolean;
  /** Capacidades privadas. O modo persistido continua desligado até o comando
   * separado do proprietário; preparar o painel não autoriza qualquer envio. */
  painelHabilitado?:boolean;consumoOperacaoAutorizado?:boolean;creditoApiConfirmado?:boolean;
@@ -451,6 +456,23 @@ export class ServicoAgenteOperacional {
   const repetida=await tx.query(`SELECT 1 FROM atendimento_operacao.agente_tarefa WHERE conversa_id=$1 AND decisao->>'motivo'='FORA_HORARIO' AND intencao_id IS NOT NULL AND ($3::uuid IS NULL OR id<>$3::uuid) AND emitida_em>now()-($2::int*interval '1 minute') LIMIT 1`,[t.conversaId,Math.min(Math.max(c.cooldownMinutos,1),10080),ignorarTarefaId??null]);
   return {referencia:legado.promptReferencia??'',politica:{foraHorario:true as const,resposta:repetida.rowCount?'':h.resposta}};
  });}
+ private permitidasConversa(skills:ConfiguracaoSkillsAgente):NomeConsulta[]{
+  const tem=(f:FerramentaSkillAgente)=>skills.skills.some(s=>s.habilitada&&s.ferramentas.includes(f));
+  return [...(tem('search_products')?['buscar_produtos' as const]:[]),...(tem('get_order')&&this.d.comercial?['consultar_pedido' as const]:[]),...(tem('delivery_conditions')?['condicoes_entrega' as const]:[]),...(tem('available_slots')?['horarios_disponiveis' as const]:[]),...(tem('consultar_conhecimento')?['consultar_conhecimento' as const]:[])];
+ }
+ /** Consulta pedida pelo modelo na conversa. Somente leitura; a mesma função refaz a
+  * consulta antes do envio. Pedido que não é deste contato volta vazio, sem detalhe. */
+ private async consultarConversa(skills:ConfiguracaoSkillsAgente,c:ConsultaConversa,t:TarefaIA,signal:AbortSignal):Promise<FonteIA[]>{
+  if(!this.permitidasConversa(skills).includes(c.nome))return [];
+  const leitura=this.ferramentas();
+  switch(c.nome){
+   case 'buscar_produtos':return this.d.comercial?this.d.comercial.fontesProdutosConversa(t,c.argumento,signal,async()=>(await this.conhecimento(t)).map(f=>f.conteudo)):leitura('search_products',{...t,pergunta:c.argumento||t.pergunta},signal);
+   case 'consultar_pedido':return this.d.comercial!.fontesPedido(IDENTIDADE_AGENTE,t,signal,c.argumento).catch(e=>{if(e instanceof Error&&e.message==='WOO_PEDIDO_NAO_VINCULADO')return [];throw e;});
+   case 'condicoes_entrega':return leitura('delivery_conditions',t,signal);
+   case 'horarios_disponiveis':return leitura('available_slots',t,signal);
+   case 'consultar_conhecimento':return c.argumento?this.conhecimento({...t,pergunta:c.argumento}):[];
+  }
+ }
  private ferramentas(){const legado=criarLeituraFerramentas({...(this.d.configuracao.woo?{woo:criarFerramentasWoo(this.d.configuracao.woo,this.d.transporteWoo)}:{}),
   vinculoPedido:async tarefa=>this.d.operacao.transacao(async tx=>{
    const v=(await tx.query<{memoria:Record<string,unknown>}>('SELECT memoria FROM atendimento_operacao.contato WHERE id=$1',[tarefa.clienteId])).rows[0]?.memoria;
@@ -491,10 +513,21 @@ export class ServicoAgenteOperacional {
    const followup=await this.d.operacao.transacao(tx=>validarEnvioFollowupTx(tx,p));
    if(followup!==null){if(!followup)return false;const fonte=(await this.d.operacao.pool.query<{tarefa:TarefaIA;hash:string}>("SELECT a.tarefa,a.hash FROM atendimento_operacao.timer t JOIN atendimento_operacao.agente_tarefa a ON a.id=(t.conteudo->>'tarefaId')::uuid WHERE t.intencao_id=$1",[p.id])).rows[0];return !!fonte&&hashTarefaAgente(fonte.tarefa)===fonte.hash&&await this.autorizado(fonte.tarefa)&&contextoAtualIA(fonte.tarefa,await this.repositorio.contexto(fonte.tarefa))&&!(await this.horario(fonte.tarefa)).politica;}
    const a=(await this.d.operacao.pool.query<{tarefa:TarefaIA;decisao:DecisaoIA;hash:string}>('SELECT tarefa,decisao,hash FROM atendimento_operacao.agente_tarefa WHERE intencao_id=$1 AND empresa_id=$2',[p.id,this.d.configuracao.empresaId])).rows[0];
-   if(!a||a.hash!==hashTarefaAgente(a.tarefa)||a.decisao.estado!=='rascunho'||!a.decisao.texto||a.decisao.texto!==p.conteudo.texto||a.tarefa.conversaId!==p.conversa_id||a.tarefa.versao!==Number(p.versao_conversa)||!await this.autorizado(a.tarefa)||!contextoAtualIA(a.tarefa,await this.repositorio.contexto(a.tarefa)))return false;
+   // No núcleo de conversa, o aviso que acompanha a passagem para a equipe também sai.
+   const avisoConversa=a?.decisao.estado==='aguardando_apoio'&&this.d.configuracao.conversaHabilitada===true;
+   if(!a||a.hash!==hashTarefaAgente(a.tarefa)||a.decisao.estado!=='rascunho'&&!avisoConversa||!a.decisao.texto||a.decisao.texto!==p.conteudo.texto||a.tarefa.conversaId!==p.conversa_id||a.tarefa.versao!==Number(p.versao_conversa)||!await this.autorizado(a.tarefa)||!contextoAtualIA(a.tarefa,await this.repositorio.contexto(a.tarefa)))return false;
    const horario=await this.horario(a.tarefa,a.tarefa.id);
    if(a.decisao.motivo==='FORA_HORARIO')return horario.politica?.resposta===a.decisao.texto;
    if(horario.politica)return false;
+   if(avisoConversa)return problemaRespostaConversa(a.decisao.texto,[])===null&&await this.repositorio.configuracaoVigente(a.tarefa,atual.versao);
+   if(a.decisao.motivo===MOTIVO_RESPOSTA_CONVERSA){
+    if(this.d.configuracao.conversaHabilitada!==true)return false;
+    // As consultas da conversa são refeitas: preço, link e promessa precisam continuar valendo.
+    const lidas=[...await this.conhecimento(a.tarefa),...await this.apoio(a.tarefa)];
+    for(const c of (a.decisao.estado==='rascunho'?a.decisao.consultas??[]:[]).slice(0,MAX_CONSULTAS_CONVERSA))lidas.push(...await this.consultarConversa(atual.skills,c,a.tarefa,AbortSignal.timeout(10000)).catch(()=>[] as FonteIA[]));
+    const vivas=lidas.filter(f=>f.fim>Date.now());
+    return a.decisao.fontes.every(r=>vivas.some(f=>f.id===r.id&&f.versao===r.versao))&&problemaRespostaConversa(a.decisao.texto,vivas)===null&&await this.repositorio.configuracaoVigente(a.tarefa,atual.versao);
+   }
    const porTema:Partial<Record<TarefaIA['tema'],FerramentaIA>>={produto:'search_products',preco:'search_products',estoque:'search_products',pedido:'get_order',frete:'delivery_conditions',agenda:'available_slots'};
    // A resposta do consultor a esta conversa vale mesmo com a habilidade do tema desligada.
    const apoio=await this.apoio(a.tarefa),usaApoio=a.decisao.fontes.some(r=>apoio.some(f=>f.id===r.id&&f.versao===r.versao));
@@ -550,7 +583,14 @@ export class ServicoAgenteOperacional {
   try {
    const tarefa=t;
    const provedor=criarProvedorEvidenciasDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,respostaRedigida:true,estilo:perfilEstiloAgente(cfg.tom,cfg.skills,tarefa.tema),promptCentral:cfg.prompt.texto,regras:cfg.regras.texto,cidades:cidadesDasRegras(cfg.regras),...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
-   const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
+   const modeloConversa=criarModeloConversaDireto({provedor:cfg.configuracao.provedor,chave:this.credencial(cfg.configuracao.provedor??'anthropic')?.chave??'',modelo:cfg.configuracao.modelo,maxTokens:cfg.configuracao.maxTokens,...(cfg.configuracao.esforco?{esforco:cfg.configuracao.esforco}:{}),registrarConsumo:o=>this.repositorio.registrarConsumo(tarefa,o)},this.d.transporteModelo??fetch);
+   const conversa=this.d.configuracao.conversaHabilitada===true?{conversa:{
+    sistema:(base:readonly FonteIA[])=>sistemaConversa({promptCentral:cfg.prompt.texto,tom:cfg.tom,skills:cfg.skills.skills.filter(s=>s.habilitada).map(s=>({nome:s.nome,finalidade:s.finalidade})),regras:cfg.regras.texto,cidades:cidadesDasRegras(cfg.regras),agora:new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',weekday:'long',day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})},base),
+    permitidas:this.permitidasConversa(cfg.skills),
+    consultar:async(c:ConsultaConversa,p:TarefaIA,s:AbortSignal)=>{const f=await this.consultarConversa(cfg.skills,c,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
+    modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return modeloConversa(p,s);},
+   }}:{};
+   const decisao=await orquestrarIA(tarefa,cfg.configuracao.limites,{...conversa,repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),
     apoio:p=>this.apoio(p),

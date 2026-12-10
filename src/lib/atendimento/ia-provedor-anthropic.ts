@@ -1,5 +1,5 @@
 import 'server-only';
-import {validarPedidoIA,postJsonIA,lerConsumoIA,conferirChamadaRespostaIA} from './ia-provedor-comum';
+import {ferramentasConhecidasIA,validarPedidoIA,postJsonIA,lerConsumoIA,conferirChamadaRespostaIA} from './ia-provedor-comum';
 import type {PedidoIADireta,RespostaIADireta,MensagemIA} from './ia-provedor-tipos';
 import {ESFORCO_API,ESFORCOS_IA,perfilModeloIA} from './ia-modelos';
 
@@ -7,7 +7,7 @@ type Chamada = {id: string;type: 'function';function: {name: string;arguments: s
 export type ImagemIA = {mime: 'image/jpeg'|'image/png'|'image/webp'|'image/gif';base64: string};
 type Bloco = {type: 'text';text: string}|{type: 'tool_use';id: string;name: string;input: Record<string,unknown>}|
   {type: 'tool_result';tool_use_id: string;content: string}|{type:'image';source:{type:'base64';media_type:ImagemIA['mime'];data:string}};
-const ferramentasConhecidas=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products']);
+const ferramentasConhecidas=ferramentasConhecidasIA;
 const identificador=/^[A-Za-z0-9_-]{1,200}$/;
 const falhar=()=>{throw new Error('IA_RESPOSTA_INVALIDA');};
 function converterMensagens(mensagens: MensagemIA[]) {
@@ -58,7 +58,7 @@ export async function responderAnthropicIA(pedido: PedidoIADireta,fetchImpl: typ
         f.function.description.length>8000||f.function.parameters.type!=='object')falhar();
       nomes.add(f.function.name);return {name:f.function.name,description:f.function.description,input_schema:f.function.parameters};
     });
-    if(tools&&tools.length>5)falhar();
+    if(tools&&tools.length>8)falhar();
     const mensagens=converterMensagens(pedido.mensagens);
     if(pedido.imagem) {
       const i=pedido.imagem;

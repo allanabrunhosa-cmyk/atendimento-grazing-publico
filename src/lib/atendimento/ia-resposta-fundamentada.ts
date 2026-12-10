@@ -36,6 +36,29 @@ export function validarTextoRedigidoIA(texto: unknown, fontes: readonly FonteIA[
   return condicoesRestritas.every(p => [...resposta.matchAll(p)].every(v => fatos.includes(v[0])));
 }
 
+const VALOR_DITO = /r\$\s*(\d+(?:\.\d{3})*(?:,\d{1,2})?)|(\d+(?:\.\d{3})*(?:,\d{1,2})?)\s*reais\b/gu;
+const PROMESSAS = [/\bgratis\b/gu, /\bgratuit[oa]s?\b/gu, /\bsem custo\b/gu, /\bdescontos?\b/gu, /\bestornos?\b/gu, /\breembolsos?\b/gu, /\b(?:garantid[oa]|garantimos|garanto)\b/gu];
+/** Conferência da resposta em conversa: só o que envolve dinheiro, link ou promessa.
+ * Valor em reais e link precisam estar em alguma fonte consultada; grátis, desconto,
+ * reembolso, estorno e garantia só saem se uma fonte falar disso. Números que o
+ * cliente disse (horário, endereço, quantidade) podem ser repetidos. Devolve o
+ * motivo da recusa, para o modelo corrigir, ou null. */
+export function problemaRespostaConversa(texto: unknown, fontes: readonly FonteIA[]): string | null {
+  if (typeof texto !== 'string' || texto !== texto.trim() || !texto || texto.length > 2000 ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(texto) || texto.includes('```') ||
+    /\b(?:sk-ant-|sk_live_|Bearer\s+\S+|(?:api[_ -]?key|secret|password|senha|token)\s*[:=]\s*\S{8,})/iu.test(texto) ||
+    /<(?:script|iframe)|\b(?:sudo|curl|wget|powershell|cmd\.exe)\b|\b(?:DROP|DELETE|UPDATE|INSERT)\s+(?:TABLE|FROM|INTO)\b/iu.test(texto)) return 'o texto está vazio, passa de 2000 caracteres ou traz conteúdo técnico que não vai para cliente';
+  const fatos = fontes.map(f => normalizar(f.conteudo)).join('\n'), resposta = normalizar(texto);
+  const numeros = new Set((fatos.match(padraoNumero) ?? []).flatMap(v => [v, v.replace(/[.,]00$/u, '')]));
+  const valor = [...resposta.matchAll(VALOR_DITO)].map(m => m[1] ?? m[2]).find(v => !numeros.has(v) && !numeros.has(v.replace(/,00$/u, '')));
+  if (valor) return `citou o valor R$ ${valor}, que não está em nenhuma consulta feita`;
+  const permitidos = enderecos(fontes.map(f => f.conteudo).join('\n'));
+  const link = [...enderecos(texto)].find(v => !permitidos.has(v));
+  if (link) return `citou o link ou contato ${link}, que não veio de nenhuma consulta`;
+  const promessa = PROMESSAS.flatMap(p => [...resposta.matchAll(p)]).find(v => !fatos.includes(v[0]));
+  return promessa ? `falou de "${promessa[0]}" sem que isso esteja em uma fonte consultada` : null;
+}
+
 /** Nome citado: todas as palavras e números do nome aparecem no texto, em
  * qualquer ordem e sem depender de traço, parênteses ou plural do artigo. */
 const palavras = (v: string) => normalizar(v).replace(/(\d+)\s*un(?:idades?)?\b/gu, '$1 ').match(/[\p{L}\p{N}]+/gu) ?? [];

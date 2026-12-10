@@ -139,7 +139,7 @@ function vetoCidades(resposta: string, c: ContextoVetos): VetoQuebrado | null {
 export function vetoQuebrado(texto: string, c: ContextoVetos): VetoQuebrado | null {
   const resposta = normalizar(texto), fatos = normalizar(c.fontes.map(f => f.conteudo).join('\n'));
   for (const t of TRAVAS) if (t.padrao.test(resposta) && !(t.fonte && t.padrao.test(fatos))) return { veto: t.veto, motivo: t.motivo };
-  if (SITUACAO_PEDIDO.some(p => p.test(resposta)) && !c.fontes.some(f => f.origem === 'ferramenta' && f.tema === 'pedido')) return { veto: 6, motivo: 'falou da situação do pedido sem consultar o pedido' };
+  if (SITUACAO_PEDIDO.some(p => p.test(resposta)) && !c.fontes.some(f => f.origem === 'ferramenta' && (f.tema === 'pedido' || /^(?:woo_pedido_|get_order_)/.test(f.id)))) return { veto: 6, motivo: 'falou da situação do pedido sem consultar o pedido' };
   const cidades = vetoCidades(resposta, c);
   if (cidades) return cidades;
   if ((c.passagem ? FEZ_NA_PASSAGEM : FEZ).test(resposta)) return { veto: 18, motivo: 'disse que fez algo que só a equipe faz' };

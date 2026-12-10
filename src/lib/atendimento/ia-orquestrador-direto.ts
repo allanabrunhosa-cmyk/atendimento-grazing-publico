@@ -54,6 +54,23 @@ export function criarProvedorEvidenciasDireto(config: { chave: string; modelo: s
     return { selecoes, pedirApoio: "pedirApoio" in dados ? dados.pedirApoio as boolean : false, ...(config.respostaRedigida && 'texto' in dados ? {texto:dados.texto as string} : {}) };
   };
 }
+/** Piso de tokens de saída na conversa: cabe uma resposta de WhatsApp e as chamadas de ferramenta. */
+export const MAX_TOKENS_CONVERSA=2000;
+/** Transporte do núcleo de conversa: mensagens e ferramentas vão ao provedor como estão.
+ * Não executa ferramenta nem envia nada; registra o consumo de cada chamada. */
+export function criarModeloConversaDireto(config:{chave:string;modelo:string;maxTokens:number;provedor?:ProvedorIA;esforco?:EsforcoIA;registrarConsumo?:RegistrarConsumoIA},transporte:typeof fetch):NonNullable<PortasIA['conversa']>['modelo']{
+  const registrar=async(o:ObservacaoConsumoIA)=>{try{await config.registrarConsumo?.(o);}catch{throw new FalhaProvedorIA(o.provedor,o.modelo,'incerto',o.consumo);}};
+  return async(pedido,signal)=>{
+    if(signal.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
+    if(Buffer.byteLength(pedido.sistema)+Buffer.byteLength(JSON.stringify(pedido.mensagens.map(m=>({...m,imagem:undefined}))))>96*1024)throw Error('IA_ENTRADA_LIMITE_REVISAO_HUMANA');
+    let resposta:RespostaIADireta;
+    try{resposta=await responderIADireta({chave:config.chave,modelo:config.modelo,...(config.provedor?{provedor:config.provedor}:{}),...(config.esforco?{esforco:config.esforco}:{}),maxTokens:Math.max(config.maxTokens,MAX_TOKENS_CONVERSA),sistema:pedido.sistema,mensagens:pedido.mensagens,ferramentas:pedido.ferramentas},(url,opcoes)=>transporte(url,{...opcoes,signal:AbortSignal.any([signal,opcoes?.signal??AbortSignal.timeout(45000)])}));}
+    catch(e){if(e instanceof FalhaProvedorIA)await registrar({provedor:e.provedor,modelo:e.modelo,resultado:e.resultado==='incerto'?'incerta':'recusada',consumo:e.consumo});throw e;}
+    await registrar({provedor:resposta.provedor,modelo:resposta.modelo,resultado:resposta.truncada?'truncada':'concluida',consumo:resposta.consumo});
+    if(signal.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
+    return resposta;
+  };
+}
 /** Resposta redigida: aceita conversa em volta de um único objeto e quebra de linha
  * crua dentro do texto. Só o texto validado contra as fontes chega ao cliente; dois
  * objetos, nenhum ou campo fora do contrato continuam recusados. */
