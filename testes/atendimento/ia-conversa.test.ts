@@ -163,3 +163,13 @@ describe('orquestrador com o núcleo de conversa ligado', () => {
     expect(await orquestrarIA(t, limites, a.p)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'REVISAO_HUMANA_OBRIGATORIA' });
   });
 });
+
+describe('ferramentas da conversa e o provedor', () => {
+  it('toda ferramenta oferecida na conversa é aceita pelo provedor', async () => {
+    const { ferramentasConhecidasIA } = await import('../../src/lib/atendimento/ia-provedor-comum');
+    const { ferramentasConversa, CONSULTAS_CONVERSA } = await import('../../src/lib/atendimento/ia-conversa');
+    const oferecidas = ferramentasConversa([...CONSULTAS_CONVERSA]).map(f => f.function.name);
+    expect(oferecidas.filter(n => !ferramentasConhecidasIA.has(n))).toEqual([]);
+    expect(oferecidas.length).toBeLessThanOrEqual(8);
+  });
+});
