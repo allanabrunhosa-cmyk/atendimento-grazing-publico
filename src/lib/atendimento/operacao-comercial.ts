@@ -7,6 +7,8 @@ import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
+import {buscarNoCatalogoSite,criarLeitorSite,termosBuscaSite,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
+import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
 export type ProdutoHubLeitura={id:string;nome:string;especificacao:string;sku:string|null;versao:string|null;wooProdutoId:number|null;wooVariacaoId:number|null;consultadoEm:string};
 export type CatalogoHubComercial={buscar:(busca:string,signal:AbortSignal)=>Promise<{produtos:ProdutoHubLeitura[];mais:boolean}>;obter?:(id:string,signal:AbortSignal)=>Promise<ProdutoHubLeitura|null>;contar?:(signal?:AbortSignal)=>Promise<number>};
@@ -177,6 +179,23 @@ export function podeSugerirProdutos(busca:string,produtos:readonly {nome:string}
 }
 /** Site da loja configurada no servidor. Acompanha o catálogo para o cliente ter
  * para onde ir quando nenhum produto serve ou o produto está sem anúncio. */
+/** Fontes lidas do site valem por alguns minutos: a leitura fica em memória e o envio confere de novo. */
+function fonteSite(t:TarefaIA,chave:string,conteudo:string,agora:number,extra:Partial<FonteIA>={}):FonteIA{
+ return {id:chave,versao:hash(conteudo).readUInt32BE(0)+1,empresaId:t.empresaId,clienteId:t.clienteId,tema:t.tema,origem:'ferramenta',estado:'aprovado',inicio:agora,fim:agora+600000,conteudo,...extra};
+}
+/** O catálogo inteiro do site em uma linha por produto: a Donatella sempre sabe o que existe. */
+export function fonteCatalogoSite(t:TarefaIA,produtos:readonly ProdutoSite[],agora:number):FonteIA{
+ const linhas=[...produtos].sort((a,b)=>(a.categorias[0]??'').localeCompare(b.categorias[0]??'','pt-BR')||a.nome.localeCompare(b.nome,'pt-BR')).slice(0,150).map(p=>`- ${p.nome} | ${p.categorias.join(', ')||'sem categoria'} | ${p.preco??'preço na página'} | ${p.url}`);
+ return fonteSite(t,'site_catalogo',linhas.join('\n').slice(0,24000),agora);
+}
+export function fontePaginaSite(t:TarefaIA,p:PaginaSite,agora:number):FonteIA{
+ return fonteSite(t,'site_pagina_'+p.slug.replace(/[^a-z0-9]+/g,'_').slice(0,60),`Página do site: ${p.titulo} (${p.url})\n${p.texto}`,agora);
+}
+/** Produto como o site mostra. O cadastro do HUB entra só como complemento. */
+export function fonteProdutoSite(t:TarefaIA,p:ProdutoSite,agora:number,complementoHub?:string):FonteIA{
+ const conteudo=[`Produto: ${p.nome}`,p.categorias.length?`Categoria no site: ${p.categorias.join(', ')}`:'',`Descrição no site: ${p.descricao||'a página não traz descrição'}`,p.opcoes.length?`Opções que o cliente escolhe na página: ${p.opcoes.join('; ')}`:'',`Preço no site: ${p.preco??'depende das opções escolhidas na página'}`,`Link oficial: ${p.url}`,p.emEstoque?'Disponível para compra no site. Isso não garante entrega em uma data ou CEP.':'Indisponível no site neste momento.',complementoHub?`Complemento do cadastro interno (use só o que o site não disser): ${complementoHub.slice(0,700)}`:''].filter(Boolean).join('\n');
+ return fonteSite(t,'site_produto_'+p.id,conteudo,agora,{compra:{nome:p.nome,url:p.url,...(p.preco&&p.preco.startsWith('R$')?{preco:p.preco}:{})}});
+}
 export function fonteSiteOficial(t:TarefaIA,site:string,agora:number):FonteIA{
  const url=new URL(site).origin;
  return fonte(t,'site_oficial',`Site oficial: ${url}. No site o cliente vê todas as opções, escolhe a data e o horário e faz o pedido. Prefira o link oficial do produto; use o site quando nenhum produto do catálogo servir ou o produto não tiver link.`,{url},agora);
@@ -190,7 +209,14 @@ export class ServicoComercialOperacao{
  private sucesso:string|null=null;
  private falha:string|null=null;
  private readonly conhecidos=new Map<string,boolean>();
- constructor(private readonly d:Dependencias){this.agora=d.agora??Date.now;this.woo=d.woo?criarConsultasWoo(d.woo,d.transporteWoo):undefined;}
+ private readonly site:LeitorSite|undefined;
+ constructor(private readonly d:Dependencias){this.agora=d.agora??Date.now;this.woo=d.woo?criarConsultasWoo(d.woo,d.transporteWoo):undefined;this.site=d.woo?criarLeitorSite(d.woo.site,d.transporteWoo??fetch,this.agora):undefined;}
+ /** O que a Donatella sempre tem em mãos na conversa: catálogo e páginas de informação do site. */
+ async fontesSite(t:TarefaIA,signal:AbortSignal):Promise<FonteIA[]>{
+  if(!this.site)return [];
+  const agora=this.agora(),[catalogo,paginas]=await Promise.all([this.site.catalogo(signal).catch(()=>[] as ProdutoSite[]),this.site.paginas(signal).catch(()=>[] as PaginaSite[])]);
+  return [...(catalogo.length?[fonteCatalogoSite(t,catalogo,agora)]:[]),...paginas.map(p=>fontePaginaSite(t,p,agora))];
+ }
  private async autorizar(i:IdentidadeOperacao,pedido=false){
   if(!await this.d.repo.autorizar(i,'consultar')||pedido&&!await this.d.repo.autorizar(i,'contatos.visualizar'))throw Error('OPERACAO_ACESSO_NEGADO');
  }
@@ -307,7 +333,15 @@ export class ServicoComercialOperacao{
  }
  /** Busca pedida pelo modelo na conversa. Só entra produto com anúncio conferido no site. */
  async fontesProdutosConversa(t:TarefaIA,consulta:string,signal:AbortSignal,composicoes?:()=>Promise<readonly string[]>):Promise<FonteIA[]>{
-  const busca=consulta.replace(/[ -]/g,' ').trim().slice(0,200);if(!busca)return [];
+  const busca=consulta.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,200);if(!busca)return [];
+  // O site é a fonte principal. O HUB só complementa o produto que o site já mostra.
+  const catalogo=this.site?await this.site.catalogo(signal).catch(()=>null):null;
+  if(catalogo){
+   const achados=buscarNoCatalogoSite(catalogo,busca),agora=this.agora();
+   const hub=achados.length&&this.d.hub?await this.d.hub.buscar(termosBuscaSite(busca).join(' ').slice(0,160),signal).then(r=>r.produtos,()=>[] as ProdutoHubLeitura[]):[];
+   return [...achados.map(p=>fonteProdutoSite(t,p,agora,hub.find(h=>h.especificacao.trim()&&produtosSemanticamenteEquivalentes(h.nome,p.nome))?.especificacao)),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
+  }
+  // Site fora do ar e sem leitura recente: vale o caminho pelo HUB com o anúncio conferido.
   const r=await this.buscar(busca,signal,composicoes,true),agora=this.agora();
   return [...fontesProdutosConversa(t,r.produtos,agora),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
  }

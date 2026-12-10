@@ -259,10 +259,13 @@ export async function retomarTarefaTx(tx:PoolClient,p:{empresaId:string;tarefaId
  if(!id.test(p.tarefaId)||!id.test(p.duvidaId)||!id.test(p.casoId))throw Error('AGENTE_RETOMADA_INVALIDA');
  const cfg=await travarConfiguracaoTx(tx);
  const a=(await tx.query<{tarefa:TarefaIA;decisao:DecisaoIA|null;intencao_id:string|null;chamadas:number;custo_reservado_centavos:string;lease_ate:Date|null}>('SELECT tarefa,decisao,intencao_id,chamadas,custo_reservado_centavos,lease_ate FROM atendimento_operacao.agente_tarefa WHERE id=$1 AND empresa_id=$2 FOR UPDATE',[p.tarefaId,p.empresaId])).rows[0];
- if(!a||a.intencao_id||a.tarefa.retomada||!a.decisao||!['aguardando_apoio','apoio_pendente'].includes(a.decisao.estado)||a.lease_ate&&a.lease_ate.getTime()>Date.now())return null;
+ if(!a||a.tarefa.retomada||!a.decisao||!['aguardando_apoio','apoio_pendente'].includes(a.decisao.estado)||a.lease_ate&&a.lease_ate.getTime()>Date.now())return null;
+ // Na conversa, o cliente já recebeu "vou verificar e já te retorno". Esse aviso tem envio próprio:
+ // se ele já saiu (ou foi recusado), a tarefa volta à fila livre para enviar a resposta.
+ if(a.intencao_id){const envio=(await tx.query<{estado:string}>('SELECT estado FROM atendimento_operacao.intencao WHERE id=$1',[a.intencao_id])).rows[0];if(!envio||['pendente','processando','incerto'].includes(envio.estado))return null;}
  const c=(await tx.query<{estado:string;versao:string}>('SELECT estado,versao FROM atendimento_operacao.conversa WHERE id=$1 FOR SHARE',[a.tarefa.conversaId])).rows[0];if(c?.estado!=='ia')return null;
  const nova:TarefaIA={...a.tarefa,versao:Number(c.versao),retomada:{duvidaId:p.duvidaId,casoId:p.casoId,chamadasBase:a.chamadas,custoBase:Number(a.custo_reservado_centavos)}};
- await tx.query('UPDATE atendimento_operacao.agente_tarefa SET tarefa=$2::jsonb,hash=$3,versao_conversa=$4,configuracao_versao=$5,decisao_invalidada=coalesce(decisao_invalidada,decisao),decisao=NULL,automatico_preparado=false,lease=NULL,lease_ate=NULL,atualizada_em=now() WHERE id=$1',[p.tarefaId,JSON.stringify(nova),hashTarefa(nova),nova.versao,cfg.versao]);
+ await tx.query('UPDATE atendimento_operacao.agente_tarefa SET tarefa=$2::jsonb,hash=$3,versao_conversa=$4,configuracao_versao=$5,decisao_invalidada=coalesce(decisao_invalidada,decisao),decisao=NULL,automatico_preparado=false,intencao_id=NULL,emitida_em=NULL,lease=NULL,lease_ate=NULL,atualizada_em=now() WHERE id=$1',[p.tarefaId,JSON.stringify(nova),hashTarefa(nova),nova.versao,cfg.versao]);
  await tx.query('INSERT INTO atendimento_operacao.agente_evento(id,tarefa_id,codigo) VALUES($1,$2,$3)',[randomUUID(),p.tarefaId,'RETOMADA_APOS_RESPOSTA']);
  return nova;
 }

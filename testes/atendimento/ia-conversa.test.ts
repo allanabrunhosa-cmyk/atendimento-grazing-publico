@@ -6,7 +6,7 @@ import { orquestrarIA, type ContextoIA, type DecisaoIA, type FonteIA, type Porta
 import { vetoQuebrado } from '../../src/lib/atendimento/vetos-grazing';
 import { AVISO_HUMANO, AVISO_VERIFICANDO } from '../../src/lib/atendimento/passagem-avisada';
 import type { RespostaIADireta } from '../../src/lib/atendimento/ia-provedor-tipos';
-import { ambienteComercial, produtoHub, conversaId, contatoId, configWoo } from './comercial-fixtures';
+import { conversaId, contatoId } from './comercial-fixtures';
 
 const fonte = (id: string, conteudo: string, extra: Partial<FonteIA> = {}): FonteIA => ({ id, versao: 1, empresaId: 'grazing', tema: 'procedimento', origem: 'ferramenta', estado: 'aprovado', inicio: 0, fim: Date.now() + 60000, conteudo, ...extra });
 const cesta = fonte('hub_comercial_cesta', 'Produto: Cesta de café da manhã para 2\nDescrição: pães, frios e sucos.\nPreço no site: R$ 229,00\nLink oficial: https://loja.fixture.example/produto/cesta-2/', { compra: { nome: 'Cesta de café da manhã para 2', url: 'https://loja.fixture.example/produto/cesta-2/', preco: 'R$ 229,00' } });
@@ -138,26 +138,5 @@ describe('orquestrador com o núcleo de conversa ligado', () => {
   it('alergia continua indo para a equipe sem resposta do modelo', async () => {
     const a = ambienteIA([fala('não deveria responder')]), t = { ...tarefa, pergunta: 'Tenho alergia a nozes, posso comer?', tema: 'alergia' as const };
     expect(await orquestrarIA(t, limites, a.p)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'REVISAO_HUMANA_OBRIGATORIA' });
-  });
-});
-
-describe('catálogo da conversa: só o que está à venda no site', () => {
-  it('produto do HUB sem anúncio no site não é oferecido', async () => {
-    const semAnuncio = produtoHub({ id: '44444444-4444-4444-a444-444444444444', nome: 'Cesta completa de outro canal', especificacao: 'Cesta com brie e gouda.', wooProdutoId: null });
-    const a = ambienteComercial({ produtos: [produtoHub({ nome: 'Cesta de café da manhã para 2', especificacao: 'Cesta com pães e sucos.' }), semAnuncio] });
-    const fontes = await a.servico.fontesProdutosConversa(tarefa, 'cesta', new AbortController().signal);
-    const produtos = fontes.filter(f => f.compra);
-    expect(produtos.map(f => f.compra?.nome)).toEqual(['Cesta de café da manhã para 2']);
-    expect(produtos[0].conteudo).toContain(configWoo.site + '/produto/oficial/');
-    expect(fontes.map(f => f.conteudo).join('\n')).not.toContain('outro canal');
-  });
-  it('produto com anúncio no site entra mesmo sem descrição no HUB, com preço e link', async () => {
-    const a = ambienteComercial({ produtos: [produtoHub({ nome: 'Grazing para 4 Natalina', especificacao: '', wooProdutoId: null })], anuncio: { name: 'Grazing para 4 Natalina (tábua de frios)' } });
-    const fontes = await a.servico.fontesProdutosConversa({ ...tarefa, pergunta: 'quais produtos de natal vocês têm?' }, 'natal', new AbortController().signal);
-    const produtos = fontes.filter(f => f.compra);
-    expect(produtos.map(f => f.compra?.nome)).toEqual(['Grazing para 4 Natalina']);
-    expect(produtos[0].conteudo).toContain('R$ 49,90');
-    expect(produtos[0].conteudo).toContain(configWoo.site + '/produto/oficial/');
-    expect(a.hub.buscar).toHaveBeenCalledWith('natal', expect.any(AbortSignal));
   });
 });

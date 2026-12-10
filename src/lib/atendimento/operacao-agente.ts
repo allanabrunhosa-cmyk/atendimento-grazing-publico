@@ -523,7 +523,7 @@ export class ServicoAgenteOperacional {
    if(a.decisao.motivo===MOTIVO_RESPOSTA_CONVERSA){
     if(this.d.configuracao.conversaHabilitada!==true)return false;
     // As consultas da conversa são refeitas: preço, link e promessa precisam continuar valendo.
-    const lidas=[...await this.conhecimento(a.tarefa),...await this.apoio(a.tarefa)];
+    const lidas=[...await this.conhecimento(a.tarefa),...await this.apoio(a.tarefa),...(this.d.comercial?await this.d.comercial.fontesSite(a.tarefa,AbortSignal.timeout(10000)).catch(()=>[] as FonteIA[]):[])];
     for(const c of (a.decisao.estado==='rascunho'?a.decisao.consultas??[]:[]).slice(0,MAX_CONSULTAS_CONVERSA))lidas.push(...await this.consultarConversa(atual.skills,c,a.tarefa,AbortSignal.timeout(10000)).catch(()=>[] as FonteIA[]));
     const vivas=lidas.filter(f=>f.fim>Date.now());
     return a.decisao.fontes.every(r=>vivas.some(f=>f.id===r.id&&f.versao===r.versao))&&problemaRespostaConversa(a.decisao.texto,vivas)===null&&await this.repositorio.configuracaoVigente(a.tarefa,atual.versao);
@@ -587,6 +587,7 @@ export class ServicoAgenteOperacional {
    const conversa=this.d.configuracao.conversaHabilitada===true?{conversa:{
     sistema:(base:readonly FonteIA[])=>sistemaConversa({promptCentral:cfg.prompt.texto,tom:cfg.tom,skills:cfg.skills.skills.filter(s=>s.habilitada).map(s=>({nome:s.nome,finalidade:s.finalidade})),regras:cfg.regras.texto,cidades:cidadesDasRegras(cfg.regras),agora:new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',weekday:'long',day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})},base),
     permitidas:this.permitidasConversa(cfg.skills),
+    ...(this.d.comercial?{site:async(p:TarefaIA,s:AbortSignal)=>{const f=await this.d.comercial!.fontesSite(p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;}}:{}),
     consultar:async(c:ConsultaConversa,p:TarefaIA,s:AbortSignal)=>{const f=await this.consultarConversa(cfg.skills,c,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return modeloConversa(p,s);},
    }}:{};
@@ -632,7 +633,7 @@ export class ServicoAgenteOperacional {
      if(!c||Number(c.versao)!==cfg.versao||c.conteudo.modo!=='automatico'||!c.conteudo.autoridadeAutomatica||!this.configuracaoAutorizada(c.conteudo))throw Error('AGENTE_ENVIO_NAO_AUTORIZADO');
      const atual=await tx.query<{intencao_id:string|null;configuracao_versao:string;decisao:DecisaoIA|null}>('SELECT intencao_id,configuracao_versao,decisao FROM atendimento_operacao.agente_tarefa WHERE id=$1 FOR UPDATE',[tarefa.id]);if(atual.rows[0]?.intencao_id)return;
      if(Number(atual.rows[0]?.configuracao_versao)!==cfg.versao||atual.rows[0]?.decisao?.estado!==decisao.estado)throw Error('AGENTE_ENVIO_NAO_AUTORIZADO');
-     const envio=await this.d.operacao.enfileirarTx(tx,IDENTIDADE_AGENTE,{conversaId:tarefa.conversaId,versao:tarefa.versao,idempotencia:hashId('agente-resposta:'+tarefa.id),tipo:anexoId?'audio':'text',texto:decisao.texto,...(anexoId?{anexoId}:{})},'ia');await tx.query('UPDATE atendimento_operacao.agente_tarefa SET intencao_id=$2,emitida_em=now() WHERE id=$1',[tarefa.id,envio.id]);
+     const envio=await this.d.operacao.enfileirarTx(tx,IDENTIDADE_AGENTE,{conversaId:tarefa.conversaId,versao:tarefa.versao,idempotencia:hashId('agente-resposta:'+tarefa.id+(tarefa.retomada?':retomada':'')),tipo:anexoId?'audio':'text',texto:decisao.texto,...(anexoId?{anexoId}:{})},'ia');await tx.query('UPDATE atendimento_operacao.agente_tarefa SET intencao_id=$2,emitida_em=now() WHERE id=$1',[tarefa.id,envio.id]);
      // Depois do aviso de passagem, quem retoma é a equipe: sem follow-up da Donatella.
      if(decisao.estado==='rascunho'&&this.d.configuracao.automacoesApoioHabilitadas!==false)await agendarFollowupTx(tx,{tarefa,intencaoId:envio.id,mensagemId:envio.mensagemId,fontes:decisao.fontes});
     });}
