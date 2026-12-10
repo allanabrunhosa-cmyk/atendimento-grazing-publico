@@ -79,6 +79,8 @@ describe('pergunta ao consultor', () => {
   it('explica o que faltou em português', () => {
     expect(rotuloFaltouDuvida('HUMANO_SOLICITADO')).toBe('O cliente pediu um atendente');
     expect(rotuloFaltouDuvida('FERRAMENTA_OU_LIMITE_INDISPONIVEL')).toContain('fora do ar');
+    // A falha da própria IA (limite do dia ou provedor) não é culpa de uma consulta.
+    expect(rotuloFaltouDuvida('PROVEDOR_OU_LIMITE_INDISPONIVEL')).toBe('A IA ficou fora do ar ou o limite de gasto do dia acabou');
     expect(rotuloFaltouDuvida('QUALQUER_OUTRO')).toBe('Não consegui responder com segurança');
   });
   it('entende equipe, assumo, 1 e 2; o resto é a resposta', () => {

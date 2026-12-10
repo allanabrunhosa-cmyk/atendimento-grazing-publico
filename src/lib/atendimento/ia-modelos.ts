@@ -37,15 +37,16 @@ export const PRECO_MODELOS_IA: Readonly<Record<string, { entradaUsd: number; sai
  'claude-haiku-5-5': { entradaUsd: 0.1, saidaUsd: 0.5 },
 };
 type ConsumoTokens = { observado: boolean; tokensEntrada?: number; tokensSaida?: number; tokensCacheLeitura?: number; tokensCacheGravacao?: number };
-/** Gasto de uma chamada em centavos de dólar, com folga: toda entrada conta como
- * gravação de cache (1,25× o preço de entrada) e o total leva mais 25%, arredondado
- * para cima. `null` quando não há base para estimar: outro provedor, modelo sem
- * preço ou tokens não informados pela API. */
+/** Gasto de uma chamada em centavos de dólar, pelo que a API informou: entrada comum
+ * pelo preço cheio, gravação de cache a 1,25× e leitura de cache a 0,1× (no Sonnet 5.5
+ * a leitura sai a 0,05×; 0,1× deixa folga). O total leva mais 25% e é arredondado para
+ * cima. `null` quando não há base para estimar: outro provedor, modelo sem preço ou
+ * tokens não informados pela API. */
 export function gastoEstimadoCentavos(provedor: string | undefined, modelo: string, consumo: ConsumoTokens): number | null {
  if ((provedor ?? 'anthropic') !== 'anthropic' || !Object.prototype.hasOwnProperty.call(PRECO_MODELOS_IA, modelo) || !consumo.observado) return null;
  const inteiro = (v: number | undefined) => v === undefined || Number.isSafeInteger(v) && v >= 0;
  if (!Number.isSafeInteger(consumo.tokensEntrada) || !Number.isSafeInteger(consumo.tokensSaida) || !inteiro(consumo.tokensCacheLeitura) || !inteiro(consumo.tokensCacheGravacao)) return null;
- const preco = PRECO_MODELOS_IA[modelo], entrada = consumo.tokensEntrada! + (consumo.tokensCacheLeitura ?? 0) + (consumo.tokensCacheGravacao ?? 0);
- const usd = (entrada * preco.entradaUsd * 1.25 + consumo.tokensSaida! * preco.saidaUsd) / 1e6;
+ const preco = PRECO_MODELOS_IA[modelo], entrada = consumo.tokensEntrada! + (consumo.tokensCacheGravacao ?? 0) * 1.25 + (consumo.tokensCacheLeitura ?? 0) * 0.1;
+ const usd = (entrada * preco.entradaUsd + consumo.tokensSaida! * preco.saidaUsd) / 1e6;
  return Math.max(1, Math.ceil(usd * 100 * 1.25));
 }

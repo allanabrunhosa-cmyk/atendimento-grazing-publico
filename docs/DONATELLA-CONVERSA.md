@@ -103,3 +103,28 @@ O leitor do checkout pergunta ao site, para cada um dos próximos 14 dias que o 
 ### Dia específico consultado na hora
 
 `horarios_disponiveis` recebe a data que o cliente disse e consulta o checkout do site naquele momento (`LeitorSite.dia`): se o calendário aceita o dia em Entrega e em Retirada e quais janelas oferece. O bloco do checkout serve de padrão por dia da semana; a data dita pelo cliente é sempre conferida antes de confirmar horário. A consulta de um mesmo dia fica guardada 3 minutos. Checkout, páginas e catálogo são relidos a cada 5 minutos, então uma mudança no site chega à Donatella em até 5 minutos, sem aviso manual.
+
+## Custo e cache (10/12/2026)
+
+Em 10/12, às 15h, o limite diário de US$ 10 acabou. As mensagens seguintes foram para a
+equipe com a frase padrão e com o rótulo "Uma consulta ficou fora do ar". Naquele dia
+foram 92 chamadas, cada uma com cerca de 21 mil tokens de entrada, todos pelo preço
+cheio. O site inteiro ia em toda chamada, de 1 a 5 por mensagem, sem cache.
+
+- **Parte fixa em cache.** `sistemaConversa` monta primeiro o que não muda entre
+  mensagens: instruções, jeito de atender, tom, assuntos, site e regras. Depois vem
+  `<desta_mensagem>`, com a hora, o conhecimento do assunto e a resposta da equipe.
+  `conversarIA` marca o corte (`sistemaCacheAte`), e o adaptador da Anthropic manda a
+  parte fixa num bloco com `cache_control`. No Sonnet 5.5, ler do cache custa 5% da
+  entrada, e gravar custa 125%. O cache dura 5 minutos e serve às chamadas da mesma
+  mensagem e às mensagens seguintes enquanto o site não mudar.
+- **Gasto pelo que a API informa.** `gastoEstimadoCentavos` conta a entrada comum pelo
+  preço cheio, a gravação de cache a 1,25× e a leitura a 0,1×, mais 25% de folga.
+  Antes, toda a entrada contava como gravação, o que reservava cerca de 56% a mais.
+- **Rótulo.** Quando a IA falha ou o limite acaba (`PROVEDOR_OU_LIMITE_INDISPONIVEL`),
+  a dúvida da equipe diz "A IA ficou fora do ar ou o limite de gasto do dia acabou".
+- **Para conferir depois de publicar.** Em `agente_consumo`, a partir da segunda
+  chamada a `consumo->>'tokensCacheLeitura'` deve ficar perto de 20 mil, e a
+  `tokensEntrada` deve cair para algumas centenas.
+- **Teto.** Em 10/12 o teto do servidor subiu para US$ 30, também no painel, até o cache
+  entrar. Depois de medir, rever o valor.

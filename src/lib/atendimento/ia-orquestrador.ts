@@ -48,7 +48,7 @@ export type PortasIA = {
     sistema: (base: readonly FonteIA[]) => string;
     permitidas: readonly NomeConsulta[];
     consultar: (consulta: ConsultaConversa, tarefa: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
-    modelo: (pedido: { sistema: string; mensagens: MensagemIA[]; ferramentas: DefinicaoFerramentaIA[] }, signal: AbortSignal) => Promise<RespostaIADireta>;
+    modelo: (pedido: { sistema: string; mensagens: MensagemIA[]; ferramentas: DefinicaoFerramentaIA[]; sistemaCacheAte?: number }, signal: AbortSignal) => Promise<RespostaIADireta>;
   };
   /** A integração nativa deve habilitar explicitamente o contrato de redação.
    * Transportes antigos continuam restritos à seleção literal de evidências. */

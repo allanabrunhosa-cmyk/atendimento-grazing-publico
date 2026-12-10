@@ -64,7 +64,7 @@ export function criarModeloConversaDireto(config:{chave:string;modelo:string;max
     if(signal.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
     if(Buffer.byteLength(pedido.sistema)+Buffer.byteLength(JSON.stringify(pedido.mensagens.map(m=>({...m,imagem:undefined}))))>96*1024)throw Error('IA_ENTRADA_LIMITE_REVISAO_HUMANA');
     let resposta:RespostaIADireta;
-    try{resposta=await responderIADireta({chave:config.chave,modelo:config.modelo,...(config.provedor?{provedor:config.provedor}:{}),...(config.esforco?{esforco:config.esforco}:{}),maxTokens:Math.max(config.maxTokens,MAX_TOKENS_CONVERSA),sistema:pedido.sistema,mensagens:pedido.mensagens,ferramentas:pedido.ferramentas},(url,opcoes)=>transporte(url,{...opcoes,signal:AbortSignal.any([signal,opcoes?.signal??AbortSignal.timeout(45000)])}));}
+    try{resposta=await responderIADireta({chave:config.chave,modelo:config.modelo,...(config.provedor?{provedor:config.provedor}:{}),...(config.esforco?{esforco:config.esforco}:{}),maxTokens:Math.max(config.maxTokens,MAX_TOKENS_CONVERSA),sistema:pedido.sistema,...(pedido.sistemaCacheAte!==undefined?{sistemaCacheAte:pedido.sistemaCacheAte}:{}),mensagens:pedido.mensagens,ferramentas:pedido.ferramentas},(url,opcoes)=>transporte(url,{...opcoes,signal:AbortSignal.any([signal,opcoes?.signal??AbortSignal.timeout(45000)])}));}
     catch(e){if(e instanceof FalhaProvedorIA)await registrar({provedor:e.provedor,modelo:e.modelo,resultado:e.resultado==='incerto'?'incerta':'recusada',consumo:e.consumo});throw e;}
     await registrar({provedor:resposta.provedor,modelo:resposta.modelo,resultado:resposta.truncada?'truncada':'concluida',consumo:resposta.consumo});
     if(signal.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
