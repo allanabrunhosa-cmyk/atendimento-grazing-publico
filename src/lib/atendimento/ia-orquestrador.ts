@@ -41,6 +41,8 @@ export type PortasIA = {
   /** Núcleo de conversa: o modelo lê o diálogo, decide as consultas e escreve a
    * resposta. Sem esta porta, vale o caminho anterior (uma consulta fixa por assunto). */
   conversa?: {
+    /** Catálogo e páginas do site: a fonte principal, sempre à mão na conversa. */
+    site?: (t: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
     sistema: (base: readonly FonteIA[]) => string;
     permitidas: readonly NomeConsulta[];
     consultar: (consulta: ConsultaConversa, tarefa: TarefaIA, signal: AbortSignal) => Promise<FonteIA[]>;
@@ -181,7 +183,8 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
       // Leitura do banco, sem custo: não gasta o limite de chamadas, que fica todo para o modelo.
       const lidas = await ler(() => p.conhecimento(t)).catch(() => [] as FonteIA[]);
       const deApoio = p.apoio ? await p.apoio(t) : [];
-      const base = [...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
+      const doSite = c.site ? await ler(signal => c.site!(t, signal)).catch(() => [] as FonteIA[]) : [];
+      const base = [...(Array.isArray(doSite) ? doSite : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'ferramenta'), ...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
       const imagem = await p.imagem?.(t);
       const clientes = [...recente.filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta], cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
       const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: Math.max(2, Math.min(8, limites.maxChamadas)) }, {

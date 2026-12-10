@@ -65,3 +65,17 @@ Para voltar: remover a chave e reiniciar.
 - Salvar a configuração descarta as mensagens na fila (`AGENTE_CONFIGURACAO_ALTERADA`).
 - Nenhuma conversa real foi reprocessada: o repositório proíbe testar com dados reais.
   O comportamento com o modelo real ainda não foi observado.
+
+## Site como fonte principal (10/12/2026)
+
+- `src/lib/atendimento/site-grazing.ts` lê o que o site publica para qualquer visitante: o
+  catálogo da loja (Store API) e as páginas de informação listadas em `PAGINAS_SITE`
+  (FAQ, contato e entrega, ingredientes, trocas, eventos, sobre). Sem credencial e sem escrita.
+- O catálogo inteiro (nome, categoria, preço, link) e o texto das páginas entram nas
+  instruções da conversa, antes do conhecimento da equipe. `buscar_produtos` traz os
+  detalhes do produto como o site mostra; o HUB só complementa o produto que o site já tem.
+- Leitura guardada em memória: 5 min o catálogo, 15 min as páginas. Site fora do ar usa a
+  última leitura boa por até 6 h; sem ela, a busca volta ao caminho pelo HUB.
+- Página nova de informação no site: acrescentar o slug em `PAGINAS_SITE`.
+- Depois do aviso "vou verificar", a tarefa pode ser retomada quando a equipe responde a
+  dúvida: o aviso e a resposta têm envios separados.
