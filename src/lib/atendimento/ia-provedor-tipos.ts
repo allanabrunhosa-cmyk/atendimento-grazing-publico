@@ -9,7 +9,7 @@ export type ChamadaIA={id:string;type:'function';function:{name:string;arguments
 export type ContinuidadeIA={provedor:ProvedorIA;modelo:string;itens:Record<string,unknown>[]};
 export type MensagemIA={role:'user'|'assistant'|'tool';content:string|null;tool_calls?:ChamadaIA[];tool_call_id?:string;continuidade?:ContinuidadeIA;imagem?:ImagemIA};
 export type FerramentaIA={type:'function';function:{name:string;description:string;parameters:Record<string,unknown>}};
-export type PedidoIADireta={provedor?:ProvedorIA;chave:string;modelo:string;sistema:string;mensagens:MensagemIA[];ferramentas?:FerramentaIA[];maxTokens:number;imagem?:ImagemIA;signal?:AbortSignal;/** Formato obrigatório da resposta, nos modelos que o garantem. */esquema?:Record<string,unknown>;/** Ignorado nos modelos que não aceitam. */esforco?:EsforcoIA};
+export type PedidoIADireta={provedor?:ProvedorIA;chave:string;modelo:string;sistema:string;mensagens:MensagemIA[];ferramentas?:FerramentaIA[];maxTokens:number;imagem?:ImagemIA;signal?:AbortSignal;/** Formato obrigatório da resposta, nos modelos que o garantem. */esquema?:Record<string,unknown>;/** Ignorado nos modelos que não aceitam. */esforco?:EsforcoIA;/** Onde termina a parte fixa do sistema (site, prompt, regras), que fica em cache no provedor entre as chamadas. O que vem depois muda a cada mensagem. Só a Anthropic usa. */sistemaCacheAte?:number};
 /** Nas falhas, `statusHttp`, `erroTipo` e `erroCodigo` dizem por que o provedor recusou
  * (ex.: 401 authentication_error, 429 enforced_spend_limit_reached). O texto do erro
  * nunca é guardado: pode trazer trechos do pedido e muda sem aviso. */

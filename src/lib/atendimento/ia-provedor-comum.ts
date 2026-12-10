@@ -9,7 +9,7 @@ function validarImagemIA(i:ImagemIA){if(!['image/jpeg','image/png','image/webp',
 export function validarPedidoIA(p:PedidoIADireta,provedor:ProvedorIA){
  if(process.env.ATENDIMENTO_IA_HABILITADA!=='true')throw Error('IA_DESABILITADA');
  if(typeof p.chave!=='string'||!p.chave.trim())throw Error('IA_PROVEDOR_NAO_CONFIGURADO');
- if(p.chave.length>512||/[\r\n]/.test(p.chave)||!modeloCompativelIA(provedor,p.modelo)||!Number.isInteger(p.maxTokens)||p.maxTokens<1||p.maxTokens>8192||typeof p.sistema!=='string'||p.sistema.length>128000||!Array.isArray(p.mensagens)||!p.mensagens.length||p.mensagens.length>100)throw Error('IA_PEDIDO_INVALIDO');
+ if(p.chave.length>512||/[\r\n]/.test(p.chave)||!modeloCompativelIA(provedor,p.modelo)||!Number.isInteger(p.maxTokens)||p.maxTokens<1||p.maxTokens>8192||typeof p.sistema!=='string'||p.sistema.length>128000||p.sistemaCacheAte!==undefined&&(!Number.isSafeInteger(p.sistemaCacheAte)||p.sistemaCacheAte<1||p.sistemaCacheAte>=p.sistema.length)||!Array.isArray(p.mensagens)||!p.mensagens.length||p.mensagens.length>100)throw Error('IA_PEDIDO_INVALIDO');
  if(p.signal?.aborted)throw Error('IA_PROCESSAMENTO_CANCELADO');
  try{
   const nomes=new Set<string>();for(const f of p.ferramentas??[]){if(f.type!=='function'||!objetoIA(f.function)||!ferramentasConhecidasIA.has(f.function.name)||nomes.has(f.function.name)||typeof f.function.description!=='string'||f.function.description.length>8000||!objetoIA(f.function.parameters)||f.function.parameters.type!=='object')falharRespostaIA();nomes.add(f.function.name);}if(nomes.size>8)falharRespostaIA();

@@ -5,13 +5,18 @@ import { orquestrarIA, type ContextoIA, type FonteIA, type PortasIA, type Tarefa
 
 describe('gasto estimado de uma chamada ao modelo', () => {
   it('conta os tokens pelo preço do modelo, com folga, em centavos arredondados para cima', () => {
-    // Sonnet 4.5 (US$ 3/15 por milhão): 5.000 de entrada e 300 de saída = US$ 0,02325 → com folga, 3 centavos.
+    // Sonnet 4.5 (US$ 3/15 por milhão): 5.000 de entrada e 300 de saída = US$ 0,0195 → com folga, 3 centavos.
     expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-4-5-20250929', { observado: true, tokensEntrada: 5000, tokensSaida: 300 })).toBe(3);
     expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 5000, tokensSaida: 300 })).toBe(2);
     // A maior entrada aceita (64 KiB, uns 16 mil tokens) e 512 de saída ainda cabem bem abaixo da reserva de 50.
-    expect(gastoEstimadoCentavos(undefined, 'claude-sonnet-4-5-20250929', { observado: true, tokensEntrada: 16000, tokensSaida: 512 })).toBe(9);
-    // Cache entra como gravação; nunca fica abaixo de 1 centavo.
-    expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 100, tokensSaida: 10, tokensCacheLeitura: 20000 })).toBe(7);
+    expect(gastoEstimadoCentavos(undefined, 'claude-sonnet-4-5-20250929', { observado: true, tokensEntrada: 16000, tokensSaida: 512 })).toBe(7);
+    // Gravação de cache custa 1,25× a entrada: 20.000 gravados + 100 comuns + 300 de saída = US$ 0,0532 → 7 centavos.
+    expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 100, tokensSaida: 300, tokensCacheGravacao: 20000 })).toBe(7);
+    // Leitura de cache custa 0,1×: a mesma parte fixa lida do cache sai a 1 centavo, o mínimo.
+    expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 100, tokensSaida: 10, tokensCacheLeitura: 20000 })).toBe(1);
+    // A conversa de hoje: 21 mil tokens sem cache custam 6 centavos; lidos do cache, 1.
+    expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 21000, tokensSaida: 250 })).toBe(6);
+    expect(gastoEstimadoCentavos('anthropic', 'claude-sonnet-5-5', { observado: true, tokensEntrada: 500, tokensSaida: 250, tokensCacheLeitura: 20500 })).toBe(1);
     expect(gastoEstimadoCentavos('anthropic', 'claude-haiku-5-5', { observado: true, tokensEntrada: 200, tokensSaida: 40 })).toBe(1);
   });
   it('sem base para estimar, devolve null e a reserva fica inteira', () => {

@@ -76,7 +76,11 @@ export async function responderAnthropicIA(pedido: PedidoIADireta,fetchImpl: typ
     const perfil=perfilModeloIA('anthropic',pedido.modelo);
     if(pedido.esforco!==undefined&&!ESFORCOS_IA.includes(pedido.esforco))falhar();
     const saida={...(pedido.esquema&&garanteFormato(pedido.modelo)?{format:{type:'json_schema',schema:pedido.esquema}}:{}),...(perfil&&pedido.esforco?{effort:ESFORCO_API[pedido.esforco]}:{})};
-    body=JSON.stringify({model:pedido.modelo,max_tokens:pedido.maxTokens,system:pedido.sistema,
+    // A parte fixa (instruções, site, regras) vai num bloco com cache: da segunda
+    // chamada em diante ela custa uma fração do preço. O que muda por mensagem vem depois.
+    const corte=pedido.sistemaCacheAte;
+    const sistema=corte?[{type:'text',text:pedido.sistema.slice(0,corte),cache_control:{type:'ephemeral'}},{type:'text',text:pedido.sistema.slice(corte)}]:pedido.sistema;
+    body=JSON.stringify({model:pedido.modelo,max_tokens:pedido.maxTokens,system:sistema,
       messages:mensagens,...(tools?.length?{tools}: {}),...(perfil?{thinking:perfil.pensamento}:{}),...(Object.keys(saida).length?{output_config:saida}:{})});
     if(Buffer.byteLength(body)>(pedido.imagem||pedido.mensagens.some(m=>m.imagem)?4*1024*1024:512*1024))falhar();
   } catch {throw new Error('IA_PEDIDO_INVALIDO');}
