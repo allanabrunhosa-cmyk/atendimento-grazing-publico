@@ -6,6 +6,7 @@ import {componentesModeloOperacao,modeloComImagemOperacao,modeloTextoSuportadoOp
 import {automacaoEnvioPermitida} from '../../src/lib/atendimento/operacao-envio';
 import {conferirEnvioChat,escritaChatPermitida} from '../../src/lib/atendimento/operacao-chat-minimo';
 import {IDENTIDADE_AUTOMACAO_WOO} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
+import {AUTOR_DISPAROS_OPERACAO,conversaSoDisparoSQL} from '../../src/lib/atendimento/operacao-repositorio-pg';
 import type {IdentidadeOperacao} from '../../src/lib/atendimento/operacao-tipos';
 
 const resposta=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
@@ -133,5 +134,14 @@ describe('portas do envio',()=>{
   expect(()=>conferirEnvioChat(escopo,'automacao','5511900001234',IDENTIDADE_DISPAROS)).toThrow('CHAT_ENVIO_RECUSADO');
   expect(()=>conferirEnvioChat({...escopo,disparosEnvio:true},'automacao','5511900001234',IDENTIDADE_AUTOMACAO_WOO)).toThrow('CHAT_ENVIO_RECUSADO');
   expect(escritaChatPermitida('/disparos/campanha/enviar',{})).toBe(true);
+ });
+});
+
+describe('lista do Chat',()=>{
+ it('esconde a conversa aberta pelo disparo pelo mesmo autor que o envio usa',()=>{
+  expect(AUTOR_DISPAROS_OPERACAO).toBe(IDENTIDADE_DISPAROS.id);
+  expect(conversaSoDisparoSQL).toContain(`m.autor_id='${IDENTIDADE_DISPAROS.id}'`);
+  // Reação e mensagem que a Meta não mostra não contam como resposta.
+  expect(conversaSoDisparoSQL).toMatch(/'reaction','meta_nao_suportada'/);
  });
 });
