@@ -44,7 +44,9 @@ describe('canal comprovado e contagens de conversa no servidor',()=>{
   const [sql,parametros]=query.mock.calls.find(([s])=>s.startsWith('WITH escopo'))!;
   expect(sql).toContain('WITH escopo AS MATERIALIZED');expect(sql).toContain('statement_timestamp()');
   const escopo=sql.slice(0,sql.indexOf('), pagina AS'));expect(escopo).toContain('v.fila=$4');expect(escopo).toContain('=$5');expect(escopo).not.toContain('estado=$3');expect(escopo).not.toContain('LIMIT 31');
-  expect(sql.slice(sql.indexOf('), pagina AS'))).toContain('estado=$3');expect(sql).toContain('LIMIT 31 OFFSET $2');expect(parametros).toEqual(['%\\%\\_\\\\teste%',30,'humano','novos','whatsapp',ator.id]);
+  expect(sql.slice(sql.indexOf('), pagina AS'))).toContain('estado=$3');expect(sql).toContain('LIMIT 31 OFFSET $2');expect(parametros).toEqual(['%\\%\\_\\\\teste%',30,'humano','novos','whatsapp',ator.id,true]);
+  // Com busca, a conversa que só tem o disparo também aparece; sem busca, fica de fora.
+  expect(escopo).toContain('$7::boolean OR NOT');
   expect(query.mock.calls.filter(([s])=>s.startsWith('WITH escopo'))).toHaveLength(1);
  });
  it('inclui o canal também na conversa do histórico em somente leitura',async()=>{const {repo}=ambiente(),r=await repo.historico(ator,{conversaId:String(linha.id)});expect(r.conversa).toMatchObject({canal:'whatsapp',somenteLeitura:true});expect(r.conversa).not.toHaveProperty('identidade_canal');});
