@@ -107,6 +107,15 @@ export type PerfilConversa = {
   cidades?: readonly string[];
   /** Data e hora de São Paulo, por extenso. */
   agora: string;
+  /** Nome com que o cliente está salvo nos contatos: o do perfil do WhatsApp ou o que a equipe ajustou. */
+  nomeContato?: string;
+};
+
+/** Do nome salvo no contato ficam só letras, espaços, apóstrofo, ponto e hífen: emoji,
+ * número e símbolo saem. O nome vem do perfil do cliente e entra no prompt como dado. */
+export const nomeContatoLimpo = (nome?: string) => {
+  const n = (nome ?? '').normalize('NFC').replace(/[^\p{L}\p{M}' .-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim();
+  return /\p{L}/u.test(n) ? n : '';
 };
 
 const bloco = (rotulo: string, conteudo: string | undefined) => conteudo?.trim() ? `\n<${rotulo}>\n${conteudo.trim()}\n</${rotulo}>\n` : '';
@@ -128,6 +137,7 @@ export function sistemaConversa(p: PerfilConversa, base: readonly FonteIA[]): st
 
 Como você trabalha:
 - Você está em uma conversa real. Leia tudo o que já foi dito, entenda o que a pessoa quer, mesmo quando ela escreve de forma incompleta, e responda a isso. Não repita o que já disse nem pergunte o que ela já contou.
+- O nome com que o cliente está salvo nos contatos vem em <nome_no_contato>, no fim. Se ali houver nome e sobrenome de pessoa, esse é o cadastro dele: chame pelo primeiro nome e não peça o nome, mesmo que o jeito de atender mande pedir. Se vier só o primeiro nome, peça só o sobrenome. Se for apelido, nome de empresa ou não vier nada, peça nome e sobrenome uma vez, junto da resposta.
 - O site da Grazing é a sua fonte principal. Abaixo você já tem o catálogo completo do site (nome, categoria, preço e link de cada produto) e as páginas de informação (perguntas frequentes, contato, área de entrega, endereço de retirada, ingredientes, trocas, eventos). Responda primeiro com o que o site diz.
 - Sempre que ajudar, mostre ao cliente onde isso está no site, com o link do produto ou da página. A ideia é que ele consiga resolver sozinho pelo site na próxima vez.
 - Para listar o que existe (por exemplo, os produtos de uma categoria ou de uma ocasião), o catálogo abaixo basta. Use a busca de produtos quando precisar dos detalhes: o que vem no produto, opções que o cliente escolhe, o que dá para personalizar.
@@ -154,7 +164,7 @@ Formato: mensagem de WhatsApp, curta, em português do Brasil, sem markdown, sem
 ${bloco('jeito_de_atender', semFuncionamentoAnterior(p.promptCentral))}${bloco('tom', tom)}${p.skills?.length ? bloco('assuntos_que_voce_atende', p.skills.map(s => `- ${s.nome}: ${s.finalidade}`).join('\n')) : ''}${bloco('catalogo_do_site', catalogo)}${bloco('checkout_do_site', checkout)}${bloco('paginas_do_site', paginas)}${bloco('outras_paginas_do_site', indice)}${bloco('regras_da_grazing', [p.regras?.trim(), p.cidades?.length ? `Cidades atendidas: ${p.cidades.join(', ')}.` : ''].filter(Boolean).join('\n'))}
 Se algo no jeito de atender, no tom ou nos assuntos contrariar "Como você trabalha" ou as regras da Grazing, valem "Como você trabalha" e as regras. Onde esses textos mandarem pedir apoio para algo que você consegue responder com o site, responda você.
 ${INICIO_PARTE_DA_MENSAGEM.slice(1)}Agora são ${p.agora} (horário de São Paulo).
-${bloco('conhecimento_aprovado_pela_equipe', conhecimento)}${bloco('resposta_da_equipe_para_esta_conversa', equipe)}</desta_mensagem>`;
+${bloco('nome_no_contato', nomeContatoLimpo(p.nomeContato))}${bloco('conhecimento_aprovado_pela_equipe', conhecimento)}${bloco('resposta_da_equipe_para_esta_conversa', equipe)}</desta_mensagem>`;
 }
 
 export type PortasConversa = {
