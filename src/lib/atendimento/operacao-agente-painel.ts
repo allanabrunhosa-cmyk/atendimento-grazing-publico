@@ -3,7 +3,7 @@ import type {PoolClient} from 'pg';
 import type {ConfiguracaoPrivadaAgente} from './operacao-agente';
 import type {ConfiguracaoAgente,ConfiguracaoSkillsAgente,PromptCentralAgente,TomAgente} from './repositorio-agente-pg';
 import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
-import {hashConfiguracaoAgente,invalidarConfiguracaoAgenteTx,validarConfiguracaoAgente,perfilEstiloAgente,skillPermiteAgente,temaPergunta} from './repositorio-agente-pg';
+import {hashConfiguracaoAgente,invalidarConfiguracaoAgenteTx,limiteDiaEfetivoCentavos,validarConfiguracaoAgente,perfilEstiloAgente,skillPermiteAgente,temaPergunta} from './repositorio-agente-pg';
 import {hashOperacao,type RepositorioOperacaoPg} from './operacao-repositorio-pg';
 import type {IdentidadeOperacao} from './operacao-tipos';
 import {objetoOperacao,validarIdOperacao,validarTextoOperacao,validarVersaoOperacao} from './operacao-tipos';
@@ -63,7 +63,7 @@ export async function estadoPainel(d:DependenciasPainel,c:ConfiguracaoAgente){
   const reservado=n.testes+(d.privada.reservaHistoricaTestesCentavos??0),limite=d.privada.orcamentoTestesTotalCentavos??0;
   if(reservado+c.limites.custoPorChamadaCentavos>limite)testesPendentes.push('Orçamento total de testes insuficiente. As reservas anteriores foram preservadas.');
   const estadoEfetivo=c.modo!=='automatico'?'desligada' as const:pendencias.length?'bloqueada' as const:'ligada' as const;
-  return {idioma:'pt-BR',fusoHorario:horario?.timezone??'America/Sao_Paulo',horario,estadoEfetivo,enviosHumanosHabilitados:d.privada.enviosHumanosHabilitados===true,prontoParaLigar:pendencias.length===0,pendencias,controle:{habilitada:c.modo==='automatico'&&c.autoridadeAutomatica,ativadaEm:controle?.ativada_em?.toISOString()??null},consumo:{moeda:'USD' as const,reservaDiaCentavos:n.dia,totalReservadoCentavos:n.historico,limiteDiaCentavos:c.custoCentavosDia,tetoDiaCentavos:d.privada.orcamentoMaximoCentavosDia,reiniciaDiaEm:amanhaUTC(),cobrancaConciliada:false as const},teste:{disponivel:!testesPendentes.length,pendencias:testesPendentes,limiteTotalCentavos:limite,reservadoCentavos:reservado}};
+  return {idioma:'pt-BR',fusoHorario:horario?.timezone??'America/Sao_Paulo',horario,estadoEfetivo,enviosHumanosHabilitados:d.privada.enviosHumanosHabilitados===true,prontoParaLigar:pendencias.length===0,pendencias,controle:{habilitada:c.modo==='automatico'&&c.autoridadeAutomatica,ativadaEm:controle?.ativada_em?.toISOString()??null},consumo:{moeda:'USD' as const,reservaDiaCentavos:n.dia,totalReservadoCentavos:n.historico,limiteDiaCentavos:limiteDiaEfetivoCentavos(c.custoCentavosDia,d.privada.orcamentoMaximoCentavosDia),tetoDiaCentavos:d.privada.orcamentoMaximoCentavosDia,reiniciaDiaEm:amanhaUTC(),cobrancaConciliada:false as const},teste:{disponivel:!testesPendentes.length,pendencias:testesPendentes,limiteTotalCentavos:limite,reservadoCentavos:reservado}};
  });
 }
 /** Consulta o recibo exato, sem repetir o comando. A trava compartilhada com a
