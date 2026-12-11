@@ -131,3 +131,17 @@ cheio. O site inteiro ia em toda chamada, de 1 a 5 por mensagem, sem cache.
   `tokensEntrada` deve cair para algumas centenas.
 - **Teto.** Em 10/12 o teto do servidor subiu para US$ 30, também no painel, até o cache
   entrar. Depois de medir, rever o valor.
+
+## Nome do contato (11/12/2026)
+
+A conversa recebe o nome com que o cliente está salvo nos contatos. É o nome do perfil do
+WhatsApp ou o que a equipe ajustou no Chat. Ele vai em `<nome_no_contato>`, na parte de cada
+mensagem, para não quebrar o cache.
+
+- Antes de entrar no prompt, o nome perde emoji, número e símbolo. Se não sobrar nenhuma
+  letra, o bloco não vai.
+- A instrução fixa diz que nome e sobrenome de pessoa no contato valem como cadastro. Nesse
+  caso ela chama o cliente pelo primeiro nome e não pede o nome, mesmo que o jeito de atender
+  do painel mande pedir.
+- Se vier só o primeiro nome, ela pede só o sobrenome. Se for apelido, nome de empresa ou não
+  vier nada, ela pede nome e sobrenome uma vez.
