@@ -17,3 +17,5 @@ ul.agente-pendencias{padding-left:32px}.agente-pendencias ul{padding-left:20px}
 .agente-limite label{display:grid;gap:6px;max-width:260px}
 .agente-limite .muted,.agente-limite .erro{margin:0;line-height:1.5}
 .agente-limite .erro{color:var(--danger);font-size:.85rem}
+.agente-limite .limite-acima-teto{margin:0;line-height:1.5;color:oklch(0.52 0.15 70);font-size:.85rem}
+.dark .agente-limite .limite-acima-teto{color:oklch(0.78 0.13 80)}

@@ -277,8 +277,14 @@ export async function retomarTarefaTx(tx:PoolClient,p:{empresaId:string;tarefaId
  return nova;
 }
 
+/** Limite do dia que vale: o do painel, sem passar do teto da configuração privada do
+ * servidor. O painel acima do teto (o teto baixou depois de salvo) não trava a Donatella:
+ * ela segue respondendo até o teto. Para salvar, o painel continua precisando caber no teto. */
+export function limiteDiaEfetivoCentavos(painelCentavos:number,tetoCentavos:number){return Math.max(0,Math.min(painelCentavos,tetoCentavos));}
+
 export class RepositorioAgentePg implements RepositorioIA {
- constructor(readonly pool:Pool,readonly empresaId:string) {if(!/^[A-Za-z0-9_-]{1,100}$/.test(empresaId))throw Error('AGENTE_EMPRESA_INVALIDA');}
+ /** `tetoCentavosDia` é o teto da configuração privada; sem ele, vale só o limite do painel. */
+ constructor(readonly pool:Pool,readonly empresaId:string,readonly tetoCentavosDia=Number.MAX_SAFE_INTEGER) {if(!/^[A-Za-z0-9_-]{1,100}$/.test(empresaId))throw Error('AGENTE_EMPRESA_INVALIDA');if(!Number.isSafeInteger(tetoCentavosDia)||tetoCentavosDia<0)throw Error('AGENTE_ORCAMENTO_INVALIDO');}
  private async tx<T>(executar:(tx:PoolClient)=>Promise<T>) {
   const c=await this.pool.connect();try {await c.query('BEGIN');await c.query("SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='5s'"); const b=await c.query<{nome:string}>('SELECT current_database() nome');if(!['donatella_operacao','donatella_ensaio_operacao'].includes(b.rows[0]?.nome))throw Error('DESTINO_AGENTE_RECUSADO');const r=await executar(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}finally{c.release();}
  }
@@ -313,11 +319,11 @@ export class RepositorioAgentePg implements RepositorioIA {
    const base=a?.tarefa.retomada,chamadas=a?a.chamadas-(base?.chamadasBase??0):0,custo=a?Number(a.custo_reservado_centavos)-(base?.custoBase??0):0;
    if(!a||a.configuracao_versao!==cfg.versao||a.lease!==lease||!a.lease_ate||a.lease_ate.getTime()<=agora||a.decisao||chamadas>=limites.maxChamadas||!semCustoApi&&custo+limites.custoPorChamadaCentavos>limites.maxCustoCentavos)return false;
    const c=(await tx.query<{estado:string;versao:string}>('SELECT estado,versao FROM atendimento_operacao.conversa WHERE id=$1 FOR SHARE',[a.tarefa.conversaId])).rows[0];if(c?.estado!=='ia'||Number(c.versao)!==a.tarefa.versao)return false;
-   const config=cfg.conteudo;
-   if(!config||config.modo==='desligado'||config.custoCentavosDia<limites.custoPorChamadaCentavos)return false;
+   const config=cfg.conteudo,limiteDia=config?limiteDiaEfetivoCentavos(config.custoCentavosDia,this.tetoCentavosDia):0;
+   if(!config||config.modo==='desligado'||limiteDia<limites.custoPorChamadaCentavos)return false;
    if(!semCustoApi){
     const dia=new Date(agora).toISOString().slice(0,10);await tx.query('INSERT INTO atendimento_operacao.agente_orcamento(empresa_id,dia) VALUES($1,$2) ON CONFLICT DO NOTHING',[this.empresaId,dia]);
-    const b=await tx.query('UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING reservado_centavos',[this.empresaId,dia,limites.custoPorChamadaCentavos,config.custoCentavosDia]);if(b.rowCount!==1)return false;
+    const b=await tx.query('UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING reservado_centavos',[this.empresaId,dia,limites.custoPorChamadaCentavos,limiteDia]);if(b.rowCount!==1)return false;
    }
    await tx.query('UPDATE atendimento_operacao.agente_tarefa SET chamadas=chamadas+1,custo_reservado_centavos=custo_reservado_centavos+$2,atualizada_em=now() WHERE id=$1',[tarefaId,semCustoApi?0:limites.custoPorChamadaCentavos]);return true;
   });
@@ -345,7 +351,7 @@ export class RepositorioAgentePg implements RepositorioIA {
   const a=(await tx.query<{midia_estado:string;configuracao_versao:string;custo_reservado_centavos:string}>(`SELECT midia_estado,configuracao_versao,custo_reservado_centavos FROM atendimento_operacao.agente_tarefa WHERE id=$1 AND empresa_id=$2 AND hash=$3 FOR UPDATE`,[t.id,this.empresaId,hashTarefa(t)])).rows[0];if(a?.midia_estado!=='pendente'||a.configuracao_versao!==cfg.versao||Number(a.custo_reservado_centavos)+custoCentavos>cfg.conteudo.limites.maxCustoCentavos)return false;
   const c=cfg.conteudo;if(c.modo==='desligado')return false;
   const dia=new Date().toISOString().slice(0,10);await tx.query('INSERT INTO atendimento_operacao.agente_orcamento(empresa_id,dia) VALUES($1,$2) ON CONFLICT DO NOTHING',[this.empresaId,dia]);
-  const r=await tx.query(`UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING dia`,[this.empresaId,dia,custoCentavos,c.custoCentavosDia]);if(r.rowCount!==1)return false;await tx.query("UPDATE atendimento_operacao.agente_tarefa SET midia_estado='processando',custo_reservado_centavos=custo_reservado_centavos+$2 WHERE id=$1",[t.id,custoCentavos]);return true;
+  const r=await tx.query(`UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING dia`,[this.empresaId,dia,custoCentavos,limiteDiaEfetivoCentavos(c.custoCentavosDia,this.tetoCentavosDia)]);if(r.rowCount!==1)return false;await tx.query("UPDATE atendimento_operacao.agente_tarefa SET midia_estado='processando',custo_reservado_centavos=custo_reservado_centavos+$2 WHERE id=$1",[t.id,custoCentavos]);return true;
  });}
  async prepararMidia(t:TarefaIA,p:{pergunta:string;midia:NonNullable<TarefaIA['midia']>}) {return this.tx(async tx=>{
   const cfg=await travarConfiguracaoTx(tx);

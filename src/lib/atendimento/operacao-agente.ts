@@ -10,7 +10,7 @@ import { FalhaProvedorIA } from './ia-provedor-tipos';
 import { MAX_CONSULTAS_CONVERSA, MOTIVO_RESPOSTA_CONVERSA, sistemaConversa, type ConsultaConversa, type NomeConsulta } from './ia-conversa';
 import type { FerramentaSkillAgente } from './repositorio-agente-pg';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
-import { RepositorioAgentePg, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,validarRegrasGrazingAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
+import { RepositorioAgentePg, limiteDiaEfetivoCentavos, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,validarRegrasGrazingAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
 import { criarFerramentasWoo, criarLeituraFerramentas, criarVozDireta, type CredenciaisVoz, type CredenciaisWoo } from './operacao-ferramentas';
 import type { RepositorioOperacaoPg } from './operacao-repositorio-pg';
 import type { IdentidadeOperacao,AcaoOperacao } from './operacao-tipos';
@@ -144,7 +144,7 @@ export function validarCondicoesEntrega(p:{texto:unknown;aprovada:unknown}){
 export class ServicoAgenteOperacional {
  readonly repositorio:RepositorioAgentePg;
  constructor(private readonly d:DependenciasAgenteOperacional) {
-  this.repositorio=new RepositorioAgentePg(d.operacao.pool,d.configuracao.empresaId);
+  this.repositorio=new RepositorioAgentePg(d.operacao.pool,d.configuracao.empresaId,d.configuracao.orcamentoMaximoCentavosDia);
   if(!Number.isSafeInteger(d.configuracao.orcamentoMaximoCentavosDia)||d.configuracao.orcamentoMaximoCentavosDia<0)throw Error('AGENTE_ORCAMENTO_INVALIDO');
  }
  duvidas(i:IdentidadeOperacao){return criarServicoDuvidasOperacional(this.d.operacao,this.d.configuracao.empresaId,i);}
@@ -309,7 +309,9 @@ export class ServicoAgenteOperacional {
  private configuracaoAutorizada(c:ConfiguracaoAgente){
   const privada=this.credencial(c.provedor??'anthropic');
   if(this.d.configuracao.painelHabilitado&&c.modo==='automatico'&&(this.d.configuracao.consumoOperacaoAutorizado!==true||this.d.configuracao.creditoApiConfirmado!==true))return false;
-  return c.custoCentavosDia<=this.d.configuracao.orcamentoMaximoCentavosDia&&(!c.autoridadeAutomatica||this.d.configuracao.autoridadeAutomatica)&&!!privada?.chave&&privada.modelos.includes(c.modelo)&&c.maxTokens<=privada.maxTokens&&c.limites.custoPorChamadaCentavos>=(privada.reservaMinimaCentavos??0);
+  // O limite do painel acima do teto do servidor não bloqueia: vale o teto (a reserva usa
+  // o menor dos dois). Bloqueia só quando nem uma chamada cabe no limite que vale.
+  return limiteDiaEfetivoCentavos(c.custoCentavosDia,this.d.configuracao.orcamentoMaximoCentavosDia)>=c.limites.custoPorChamadaCentavos&&(!c.autoridadeAutomatica||this.d.configuracao.autoridadeAutomatica)&&!!privada?.chave&&privada.modelos.includes(c.modelo)&&c.maxTokens<=privada.maxTokens&&c.limites.custoPorChamadaCentavos>=(privada.reservaMinimaCentavos??0);
  }
  async opcoes(i:IdentidadeOperacao){
   return this.d.operacao.transacao(async tx=>{await this.d.operacao.exigir(tx,i,'ia.visualizar');return {principal:'anthropic' as const,provedores:(['anthropic','google','openai'] as const).map(id=>{
@@ -370,7 +372,7 @@ export class ServicoAgenteOperacional {
    await this.d.operacao.exigir(tx,i,'ia.editar');return this.d.operacao.comando(tx,i,p.idempotencia,p,async()=>{
     const r=await tx.query<{conteudo:ConfiguracaoAgente;versao:string}>("SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave='agente' FOR UPDATE");const atual=r.rows[0];if(!atual)throw Error('AGENTE_CONFIGURACAO_AUSENTE');
     const conteudo=configuracaoAgenteParaCorte(atual.conteudo,p);
-    if(p.habilitar&&!this.configuracaoAutorizada(conteudo))throw Error('AGENTE_CONFIGURACAO_NAO_AUTORIZADA');
+    if(p.habilitar&&(!this.configuracaoAutorizada(conteudo)||conteudo.custoCentavosDia>this.d.configuracao.orcamentoMaximoCentavosDia))throw Error('AGENTE_CONFIGURACAO_NAO_AUTORIZADA');
     await tx.query("UPDATE atendimento_operacao.configuracao SET conteudo=$1::jsonb,versao=versao+1,atualizada_em=now() WHERE chave='agente'",[JSON.stringify(conteudo)]);
     const invalidadas=await invalidarConfiguracaoAgenteTx(tx,this.d.configuracao.empresaId);await this.d.operacao.auditar(tx,i,'agente',p.habilitar?'corte_habilitar_agente':'corte_desligar_agente',Number(atual.versao)+1);return {versao:Number(atual.versao)+1,...invalidadas};
    });
@@ -431,7 +433,7 @@ export class ServicoAgenteOperacional {
    if(a?.resposta_audio_estado!=='pendente'||!Number.isSafeInteger(custoSintese)||custoSintese<1||Number(a.custo_reservado_centavos)+custoSintese>c.conteudo.limites.maxCustoCentavos)return {reservado:false};
    const dia=new Date().toISOString().slice(0,10);await tx.query('INSERT INTO atendimento_operacao.agente_orcamento(empresa_id,dia) VALUES($1,$2) ON CONFLICT DO NOTHING',[t.empresaId,dia]);
    if(c.conteudo.modo!=='automatico'||!c.conteudo.autoridadeAutomatica)return {reservado:false};
-   const b=await tx.query(`UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING dia`,[t.empresaId,dia,custoSintese,Math.min(c.conteudo.custoCentavosDia,privado.orcamentoMaximoCentavosDia)]);if(b.rowCount!==1)return {reservado:false};
+   const b=await tx.query(`UPDATE atendimento_operacao.agente_orcamento SET reservado_centavos=reservado_centavos+$3 WHERE empresa_id=$1 AND dia=$2 AND reservado_centavos+$3<=$4 RETURNING dia`,[t.empresaId,dia,custoSintese,limiteDiaEfetivoCentavos(c.conteudo.custoCentavosDia,privado.orcamentoMaximoCentavosDia)]);if(b.rowCount!==1)return {reservado:false};
    await tx.query("UPDATE atendimento_operacao.agente_tarefa SET resposta_audio_estado='processando',custo_reservado_centavos=custo_reservado_centavos+$2 WHERE id=$1",[t.id,custoSintese]);return {reservado:true};
   });
   if(reserva.id)return reserva.id;if(!reserva.reservado)return;
