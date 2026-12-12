@@ -162,6 +162,9 @@
 .operacao-chat .voz-progresso small{font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .operacao-chat .voz-velocidade{border:0;border-radius:12px;padding:5px 7px;font-size:11px;background:var(--surface);color:var(--foreground);font-weight:700;cursor:pointer}
 .operacao-chat .mensagem-voz p{font-size:11px}
+.operacao-chat .transcricao-audio{max-width:320px;margin-top:4px;padding:2px 0 2px 10px;border-left:2px solid var(--border)}
+.operacao-chat .transcricao-audio .transcricao-rotulo{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted)}
+.operacao-chat .transcricao-audio p{margin:3px 0 0;font-size:13px;line-height:1.45;color:var(--foreground);white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:1000px){.operacao-chat .chat-linha-abas{gap:8px}.operacao-chat .chat-linha-abas .ferramentas-topo{flex:1;min-width:200px}.operacao-chat .operacao-ferramentas{width:auto!important;margin-left:auto}.operacao-chat .titulo-operacao{flex-basis:auto!important}}
 @media(max-width:650px){.operacao-chat .chat-linha-abas .ferramentas-topo{width:100%;min-width:0}.operacao-chat .mensagem-voz{min-width:190px;gap:6px}.operacao-chat .voz-icone{display:none}.operacao-chat .perfil-operacao{gap:4px}}
 

@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { ServicoDuvidas, possuiDadosPessoais, type AtorDuvidas, type PermissaoDuvidas, type TransacaoDuvidas } from './duvidas-aprendizagem';
 import { FONTES_PARA_MODELO, selecionarFontesParaModelo } from './conhecimento-relevancia';
 import { criarRepositorioDuvidasPg } from './repositorio-duvidas-pg';
-import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA } from './ia-orquestrador';
+import { contextoAtualIA, orquestrarIA, type FonteIA, type TarefaIA,type DecisaoIA,type FerramentaIA,type LimitesIA } from './ia-orquestrador';
 import { criarModeloConversaDireto, criarProvedorEvidenciasDireto } from './ia-orquestrador-direto';
 import { FalhaProvedorIA } from './ia-provedor-tipos';
 import { MAX_CONSULTAS_CONVERSA, MOTIVO_RESPOSTA_CONVERSA, sistemaConversa, type ConsultaConversa, type NomeConsulta } from './ia-conversa';
@@ -12,6 +12,7 @@ import type { FerramentaSkillAgente } from './repositorio-agente-pg';
 import { ORIENTACAO_COLETA_CORPORATIVA } from './encaminhamento-venda';
 import { RepositorioAgentePg, limiteDiaEfetivoCentavos, retomarTarefaTx, validarConfiguracaoAgente,hashTarefaAgente,hashConfiguracaoAgente,normalizarConfiguracaoAgente,validarSkillsAgente,validarTomAgente,validarPromptCentralAgente,validarRegrasGrazingAgente,SKILLS_AGENTE_PADRAO,TOM_AGENTE_PADRAO,skillPermiteAgente,perfilEstiloAgente,comporTextoAgente,invalidarConfiguracaoAgenteTx,type ConfiguracaoAgente,type ConfiguracaoSkillsAgente,type TomAgente,type ProvedorAgente,type PromptCentralAgente } from './repositorio-agente-pg';
 import { criarFerramentasWoo, criarLeituraFerramentas, criarVozDireta, type CredenciaisVoz, type CredenciaisWoo } from './operacao-ferramentas';
+import { TEMPO_TRANSCRICAO_VOZ_MS } from './voz-duracao';
 import type { RepositorioOperacaoPg } from './operacao-repositorio-pg';
 import type { IdentidadeOperacao,AcaoOperacao } from './operacao-tipos';
 import type { ImagemIA } from './ia-direta';
@@ -58,6 +59,13 @@ export type ConfiguracaoPrivadaAgente = {
 };
 export type CapacidadeProvedorAgente={id:ProvedorAgente;disponivel:boolean;modelos:{id:string;nome:string;disponivel:boolean;testado:boolean}[]};
 export type MidiaAgente = {bytes:Uint8Array;mime:string;hash:string};
+/** Limites de uma tarefa. A conversa consulta, responde e se corrige: precisa de
+ * mais rodadas que o caminho de uma chamada só. A reserva da mídia (áudio
+ * transcrito) soma ao limite de custo, para não tirar uma chamada do modelo. */
+export function limitesTarefaAgente(lim:LimitesIA,conversa:boolean,custoMidiaCentavos=0):LimitesIA{
+ const porModo=conversa?{...lim,maxChamadas:Math.max(lim.maxChamadas,6),maxCustoCentavos:Math.max(lim.maxCustoCentavos,6*lim.custoPorChamadaCentavos),maxDuracaoMs:Math.max(lim.maxDuracaoMs,90000),timeoutChamadaMs:Math.max(lim.timeoutChamadaMs,25000)}:lim;
+ return {...porModo,maxCustoCentavos:porModo.maxCustoCentavos+custoMidiaCentavos};
+}
 export type DependenciasAgenteOperacional = {
  operacao:RepositorioOperacaoPg; configuracao:ConfiguracaoPrivadaAgente;
  carregarMidia:(t:TarefaIA)=>Promise<MidiaAgente|null>;
@@ -395,7 +403,10 @@ export class ServicoAgenteOperacional {
   else{const abertura=fonteAbertura(t);if(abertura)fontes.push(abertura);}
   return fontes;
  }
- private async prepararMidia(t:TarefaIA,signal:AbortSignal):Promise<{tarefa:TarefaIA;imagem?:ImagemIA}> {
+ /** Imagem vai ao modelo; áudio é transcrito e a transcrição vira a pergunta.
+  * custoMidiaCentavos é a reserva feita para a mídia: soma ao limite da tarefa,
+  * para o áudio não tirar uma chamada do modelo. */
+ private async prepararMidia(t:TarefaIA):Promise<{tarefa:TarefaIA;imagem?:ImagemIA;custoMidiaCentavos?:number}> {
   if(!t.midia)return {tarefa:t};
   let arquivo:MidiaAgente|null;try {arquivo=await this.d.carregarMidia(t);}catch{arquivo=null;}
   if(!arquivo||createHash('sha256').update(arquivo.bytes).digest('hex')!==arquivo.hash)return {tarefa:t};
@@ -405,15 +416,18 @@ export class ServicoAgenteOperacional {
    return {tarefa,imagem:{mime:arquivo.mime as ImagemIA['mime'],base64:Buffer.from(arquivo.bytes).toString('base64')}};
   }
   if(t.midia.transcricaoConfiavel)return {tarefa:t};
-  if(!this.d.configuracao.voz||!await this.repositorio.reservarMidia(t,this.d.configuracao.custoTranscricaoCentavos??this.d.configuracao.custoVozCentavos))return {tarefa:t};
+  const custo=this.d.configuracao.custoTranscricaoCentavos??this.d.configuracao.custoVozCentavos;
+  if(!this.d.configuracao.voz||!await this.repositorio.reservarMidia(t,custo))return {tarefa:t};
   try {
    if(!await this.autorizado(t)||!contextoAtualIA(t,await this.repositorio.contexto(t)))throw Error('IA_PROCESSAMENTO_CANCELADO');
-   const voz=criarVozDireta({...this.d.configuracao.voz,registrarConsumo:o=>this.repositorio.registrarConsumoVoz(t,o)},this.d.transporteVoz);const resposta=await voz.transcrever(arquivo.bytes,arquivo.mime,AbortSignal.any([signal,AbortSignal.timeout(20000)]));
+   // Uma mensagem nova do cliente não cancela a transcrição já começada: ela fica
+   // guardada na mensagem e entra no histórico da resposta seguinte.
+   const voz=criarVozDireta({...this.d.configuracao.voz,registrarConsumo:o=>this.repositorio.registrarConsumoVoz(t,o)},this.d.transporteVoz);const resposta=await voz.transcrever(arquivo.bytes,arquivo.mime,AbortSignal.timeout(TEMPO_TRANSCRICAO_VOZ_MS));
    const tarefa=await this.repositorio.prepararMidia(t,{pergunta:resposta.texto,midia:{tipo:'audio',preservada:true,transcricaoConfiavel:true}});
-   await this.repositorio.evento(t.id,'AUDIO_TRANSCRITO');return {tarefa};
+   await this.repositorio.evento(t.id,'AUDIO_TRANSCRITO');return {tarefa,custoMidiaCentavos:custo};
   } catch {
    const tarefa=await this.repositorio.prepararMidia(t,{pergunta:t.pergunta,midia:{tipo:'audio',preservada:false,transcricaoConfiavel:false}});
-   await this.repositorio.evento(t.id,'AUDIO_ENCAMINHADO_HUMANO');return {tarefa};
+   await this.repositorio.evento(t.id,'AUDIO_ENCAMINHADO_HUMANO');return {tarefa,custoMidiaCentavos:custo};
   }
  }
  private async prepararAudioResposta(t:TarefaIA,texto:string,signal:AbortSignal):Promise<string|undefined> {
@@ -589,7 +603,7 @@ export class ServicoAgenteOperacional {
    travaAdquirida=true;
   vigiar=setInterval(()=>{if(verificando)return;verificando=true;void Promise.all([this.repositorio.contexto(t!),this.autorizado(t!,cfg.versao)]).then(([c,a])=>{if(!a||!contextoAtualIA(t!,c))controller.abort();}).catch(()=>controller.abort()).finally(()=>{verificando=false;});},750);
   const horario=await this.horario(t);
-  const preparado:{tarefa:TarefaIA;imagem?:ImagemIA}=horario.politica?{tarefa:t}:await this.prepararMidia(t,controller.signal);t=preparado.tarefa;
+  const preparado:{tarefa:TarefaIA;imagem?:ImagemIA;custoMidiaCentavos?:number}=horario.politica?{tarefa:t}:await this.prepararMidia(t);t=preparado.tarefa;
   const fontesFerramenta=new Map<string,FonteIA>();
   const leitura=this.ferramentas();
   try {
@@ -606,13 +620,12 @@ export class ServicoAgenteOperacional {
     consultar:async(c:ConsultaConversa,p:TarefaIA,s:AbortSignal)=>{const f=await this.consultarConversa(cfg.skills,c,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     modelo:async(p:Parameters<typeof modeloConversa>[0],s:AbortSignal)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return this.concluirBarrada(tarefa,cfg,()=>modeloConversa(p,s));},
    }}:{};
-   // A conversa consulta, responde e se corrige: precisa de mais rodadas que o caminho de uma chamada só.
-   const lim=cfg.configuracao.limites,limites=this.d.configuracao.conversaHabilitada===true?{...lim,maxChamadas:Math.max(lim.maxChamadas,6),maxCustoCentavos:Math.max(lim.maxCustoCentavos,6*lim.custoPorChamadaCentavos),maxDuracaoMs:Math.max(lim.maxDuracaoMs,90000),timeoutChamadaMs:Math.max(lim.timeoutChamadaMs,25000)}:lim;
+   const limites=limitesTarefaAgente(cfg.configuracao.limites,this.d.configuracao.conversaHabilitada===true,preparado.custoMidiaCentavos);
    const decisao=await orquestrarIA(tarefa,limites,{...conversa,repositorio:this.repositorio,respostaRedigida:true,cidadesEntrega:cidadesDasRegras(cfg.regras),cancelamento:controller.signal,automaticoAutorizado:cfg.configuracao.autoridadeAutomatica&&this.d.configuracao.autoridadeAutomatica,politicaHorario:horario.politica,referenciaOperacional:async()=>horario.referencia,
     autorizar:async(a,_acao,c)=>a===IDENTIDADE_AGENTE.id&&c.empresaId===tarefa.empresaId&&await this.autorizado(tarefa,cfg.versao),
     conhecimento:p=>skillPermiteAgente(cfg.skills,p.tema,'consultar_conhecimento')?this.conhecimento(p):Promise.resolve([]),
     apoio:p=>this.apoio(p),
-    contextoRecente:p=>this.repositorio.contextoRecente(p),imagem:async()=>preparado.imagem,
+    contextoRecente:p=>this.repositorio.contextoRecente(p),audioSemTranscricao:p=>this.repositorio.audioSemTranscricao(p),imagem:async()=>preparado.imagem,
     ferramenta:async(n,p,s)=>{if(!skillPermiteAgente(cfg.skills,p.tema,n))return [];const f=await leitura(n,p,s);f.forEach(v=>fontesFerramenta.set(v.id,v));return f;},
     provedor:async(p,s)=>{await this.repositorio.iniciarInferencia(tarefa,cfg.versao,cfg.configuracao.provedor??'anthropic',cfg.configuracao.modelo);return this.concluirBarrada(tarefa,cfg,()=>provedor(p,s));},
     revalidarFontes:async(p,refs)=>{

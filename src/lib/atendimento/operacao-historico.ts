@@ -35,3 +35,8 @@ export function eventoHistoricoDTO(v:Record<string,unknown>) {
   anexoId:null,citadaId:null,citada:null,citadaReferenciaAusente:false,
   falhaCodigo:null,intencaoId:null,podeResponder:false,podeTentarNovamente:false};
 }
+/** O que a Donatella entendeu de um áudio do cliente, para a equipe ler no chat. */
+export function transcricaoMensagemDTO(v:Record<string,unknown>):{transcricao?:string}{
+ const m=v.metadados,t=m&&typeof m==='object'&&!Array.isArray(m)?(m as Record<string,unknown>).transcricao:undefined;
+ return v.autor==='cliente'&&v.tipo==='audio'&&typeof t==='string'&&t.trim()?{transcricao:t.slice(0,4000)}:{};
+}

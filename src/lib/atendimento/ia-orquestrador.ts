@@ -56,6 +56,8 @@ export type PortasIA = {
   /** Cidades atendidas (veto 8 das Regras da Grazing). Sem lista, vale a padrão. */
   cidadesEntrega?: readonly string[];
   contextoRecente?: (tarefa: TarefaIA) => Promise<{autor:'cliente'|'humano'|'ia';texto:string}[]>;
+  /** Áudio do cliente sem transcrição, depois da última fala da equipe ou da IA. */
+  audioSemTranscricao?: (tarefa: TarefaIA) => Promise<boolean>;
   imagem?: (tarefa: TarefaIA) => Promise<import('./ia-direta').ImagemIA | undefined>;
   referenciaOperacional?:()=>Promise<string>;
   politicaHorario?:{foraHorario:true;resposta:string};
@@ -241,6 +243,9 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   if (!retomada && t.tema !== "alergia" && !propria && !t.motivoEquipe && !t.coletaCorporativa && midiaConfiavel && passagemComAviso(t.pergunta)) return passarComAviso();
   if (!retomada && (revisao || venda || t.tema === "excecao")) return apoio(venda ?? "REVISAO_HUMANA_OBRIGATORIA");
   if (!retomada && t.midia && (!t.midia.preservada || t.midia.tipo === "audio" && !t.midia.transcricaoConfiavel)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
+  // Dois áudios seguidos: se um anterior ficou sem transcrição, ela não sabe o que
+  // o cliente disse nele e não responde só a parte. A conversa vai para a equipe.
+  if (!retomada && p.audioSemTranscricao && await p.audioSemTranscricao(t).catch(() => true)) return apoio("MIDIA_SEM_EVIDENCIA_CONFIAVEL");
   if (p.conversa) return conversar(p.conversa);
   let fontes: FonteIA[];
   // A ferramenta (site) fora do ar não derruba o conhecimento aprovado: a resposta

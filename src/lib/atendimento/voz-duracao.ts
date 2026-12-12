@@ -1,7 +1,10 @@
 import 'server-only';
 
 export type DuracaoAudioVoz = { duracaoMs: number; canais: 1 | 2; formato: 'wav-pcm' | 'ogg-opus' };
-export const MAX_DURACAO_VOZ_SEGUNDOS = 60;
+/** Áudio de cliente transcrito até 3 minutos; mais longo vai para a equipe. */
+export const MAX_DURACAO_VOZ_SEGUNDOS = 180;
+/** Tempo de espera da transcrição: um áudio de 3 minutos leva alguns segundos. */
+export const TEMPO_TRANSCRICAO_VOZ_MS = 30000;
 export const MAX_CARACTERES_SINTESE_VOZ = 1000;
 const MAX_BYTES = 10 * 1024 * 1024;
 function recusado(): never { throw Error('VOZ_DURACAO_NAO_COMPROVADA'); }
