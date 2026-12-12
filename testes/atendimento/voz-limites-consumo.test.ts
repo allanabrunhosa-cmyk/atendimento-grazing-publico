@@ -6,7 +6,7 @@ import { oggFicticio, wavFicticio } from './voz-fixtures';
 describe('voz limitada antes do POST e consumo sanitizado, transportes fictícios', () => {
   it('recusa áudio excessivo/sem duração e texto excessivo sem rede nem truncamento', async () => {
     const f = vi.fn<typeof fetch>(), registrar = vi.fn(), voz = criarVozDireta({ chave: 'fixture', vozId: 'fixture', registrarConsumo: registrar }, f);
-    await expect(voz.transcrever(wavFicticio(61, 1, 8000), 'audio/wav', new AbortController().signal)).rejects.toThrow('VOZ_DURACAO_EXCEDIDA');
+    await expect(voz.transcrever(wavFicticio(181, 1, 8000), 'audio/wav', new AbortController().signal)).rejects.toThrow('VOZ_DURACAO_EXCEDIDA');
     await expect(voz.transcrever(new Uint8Array([1, 2, 3]), 'audio/ogg', new AbortController().signal)).rejects.toThrow('VOZ_DURACAO_NAO_COMPROVADA');
     await expect(voz.transcrever(wavFicticio(), 'audio/mp4', new AbortController().signal)).rejects.toThrow('VOZ_DURACAO_NAO_COMPROVADA');
     await expect(voz.sintetizar('x'.repeat(1001), new AbortController().signal)).rejects.toThrow('VOZ_TEXTO_INVALIDO');
@@ -16,7 +16,7 @@ describe('voz limitada antes do POST e consumo sanitizado, transportes fictício
     const f = vi.fn<typeof fetch>(), voz = criarVozDireta({ chave: 'fixture', vozId: 'fixture', maxDuracaoSegundos: 1, maxCaracteres: 5 }, f);
     await expect(voz.transcrever(wavFicticio(2), 'audio/wav', new AbortController().signal)).rejects.toThrow('VOZ_DURACAO_EXCEDIDA');
     await expect(voz.sintetizar('123456', new AbortController().signal)).rejects.toThrow('VOZ_TEXTO_INVALIDO');
-    expect(() => criarVozDireta({ chave: 'fixture', maxDuracaoSegundos: 61 }, f)).toThrow('VOZ_CONFIGURACAO_INVALIDA');
+    expect(() => criarVozDireta({ chave: 'fixture', maxDuracaoSegundos: 181 }, f)).toThrow('VOZ_CONFIGURACAO_INVALIDA');
     expect(() => criarVozDireta({ chave: 'fixture', maxCaracteres: 1001 }, f)).toThrow('VOZ_CONFIGURACAO_INVALIDA'); expect(f).not.toHaveBeenCalled();
   });
   it('WhatsApp Opus permanece suportado e STT não inventa custo observado ausente', async () => {

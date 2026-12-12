@@ -24,7 +24,7 @@ import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
 import { criarDisparosFicticios } from './disparos-ficticios';
 import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
 import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../../src/lib/atendimento/ia-falhas';
-import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
+import { ANEXO_AUDIO_FICTICIO, COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
 
 /** API do painel para o ambiente fictício local (npm run dev:ficticio).
  * Tudo fica em memória e some ao reiniciar. Não há banco, login do HUB, IA,
@@ -498,6 +498,13 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
           const pulso = setInterval(() => res.write(': pulso\n\n'), 25000); pulso.unref();
           req.on('close', () => { clearInterval(pulso); sse.delete(res); });
           return true;
+        }
+        // Áudio de exemplo: 3 segundos de silêncio, para o player aparecer no chat.
+        if (path === '/anexo/' + ANEXO_AUDIO_FICTICIO && metodo === 'GET') {
+          const dados = 3 * 8000 * 2, wav = Buffer.alloc(44 + dados);
+          wav.write('RIFF'); wav.writeUInt32LE(36 + dados, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+          wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(dados, 40);
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' }); res.end(wav); return true;
         }
         let p: Record<string, unknown> | undefined;
         if (!['GET', 'HEAD'].includes(metodo)) {

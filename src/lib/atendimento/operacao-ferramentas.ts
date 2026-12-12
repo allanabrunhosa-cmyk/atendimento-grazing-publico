@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
 import type { FerramentaIA, FonteIA, TarefaIA } from './ia-orquestrador';
-import { conferirDuracaoAudioVoz, MAX_CARACTERES_SINTESE_VOZ, MAX_DURACAO_VOZ_SEGUNDOS } from './voz-duracao';
+import { conferirDuracaoAudioVoz, MAX_CARACTERES_SINTESE_VOZ, MAX_DURACAO_VOZ_SEGUNDOS, TEMPO_TRANSCRICAO_VOZ_MS } from './voz-duracao';
 export {criarConsultasWoo} from './operacao-woo-consultas';
 export type {ConfiguracaoConsultasWoo,VinculoOfertaWoo,OfertaWooConsultada,IdentidadePedidoWoo,PedidoWooAutorizado,BuscaPedidosWoo} from './operacao-woo-consultas';
 
@@ -144,7 +144,7 @@ export function criarVozDireta(config: CredenciaisVoz, transporte: typeof fetch 
       body.append('use_multi_channel', 'false'); body.append('webhook', 'false'); body.append('diarize', 'false');
       let consumo: ConsumoVoz = { observado: false, duracaoEntradaMs: audio.duracaoMs }, texto: string;
       try {
-        const r = await transporte('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': config.chave }, body, redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) });
+        const r = await transporte('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': config.chave }, body, redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(TEMPO_TRANSCRICAO_VOZ_MS)]) });
         consumo = metadados(r, consumo);
         if (!r.ok) throw new FalhaVozDireta('transcricao', resultadoHttp(r), consumo);
         const dados: unknown = JSON.parse((await lerResposta(r, 128 * 1024)).toString());

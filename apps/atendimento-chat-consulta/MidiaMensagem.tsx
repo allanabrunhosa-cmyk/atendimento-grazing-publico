@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {AudioLines,Download,Pause,Play,RotateCcw} from 'lucide-react';
+import {AudioLines,Captions,Download,Pause,Play,RotateCcw} from 'lucide-react';
 import type {ClienteOperacao} from './operacao-api';
 
 // A origem admite duas leituras simultâneas. A fila não aumenta esse limite.
@@ -20,6 +20,10 @@ function Voz({url}:{url:string}){
  const ref=useRef<HTMLAudioElement>(null),[tocando,setTocando]=useState(false),[duracao,setDuracao]=useState(0),[posicao,setPosicao]=useState(0),[velocidade,setVelocidade]=useState(1),[erro,setErro]=useState(false);
  async function alternar(){const audio=ref.current;if(!audio)return;if(!audio.paused){audio.pause();return;}try{await audio.play();setErro(false);}catch{setErro(true);}}
  return <div className="mensagem-voz"><audio ref={ref} src={url} preload="metadata" aria-label="Mensagem de voz" onLoadedMetadata={e=>setDuracao(e.currentTarget.duration)} onDurationChange={e=>setDuracao(e.currentTarget.duration)} onTimeUpdate={e=>setPosicao(e.currentTarget.currentTime)} onPlay={()=>setTocando(true)} onPause={()=>setTocando(false)} onEnded={()=>setTocando(false)} onError={()=>setErro(true)}><track kind="captions"/></audio><button className="voz-reproduzir" type="button" aria-label={tocando?'Pausar mensagem de voz':'Reproduzir mensagem de voz'} onClick={()=>void alternar()}>{tocando?<Pause size={20}/>:<Play size={20}/>}</button><AudioLines className="voz-icone" size={22} aria-hidden="true"/><div className="voz-progresso"><input type="range" aria-label="Posição da mensagem de voz" min={0} max={Number.isFinite(duracao)&&duracao>0?duracao:1} step={.1} value={posicao} disabled={!Number.isFinite(duracao)||duracao<=0} onChange={e=>{if(ref.current){ref.current.currentTime=Number(e.target.value);setPosicao(Number(e.target.value));}}}/><small>{tempo(tocando||posicao?posicao:duracao)}</small></div><button className="voz-velocidade" type="button" aria-label={'Velocidade da mensagem de voz: '+velocidade+' vezes'} onClick={()=>{const v=velocidade===1?1.5:velocidade===1.5?2:1;setVelocidade(v);if(ref.current)ref.current.playbackRate=v;}}>{velocidade}×</button>{erro&&<p role="status">Não foi possível reproduzir este áudio.</p>}</div>;
+}
+/** O que a Donatella entendeu do áudio do cliente, embaixo do player, para a equipe conferir. */
+export function TranscricaoAudio({texto}:{texto:string}){
+ return <div className="transcricao-audio"><span className="transcricao-rotulo"><Captions size={14} aria-hidden="true"/>Transcrição</span><p>{texto}</p></div>;
 }
 export default function MidiaMensagem({id,tipo,cliente,falhar}:{id:string;tipo:string;cliente:ClienteOperacao;falhar:(e:unknown)=>void}){
  const [midia,setMidia]=useState<{url:string;mime:string}|null>(null),[falhou,setFalhou]=useState(false),[tentativa,setTentativa]=useState(0),raiz=useRef<HTMLDivElement>(null);

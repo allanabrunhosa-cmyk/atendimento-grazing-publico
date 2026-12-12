@@ -11,12 +11,14 @@ describe('limite comprovado no servidor, somente mídia fictícia', () => {
   it('mede os quadros Opus efetivos e inclui pre-skip na medida conservadora', () => {
     expect(conferirDuracaoAudioVoz(oggFicticio(), 'audio/ogg')).toEqual({ duracaoMs: 120, canais: 1, formato: 'ogg-opus' });
     expect(conferirDuracaoAudioVoz(oggFicticio(3000), 'audio/ogg').duracaoMs).toBe(60000);
+    expect(conferirDuracaoAudioVoz(oggFicticio(9000), 'audio/ogg').duracaoMs).toBe(180000);
   });
-  it('recusa mais de60 segundos e respeita limites configurados menores', () => {
-    expect(() => conferirDuracaoAudioVoz(wavFicticio(60.01, 1, 8000), 'audio/wav')).toThrow('VOZ_DURACAO_EXCEDIDA');
-    expect(() => conferirDuracaoAudioVoz(oggFicticio(3001), 'audio/ogg')).toThrow('VOZ_DURACAO_EXCEDIDA');
+  it('recusa mais de 3 minutos e respeita limites configurados menores', () => {
+    expect(() => conferirDuracaoAudioVoz(wavFicticio(180.01, 1, 8000), 'audio/wav')).toThrow('VOZ_DURACAO_EXCEDIDA');
+    expect(() => conferirDuracaoAudioVoz(oggFicticio(9001), 'audio/ogg')).toThrow('VOZ_DURACAO_EXCEDIDA');
+    expect(() => conferirDuracaoAudioVoz(oggFicticio(3001), 'audio/ogg', 60)).toThrow('VOZ_DURACAO_EXCEDIDA');
     expect(() => conferirDuracaoAudioVoz(wavFicticio(2), 'audio/wav', 1)).toThrow('VOZ_DURACAO_EXCEDIDA');
-    expect(() => conferirDuracaoAudioVoz(wavFicticio(), 'audio/wav', 61)).toThrow('VOZ_DURACAO_NAO_COMPROVADA');
+    expect(() => conferirDuracaoAudioVoz(wavFicticio(), 'audio/wav', 181)).toThrow('VOZ_DURACAO_NAO_COMPROVADA');
   });
   it.each(['audio/mpeg', 'audio/mp4', 'audio/webm', 'text/html'])('recusa %s sem alegar duração pelo tamanho', mime => {
     expect(() => conferirDuracaoAudioVoz(wavFicticio(), mime)).toThrow('VOZ_DURACAO_NAO_COMPROVADA');

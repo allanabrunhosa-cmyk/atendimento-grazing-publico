@@ -355,12 +355,24 @@ export class RepositorioAgentePg implements RepositorioIA {
  });}
  async prepararMidia(t:TarefaIA,p:{pergunta:string;midia:NonNullable<TarefaIA['midia']>}) {return this.tx(async tx=>{
   const cfg=await travarConfiguracaoTx(tx);
+  // A transcrição fica na mensagem, mesmo se a tarefa já não vale mais: a equipe lê
+  // no chat e ela lembra do áudio nas respostas seguintes.
+  const transcricao=p.midia.tipo==='audio'&&p.midia.transcricaoConfiavel===true?p.pergunta.trim().slice(0,4000):'';
+  if(transcricao){const m=await tx.query(`UPDATE atendimento_operacao.mensagem SET metadados=jsonb_set(metadados,'{transcricao}',to_jsonb($3::text)) WHERE id=$1 AND conversa_id=$2 AND autor='cliente' AND tipo='audio'`,[t.mensagemOrigemId,t.conversaId,transcricao]);if(m.rowCount)await tx.query("SELECT pg_notify('donatella_chat_alterado','1')");}
   const nova={...t,...p,...await classificarMensagemTx(tx,p.pergunta,t.conversaId,t.mensagemOrigemId,t.id)};
   const r=await tx.query(`UPDATE atendimento_operacao.agente_tarefa SET tarefa=$3::jsonb,hash=$4,midia_estado=$5,atualizada_em=now() WHERE id=$1 AND empresa_id=$2 AND decisao IS NULL AND lease IS NULL AND configuracao_versao=$6 RETURNING tarefa`,[t.id,this.empresaId,JSON.stringify(nova),hashTarefa(nova),p.midia.preservada?'concluida':'indisponivel',cfg.versao]);return r.rowCount===1?nova:t;
  });}
  async contextoRecente(t:TarefaIA) {return this.tx(async tx=>{
   // A notificação automática de pedido é a Grazing falando: entra como mensagem da equipe.
-  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT CASE WHEN autor='automacao' THEN 'humano' ELSE autor END autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
+  // Áudio transcrito entra pelo que o cliente disse, marcado como áudio.
+  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT CASE WHEN autor='automacao' THEN 'humano' ELSE autor END autor,left(CASE WHEN autor='cliente' AND tipo='audio' AND coalesce(metadados->>'transcricao','')<>'' THEN '(áudio) '||(metadados->>'transcricao') ELSE conteudo END,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
+ });}
+ /** Há áudio do cliente sem transcrição entre a última fala da equipe ou da IA e a
+  * mensagem desta tarefa? Sem saber o que ele disse, ela não responde só a parte. */
+ async audioSemTranscricao(t:TarefaIA) {return this.tx(async tx=>{
+  const r=await tx.query<{autor:string;tipo:string;transcrita:boolean}>(`SELECT autor,tipo,coalesce(metadados->>'transcricao','')<>'' transcrita FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 19`,[t.conversaId,t.mensagemOrigemId]);
+  for(const m of r.rows){if(m.autor!=='cliente')return false;if(m.tipo==='audio'&&!m.transcrita)return true;}
+  return false;
  });}
  async observar() {return this.tx(async tx=>{
   const r=await tx.query(`SELECT count(*)::int total,count(*) FILTER(WHERE decisao IS NULL)::int pendentes,count(*) FILTER(WHERE decisao->>'estado' IN ('apoio_pendente','aguardando_apoio'))::int apoio,count(*) FILTER(WHERE decisao->>'estado'='rascunho')::int rascunhos,count(*) FILTER(WHERE decisao->>'motivo' IN ('PROVEDOR_OU_LIMITE_INDISPONIVEL','FERRAMENTA_OU_LIMITE_INDISPONIVEL') OR decisao->>'falha'='APOIO_INDISPONIVEL')::int falhas,max(atualizada_em) ultima_atividade_em FROM atendimento_operacao.agente_tarefa WHERE empresa_id=$1`,[this.empresaId]);

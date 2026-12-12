@@ -7,7 +7,9 @@ export const COLEGA_FICTICIO = { id: 'demo-colega', nome: 'Colega de teste' };
 
 export type EstadoConversaFicticia = 'ia' | 'humano' | 'pausado' | 'encerrada';
 export type CanalFicticio = 'whatsapp' | 'instagram';
-export type MensagemFicticia = { id: string; conversaId: string; autor: 'cliente' | 'humano' | 'ia'; autorId: string | null; autorNome: string | null; conteudo: string | null; tipo: string; estado: string; criadaEm: string; anexoId: null; citadaId: string | null; evento?: 'encerramento' | 'reabertura' };
+export type MensagemFicticia = { id: string; conversaId: string; autor: 'cliente' | 'humano' | 'ia'; autorId: string | null; autorNome: string | null; conteudo: string | null; tipo: string; estado: string; criadaEm: string; anexoId: string | null; citadaId: string | null; evento?: 'encerramento' | 'reabertura'; transcricao?: string };
+/** Áudio de exemplo da conversa do Rafael, servido como silêncio pela API fictícia. */
+export const ANEXO_AUDIO_FICTICIO = 'demo-anexo-audio-rafael';
 export type ConversaFicticia = { id: string; contatoId: string; nome: string; telefone: string | null; canal: CanalFicticio; classificacao: 'cliente' | 'lead'; estado: EstadoConversaFicticia; responsavelId: string | null; equipeId: string | null; tags: string[]; versao: number; naoLidas: number; pendentesResposta: number; notas: { id: string; autorId: string; texto: string; criadaEm: string }[]; rascunho: { texto: string; versao: number }; lembrete: null | { id: string; agendadoPara: string; descricao: string; versao: number; criadoPorId: string; criadoPorNome: string } };
 
 const minutos = (agora: Date, m: number) => new Date(agora.getTime() - m * 60000).toISOString();
@@ -32,6 +34,8 @@ export function conversasFicticias(agora: Date): { conversas: ConversaFicticia[]
       cliente('rafael', 1, 'Quanto custa a tábua para 10 pessoas?', 180),
       equipe('rafael', 2, 'Para 10 pessoas, o catálogo de exemplo tem a Tábua Exemplo G. O preço atualizado aparece no site.', 179, 'ia'),
       cliente('rafael', 3, 'Vocês fazem versão sem lactose?', 170),
+      // Áudio que a Donatella transcreveu: a equipe lê embaixo do player.
+      { ...cliente('rafael', 4, '', 160), tipo: 'audio', anexoId: ANEXO_AUDIO_FICTICIO, transcricao: 'Oi, é o Rafael de novo. Queria saber se dá para entregar no sábado de manhã, lá pelas dez, aqui no centro.' },
       cliente('carla', 1, 'Olá bom dia Tem encomenda para o dia 31/12', 8),
       cliente('carla', 2, 'Somos 12 pessoas', 7),
       cliente('carla', 3, 'Vocês entregam em Moema?', 6),

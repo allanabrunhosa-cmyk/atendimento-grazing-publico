@@ -3,7 +3,7 @@ import { orquestrarIA } from "../../../src/lib/atendimento/ia-orquestrador";
 import { RepositorioHomologacaoIAArquivo } from "../../../src/lib/atendimento/homologacao-ia-arquivo";
 import { AVISO_PASSAGEM } from "../../../src/lib/atendimento/passagem-avisada";
 
-type Falha = "pendente" | "rejeitada" | "substituida" | "vencida" | "futura" | "empresa" | "cliente" | "conflito" | "semFonte" | "toolFalha" | "toolTimeout" | "provedorFalha" | "truncada" | "inventada" | "duplicada" | "humano" | "versao" | "encerrada" | "revogada" | "retirada" | "duracao" | "textoLivre" | "mutacaoProvedor" | "limiteCusto" | "limiteChamadas" | "automatico" | "simulacao" | "audio" | "imagem" | "fonteExpirou";
+type Falha = "pendente" | "rejeitada" | "substituida" | "vencida" | "futura" | "empresa" | "cliente" | "conflito" | "semFonte" | "toolFalha" | "toolTimeout" | "provedorFalha" | "truncada" | "inventada" | "duplicada" | "humano" | "versao" | "encerrada" | "revogada" | "retirada" | "duracao" | "textoLivre" | "mutacaoProvedor" | "limiteCusto" | "limiteChamadas" | "automatico" | "simulacao" | "audio" | "imagem" | "fonteExpirou" | "audioAnterior" | "audioAnteriorErro" | "audioTranscrito";
 export type CenarioIA = { id: string; descricao: string; tema: TemaIA; pergunta: string; falha?: Falha; esperado: DecisaoIA["estado"]; motivo?: string };
 const c = (id: string, descricao: string, tema: TemaIA, pergunta: string, esperado: CenarioIA["esperado"] = "rascunho", falha?: Falha, motivo?: string): CenarioIA => ({ id, descricao, tema, pergunta, esperado, falha, motivo });
 export const CENARIOS_IA: CenarioIA[] = [
@@ -49,6 +49,9 @@ export const CENARIOS_IA: CenarioIA[] = [
   c("40", "Estorno não é executado pelo agente: ela avisa que aciona o suporte", "pedido", "Faça um estorno para mim", "aguardando_apoio", undefined, "REVISAO_HUMANA_OBRIGATORIA"),
   c("41", "Modo automático persiste fechado sem autoridade", "procedimento", "Pode confirmar o cartão?", "aguardando_apoio", "automatico", "AUTORIDADE_AUTOMATICA_NAO_LIBERADA"),
   c("42", "Simulação fica separada de rascunho", "procedimento", "Pode confirmar o cartão?", "simulado", "simulacao"),
+  c("43", "Áudio anterior sem transcrição pede apoio", "procedimento", "E pode incluir cartão?", "aguardando_apoio", "audioAnterior", "MIDIA_SEM_EVIDENCIA_CONFIAVEL"),
+  c("44", "Falha ao conferir áudio anterior pede apoio", "procedimento", "E pode incluir cartão?", "aguardando_apoio", "audioAnteriorErro", "MIDIA_SEM_EVIDENCIA_CONFIAVEL"),
+  c("45", "Áudio transcrito responde como texto", "procedimento", "Posso incluir um cartão no presente?", "rascunho", "audioTranscrito"),
 ];
 const ferramentaPorTema: Partial<Record<TemaIA, string>> = { produto: "search_products", preco: "search_products", estoque: "search_products", frete: "delivery_conditions", agenda: "available_slots", pedido: "get_order" };
 const fatos: Record<TemaIA, string> = { produto: "Catálogo consultado: Tábua Celebração e Caixa Presente.", preco: "Preço desta consulta: R$ 189,90.", estoque: "Estoque consultado: 3 Tábuas Celebração.", frete: "Entrega consultada: orçamento depende do endereço confirmado.", agenda: "Agenda consultada: há opção fictícia às 15h.", pedido: "Pedido fictício deste cliente: em preparação.", procedimento: "O cartão pode conter uma mensagem enviada pelo cliente.", alergia: "Nenhuma afirmação automática de segurança alimentar.", excecao: "Exceções comerciais exigem responsável." };
@@ -68,6 +71,7 @@ export async function executarCenarioIA(caso: CenarioIA, raiz: string, prefixo =
   if (caso.falha === "cliente") fonte.clienteId = "demo-outro-cliente";
   if (caso.falha === "audio") t.midia = { tipo: "audio", preservada: true, transcricaoConfiavel: false };
   if (caso.falha === "imagem") t.midia = { tipo: "imagem", preservada: false };
+  if (caso.falha === "audioTranscrito") t.midia = { tipo: "audio", preservada: true, transcricaoConfiavel: true };
   const fontes = caso.falha === "semFonte" ? [] : caso.falha === "conflito" ? [{ ...fonte, chave: "cartao", valor: "incluido" }, { ...fonte, id: "demo-fonte-2", chave: "cartao", valor: "cobrado" }] : [fonte];
   const limites: LimitesIA = { maxChamadas: caso.falha === "limiteChamadas" ? 1 : 4, custoPorChamadaCentavos: 10, maxCustoCentavos: caso.falha === "limiteCusto" ? 5 : 100, maxDuracaoMs: 1000, timeoutChamadaMs: 15 };
   const portas: PortasIA = {
@@ -81,6 +85,7 @@ export async function executarCenarioIA(caso: CenarioIA, raiz: string, prefixo =
       return fontes;
     },
     revalidarFontes: async () => caso.falha !== "retirada",
+    audioSemTranscricao: async () => { if (caso.falha === "audioAnteriorErro") throw Error("banco fictício fora do ar"); return caso.falha === "audioAnterior"; },
     solicitarApoio: async () => { apoios++; return { id: `demo-apoio-${caso.id}` }; },
     provedor: async pedido => {
       provedor++;
@@ -95,7 +100,7 @@ export async function executarCenarioIA(caso: CenarioIA, raiz: string, prefixo =
   };
   const resultado = await orquestrarIA(t, limites, portas);
   const esperadoFerramenta = ferramentaPorTema[t.tema];
-  const nenhumaChamada = caso.falha === "limiteCusto" || ["alergia", "excecao"].includes(t.tema) || caso.id === "40" || ["audio", "imagem", "automatico"].includes(caso.falha ?? "");
+  const nenhumaChamada = caso.falha === "limiteCusto" || ["alergia", "excecao"].includes(t.tema) || caso.id === "40" || ["audio", "imagem", "automatico", "audioAnterior", "audioAnteriorErro"].includes(caso.falha ?? "");
   const esperaApoio = caso.esperado === "aguardando_apoio";
   const metricas = {
     desfecho: resultado.estado === caso.esperado && (!caso.motivo || "motivo" in resultado && resultado.motivo === caso.motivo),
