@@ -19,6 +19,14 @@ export const mensagemSemConteudoMetaOperacao=(metadados:Record<string,unknown>)=
  * versão da conversa, para não derrubar a resposta que está sendo preparada, e não
  * chama a Donatella nem o consultor. */
 export const mensagemReacaoOperacao=(metadados:Record<string,unknown>)=>objetoOperacao(metadados.projecaoRecebida)&&metadados.projecaoRecebida.formato==='reaction';
+/** Invólucro de álbum: as fotos e os vídeos chegam em mensagens próprias, e cada
+ * foto a Donatella lê. O invólucro fica no histórico e reabre a conversa, mas não
+ * chama a Donatella (virava revisão humana), não muda a versão da conversa (para
+ * não derrubar a resposta da foto que chega junto) e não entra no histórico que
+ * vai ao modelo (lá ele dizia "não consigo ver as fotos do álbum"). */
+export const mensagemAlbumOperacao=(metadados:Record<string,unknown>)=>objetoOperacao(metadados.projecaoRecebida)&&metadados.projecaoRecebida.formato==='album';
+/** Mesmo critério em SQL, para a mensagem com o alias informado. */
+export const sqlMensagemAlbumOperacao=(alias:string)=>`(${alias}.tipo='unsupported' AND coalesce(${alias}.metadados->'projecaoRecebida'->>'formato','')='album')`;
 export const SQL_MENSAGEM_SEM_CONTEUDO_META="(m.tipo='unsupported' AND m.metadados->'projecaoRecebida'->>'formato'='meta_nao_suportada')";
 /** Somente campos conhecidos viram projeção. O recibo durável conserva o original. */
 export function projetarMensagemRecebidaOperacao(item:Record<string,unknown>):ProjecaoMensagemRecebidaOperacao{

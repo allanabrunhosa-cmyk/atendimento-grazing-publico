@@ -62,3 +62,13 @@ Diagnóstico somente de leitura na origem durável, sem imprimir conteúdo de co
 - `operacao-audio-mp4.ts`: o gravador do Chrome gera AAC em MP4 fragmentado. A Meta aceitava o POST e recusava a mídia com o erro 131053; os áudios gravados no Chat não eram entregues. O envio reembala o áudio em MP4 progressivo, sem recodificar. O anexo guardado não muda, então "Tentar novamente" reaproveita a gravação. Estrutura inesperada mantém o arquivo original.
 
 Validação: bateria completa, tipos, lint e compilação. A amostra `testes/atendimento/fixtures/audio-chrome-fragmentado.m4a` é um tom sintético gravado pelo MediaRecorder; o resultado reembalado foi decodificado no navegador com amostras idênticas às do original. Não houve envio de mensagem de teste: a aceitação pela Meta só se confirma no primeiro envio real.
+
+## Álbum não chama a Donatella — 14/12/2026
+
+Com duas ou mais fotos enviadas juntas, a Meta entrega primeiro o invólucro `unsupported` com `unsupported.type=album` e, logo depois, cada foto como mensagem própria. A Donatella lia as fotos, mas o invólucro também virava tarefa: o tipo `unsupported` cai em exceção (`REVISAO_HUMANA_OBRIGATORIA`), abria chamado "Precisa de revisão humana: Álbum recebido" e a equipe assumia a conversa. Nos 30 dias anteriores, os três álbuns recebidos em conversa com a Donatella foram para a equipe. Além disso, o texto do invólucro entrava no histórico do modelo, que respondia "não consigo ver as fotos do álbum" e desmentia a descrição feita a partir da foto.
+
+- `operacao-mensagem-recebida.ts`: `mensagemAlbumOperacao` e `sqlMensagemAlbumOperacao` reconhecem o invólucro.
+- `operacao-repositorio-pg.ts`: na chegada, o álbum segue a reação. Fica no histórico do Chat e reabre a conversa, mas não chama a Donatella e não muda a versão da conversa, para não derrubar a resposta da foto que chega junto, mesmo que o invólucro chegue depois.
+- `repositorio-agente-pg.ts`: `contextoRecente` deixa o invólucro fora do histórico enviado ao modelo.
+
+Validação: `operacao-mensagem-vazia-banco.ts` ganhou 7 verificações (17 no total) e falha sem a correção em "álbum não aciona a IA"; bateria completa, tipos e lint.
