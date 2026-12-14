@@ -9,6 +9,7 @@ import {telefoneCanonicoSql} from './operacao-chamado-humano';
 import {LIMITE_CIDADES_ENTREGA,LIMITE_REGRAS_GRAZING,NOME_CIDADE,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
 import {aberturaGenerica,juntarMensagensSemResposta,mensagemSemLetras,respondeQuantasPessoas} from './mensagem-solta';
 import {falhaSeguidaIA,type ChamadaIARegistrada} from './ia-falhas';
+import {sqlMensagemAlbumOperacao} from './operacao-mensagem-recebida';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { contextoAtualIA, type ContextoIA, type DecisaoIA, type LimitesIA, type PendenciaApoioIA, type RepositorioIA, type TarefaIA, type TemaIA } from './ia-orquestrador';
@@ -360,7 +361,8 @@ export class RepositorioAgentePg implements RepositorioIA {
  });}
  async contextoRecente(t:TarefaIA) {return this.tx(async tx=>{
   // A notificação automática de pedido é a Grazing falando: entra como mensagem da equipe.
-  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT CASE WHEN autor='automacao' THEN 'humano' ELSE autor END autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
+  // O aviso de álbum fica de fora: as fotos vêm em mensagens próprias.
+  const r=await tx.query<{autor:'cliente'|'humano'|'ia';conteudo:string}>(`SELECT CASE WHEN autor='automacao' THEN 'humano' ELSE autor END autor,left(conteudo,2000) conteudo FROM atendimento_operacao.mensagem m WHERE conversa_id=$1 AND NOT ${sqlMensagemAlbumOperacao('m')} AND (criada_em,id)<=(SELECT criada_em,id FROM atendimento_operacao.mensagem WHERE id=$2) ORDER BY criada_em DESC,id DESC LIMIT 20`,[t.conversaId,t.mensagemOrigemId]);return r.rows.reverse().map(m=>({autor:m.autor,texto:m.conteudo}));
  });}
  async observar() {return this.tx(async tx=>{
   const r=await tx.query(`SELECT count(*)::int total,count(*) FILTER(WHERE decisao IS NULL)::int pendentes,count(*) FILTER(WHERE decisao->>'estado' IN ('apoio_pendente','aguardando_apoio'))::int apoio,count(*) FILTER(WHERE decisao->>'estado'='rascunho')::int rascunhos,count(*) FILTER(WHERE decisao->>'motivo' IN ('PROVEDOR_OU_LIMITE_INDISPONIVEL','FERRAMENTA_OU_LIMITE_INDISPONIVEL') OR decisao->>'falha'='APOIO_INDISPONIVEL')::int falhas,max(atualizada_em) ultima_atividade_em FROM atendimento_operacao.agente_tarefa WHERE empresa_id=$1`,[this.empresaId]);

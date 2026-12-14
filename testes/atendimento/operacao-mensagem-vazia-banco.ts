@@ -5,6 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Pool} from 'pg';
 import {RepositorioOperacaoPg,materializarEventoOperacao} from '../../src/lib/atendimento/operacao-repositorio-pg';
+import {RepositorioAgentePg} from '../../src/lib/atendimento/repositorio-agente-pg';
+import {AVISO_ALBUM_RECEBIDO} from '../../src/lib/atendimento/operacao-mensagem-recebida';
+import type {TarefaIA} from '../../src/lib/atendimento/ia-orquestrador';
 import type {EventoRecebido} from '../../src/lib/atendimento/webhook';
 // Mensagem que a Meta entrega sem tipo nem conteúdo (131051): fica no histórico,
 // mas não reabre conversa encerrada nem conta como pendência de resposta.
@@ -50,6 +53,21 @@ try{
  await pool.query("UPDATE atendimento_operacao.conversa SET estado='ia' WHERE id=$1",[id]);const antes=avisosIA;
  await materializarEventoOperacao(repo,evento(telefone,vazia));conferir(avisosIA===antes,'vazia não aciona a IA');
  await materializarEventoOperacao(repo,evento(telefone,texto));conferir(avisosIA===antes+1,'texto aciona a IA');
+ // Álbum numa conversa com a IA: as fotos chegam em mensagens próprias. O invólucro não
+ // aciona a Donatella, não muda a versão (a resposta da foto que chega junto continua
+ // valendo) e não entra no histórico que vai ao modelo.
+ const album={type:'unsupported',unsupported:{type:'album'},errors:[{code:131051}]};
+ const versaoIA=Number((await conversa(id)).versao),antesAlbum=avisosIA;
+ await materializarEventoOperacao(repo,evento(telefone,album));
+ conferir(avisosIA===antesAlbum,'álbum não aciona a IA');
+ conferir(Number((await conversa(id)).versao)===versaoIA,'álbum não muda a versão da conversa');
+ conferir((await conversa(id)).estado==='ia','álbum mantém a conversa com a IA');
+ const depoisAlbum=await materializarEventoOperacao(repo,evento(telefone,{type:'text',text:{body:'Pensei nessas duas fictícias'}})) as {conversaId:string;mensagemId:string};
+ conferir(avisosIA===antesAlbum+1&&Number((await conversa(id)).versao)===versaoIA+1,'texto depois do álbum aciona a IA e avança a versão');
+ const historico=await new RepositorioAgentePg(pool,'grazing').contextoRecente({conversaId:id,mensagemOrigemId:depoisAlbum.mensagemId} as TarefaIA);
+ conferir(historico.length>0&&historico.at(-1)?.texto==='Pensei nessas duas fictícias','histórico do modelo vai até a mensagem de origem');
+ conferir(!historico.some(m=>m.texto===AVISO_ALBUM_RECEBIDO),'aviso de álbum fica fora do histórico do modelo');
+ conferir(await pool.query("SELECT 1 FROM atendimento_operacao.mensagem WHERE conversa_id=$1 AND conteudo=$2",[id,AVISO_ALBUM_RECEBIDO]).then(x=>x.rowCount===2),'álbum continua no histórico do Chat');
  // Primeiro contato só com mensagem vazia: conversa nasce sem pendência.
  const novo=String(5511900100000+Math.floor(Math.random()*899999)+1000000);
  r=await materializarEventoOperacao(repo,evento(novo,vazia)) as {conversaId:string};p=await pendencias(r.conversaId);

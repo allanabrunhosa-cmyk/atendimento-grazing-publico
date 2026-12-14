@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {interpretarMensagemEntradaOperacao} from '../../src/lib/atendimento/operacao-mensagem-entrada';
-import {normalizarProjecaoRecebidaOperacao,textoMensagemRecebidaOperacao,AVISO_ALBUM_RECEBIDO,AVISO_META_FORMATO_NAO_SUPORTADO,AVISO_MENSAGEM_RECEBIDA_INDISPONIVEL} from '../../src/lib/atendimento/operacao-mensagem-recebida';
+import {mensagemAlbumOperacao,mensagemReacaoOperacao,sqlMensagemAlbumOperacao,normalizarProjecaoRecebidaOperacao,textoMensagemRecebidaOperacao,AVISO_ALBUM_RECEBIDO,AVISO_META_FORMATO_NAO_SUPORTADO,AVISO_MENSAGEM_RECEBIDA_INDISPONIVEL} from '../../src/lib/atendimento/operacao-mensagem-recebida';
 
 const erro131051=[{code:131051,title:'Message type unknown',error_data:{details:'PRIVATE-DETAIL'}}];
 describe('álbum, localização e troca de número recebidos',()=>{
@@ -10,6 +10,16 @@ describe('álbum, localização e troca de número recebidos',()=>{
   expect(r.conteudo).not.toMatch(/reenviar/);expect(JSON.stringify(r)).not.toContain('PRIVATE');
   expect(normalizarProjecaoRecebidaOperacao({conteudo:'PRIVATE',metadados:r.metadados})).toEqual({conteudo:AVISO_ALBUM_RECEBIDO,metadados:r.metadados});
   expect(textoMensagemRecebidaOperacao({conteudo:'',metadados:r.metadados})).toBe(AVISO_ALBUM_RECEBIDO);
+ });
+ it('reconhece o álbum para não chamar a Donatella nem entrar no histórico do modelo',()=>{
+  const r=interpretarMensagemEntradaOperacao({type:'unsupported',errors:erro131051,unsupported:{type:'album',raw_type:'album'}});
+  expect(mensagemAlbumOperacao(r.metadados)).toBe(true);
+  expect(mensagemReacaoOperacao(r.metadados)).toBe(false);
+  const vazia=interpretarMensagemEntradaOperacao({type:'unsupported',errors:erro131051,unsupported:{type:'unknown'}});
+  const reacao=interpretarMensagemEntradaOperacao({type:'reaction',reaction:{message_id:'wamid.FICTICIO',emoji:'👍'}});
+  for(const outra of [vazia,reacao,interpretarMensagemEntradaOperacao({type:'text',text:{body:'Álbum'}})])expect(mensagemAlbumOperacao(outra.metadados as Record<string,unknown>)).toBe(false);
+  expect(mensagemAlbumOperacao({})).toBe(false);
+  expect(sqlMensagemAlbumOperacao('m')).toBe("(m.tipo='unsupported' AND coalesce(m.metadados->'projecaoRecebida'->>'formato','')='album')");
  });
  it.each([{type:'unknown',raw_type:'unknown'},{type:'outro'},undefined,'album'])('formato sem conteúdo entregue pela Meta mantém o aviso honesto: %j',unsupported=>{
   expect(interpretarMensagemEntradaOperacao({type:'unsupported',errors:erro131051,unsupported}).conteudo).toBe(AVISO_META_FORMATO_NAO_SUPORTADO);
