@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { aberturaGenerica, confirmacaoSemPedido, juntarMensagensSemResposta, mensagemSemLetras, respondeQuantasPessoas, respostaAutomaticaDeEmpresa, saudacaoSimples } from '../../src/lib/atendimento/mensagem-solta';
+import { aberturaGenerica, confirmacaoSemPedido, juntarMensagensSemResposta, mensagemSemLetras, pedeAtendente, prontaDoAnuncio, respondeQuantasPessoas, respostaAutomaticaDeEmpresa, saudacaoSimples } from '../../src/lib/atendimento/mensagem-solta';
 import { mensagemReacaoOperacao, mensagemSemConteudoMetaOperacao } from '../../src/lib/atendimento/operacao-mensagem-recebida';
 import { interpretarMensagemEntradaOperacao } from '../../src/lib/atendimento/operacao-mensagem-entrada';
 import { estadoVenda, VENDA_LIVRE } from '../../src/lib/atendimento/encaminhamento-venda';
@@ -136,11 +136,23 @@ describe('abertura sem pedido, como a mensagem pronta do anúncio', () => {
   it.each(['Quero falar com um atendente', 'Olá Grazing, podem me ajudar? Quero saber a diferença entre as tábuas', 'Oi', 'Gostaria de mais informações sobre a Grazing Natalina', 'Olá, vocês entregam em Osasco?', 'Bom dia! Gostaria de fazer um pedido pro Natal', ''])('não é abertura sem pedido: %s', texto => {
     expect(aberturaGenerica(texto)).toBeNull();
   });
-  it('ela recebe a apresentação como fonte; na pronta de atendente, a apresentação oferece a equipe', () => {
+  it('a pronta do anúncio não é pedido de pessoa, nem com uma pergunta junto', () => {
+    const pronta = 'Olá, Grazing Table & Co, gostaria de falar com um atendente';
+    for (const t of [pronta, `☻ ${pronta}`, `${pronta}.\n${pronta}`, `${pronta}\n?`, `${pronta}. Bom dia!`]) { expect(prontaDoAnuncio(t)).toBe('pura'); expect(pedeAtendente(t)).toBe(false); }
+    const junto = `${pronta}.\n\nVocês aceitam pedido para o ano novo, dia 31/12?`;
+    expect(prontaDoAnuncio(junto)).toBe('junto');
+    expect(pedeAtendente(junto)).toBe(false);
+  });
+  it('pedido de pessoa com as próprias palavras continua valendo, mesmo depois da pronta', () => {
+    for (const t of ['Quero falar com um atendente', 'Atendente', 'Oi, quero falar com um atendente', 'Olá, Grazing Table & Co, gostaria de falar com um atendente. Quero um humano, por favor']) expect(pedeAtendente(t)).toBe(true);
+    expect(prontaDoAnuncio('Quero falar com um atendente')).toBeNull();
+    expect(prontaDoAnuncio('Vocês entregam em Osasco?')).toBeNull();
+  });
+  it('ela recebe a apresentação como fonte; na pronta de atendente, assume sem oferecer a equipe', () => {
     const ajuda = fonteAbertura({ ...tarefa, pergunta: 'Olá *Grazing Table & Co*, podem me ajudar?' });
     expect(ajuda).toMatchObject({ id: 'donatella_abertura_v1', origem: 'conhecimento', estado: 'aprovado' });
     expect(ajuda?.conteudo).toMatch(/^Olá! Sou a Donatella, assistente virtual da Grazing Table & Co\..*o que você está procurando\?$/);
-    expect(fonteAbertura({ ...tarefa, pergunta: 'Olá, Grazing Table & Co, gostaria de falar com um atendente' })?.conteudo).toMatch(/falar com um atendente da equipe, é só me dizer\.$/);
+    expect(fonteAbertura({ ...tarefa, pergunta: 'Olá, Grazing Table & Co, gostaria de falar com um atendente' })?.conteudo).toMatch(/^Olá! Sou a Donatella(?!.*(?:atendente|equipe)).*o que você está procurando\?$/);
     expect(fonteAbertura({ ...tarefa, pergunta: 'Olá *Grazing Table & Co*, podem me ajudar?', tema: 'produto' })).toBeNull();
     expect(fonteAbertura({ ...tarefa, pergunta: 'Vocês entregam em Osasco?' })).toBeNull();
   });
@@ -175,7 +187,7 @@ describe('a Donatella não abre caso para resposta automática nem para a pronta
     expect(a.solicitarApoio).not.toHaveBeenCalled();
   });
   it('a pronta de atendente do anúncio é respondida por ela; pedido escrito pelo cliente vai para a equipe', async () => {
-    const texto = 'Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Me conta o que você precisa. Se preferir falar com um atendente da equipe, é só me dizer.';
+    const texto = 'Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Me conta o que você precisa.';
     const a = ambiente({ selecoes: [{ id: fonte.id, versao: 1 }], texto });
     expect(await orquestrarIA({ ...tarefa, pergunta: 'Olá, Grazing Table & Co, gostaria de falar com um atendente' }, limites, a.portas)).toMatchObject({ estado: 'rascunho', texto });
     expect(a.solicitarApoio).not.toHaveBeenCalled();

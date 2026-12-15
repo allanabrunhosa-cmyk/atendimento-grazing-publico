@@ -63,7 +63,7 @@ const FALAR_COM_ATENDENTE = /^(?:(?:eu )?(?:gostaria|queria|quero) (?:de )?)?fal
  * anúncio: "Olá *Grazing Table & Co*, podem me ajudar?" e "Olá! Tenho interesse e
  * queria mais informações". A Donatella se apresenta e pergunta o que ele procura.
  * "atendente" é só a pronta do anúncio, com o nome da Grazing ("Olá, Grazing Table & Co,
- * gostaria de falar com um atendente"): ela se apresenta e oferece a equipe. Escrito
+ * gostaria de falar com um atendente"): ela se apresenta e assume a conversa. Escrito
  * pelo próprio cliente, sem o nome, o pedido de atendente continua indo para a equipe. */
 export function aberturaGenerica(texto: string): 'ajuda' | 'atendente' | null {
   if (!texto.trim() || texto.length > 160) return null;
@@ -73,6 +73,25 @@ export function aberturaGenerica(texto: string): 'ajuda' | 'atendente' | null {
   if (PEDIDO_DE_AJUDA.some(r => r.test(resto))) return 'ajuda';
   return comNome && FALAR_COM_ATENDENTE.test(resto) ? 'atendente' : null;
 }
+
+/** A frase que já vem escrita quando o cliente clica no anúncio. */
+const PRONTA_DO_ANUNCIO = /ol[aá][\s,!*]*grazing\s+table\s*(?:&|e|and)\s*co\b[\s.,!*]*gostaria\s+de\s+falar\s+com\s+um\s+atendente\b[\s.,!*]*/giu;
+const semPronta = (texto: string) => texto.normalize('NFC').replace(PRONTA_DO_ANUNCIO, ' ').trim();
+/** A pronta de atendente do anúncio não é pedido de pessoa: é como a conversa abre, e a
+ * Donatella assume. "pura" quando vem sozinha; "junto" quando o cliente escreveu mais
+ * alguma coisa ("... com um atendente. Vocês aceitam pedido para o dia 31/12?"). */
+export function prontaDoAnuncio(texto: string): 'pura' | 'junto' | null {
+  if (aberturaGenerica(texto) === 'atendente') return 'pura';
+  const resto = semPronta(texto);
+  if (resto === texto.normalize('NFC').trim()) return null;
+  return !/\p{L}/u.test(resto) || saudacaoSimples(resto) ? 'pura' : 'junto';
+}
+/** O cliente pediu uma pessoa com as próprias palavras, fora a pronta do anúncio. */
+export function pedeAtendente(texto: string): boolean {
+  return prontaDoAnuncio(texto) !== 'pura' && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(semPronta(texto));
+}
+/** Resposta de reserva para a pronta do anúncio, quando o modelo insiste em chamar a equipe. */
+export const TEXTO_ABERTURA_ANUNCIO = 'Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Posso te ajudar a escolher tábuas e caixas, ver datas e entrega e tirar dúvidas sobre pedidos. Me conta: o que você está procurando?';
 
 /** Sinais de resposta automática de outra empresa: a campanha caiu num WhatsApp
  * Business que responde sozinho ("Agradecemos seu contato", "Em breve retornaremos"). */

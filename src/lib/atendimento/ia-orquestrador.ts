@@ -8,7 +8,7 @@ import { AVISO_HUMANO, AVISO_PASSAGEM, AVISO_VERIFICANDO, JA_AVISA_PASSAGEM, ORI
 import { CIDADES_ENTREGA_PADRAO, ordenarPorNivel, resolverConflitosPorNivel } from './regras-grazing';
 import { vetoQuebrado } from './vetos-grazing';
 import { CODIGO_VETO } from './vetos-rotulos';
-import { aberturaGenerica, confirmacaoSemPedido, respostaAutomaticaDeEmpresa } from './mensagem-solta';
+import { confirmacaoSemPedido, pedeAtendente, prontaDoAnuncio, respostaAutomaticaDeEmpresa } from './mensagem-solta';
 
 export type TemaIA = "produto" | "preco" | "estoque" | "frete" | "agenda" | "pedido" | "procedimento" | "alergia" | "excecao";
 export type ModoIA = "simulacao" | "rascunho" | "automatico";
@@ -189,7 +189,9 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
       const base = [...(Array.isArray(doSite) ? doSite : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'ferramenta'), ...(Array.isArray(lidas) ? lidas : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'conhecimento'), ...(Array.isArray(deApoio) ? deApoio : []).filter(f => fonteVigente(f, t, agora()) && f.origem === 'apoio')].slice(0, 50);
       const imagem = await p.imagem?.(t);
       const clientes = [...recente.filter(m => m.autor === 'cliente').map(m => m.texto), t.pergunta], cidades = p.cidadesEntrega ?? CIDADES_ENTREGA_PADRAO;
-      const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: Math.max(2, Math.min(8, limites.maxChamadas)) }, {
+      // A pronta do anúncio só deixa de ser abertura se o cliente já tinha pedido uma pessoa antes.
+      const pronta = clientes.some(pedeAtendente) ? null : prontaDoAnuncio(t.pergunta);
+      const r = await conversarIA({ sistema: c.sistema(base), historico: recente, pergunta: t.pergunta, ...(pronta ? { pronta } : {}), ...(imagem ? { imagem } : {}), base, permitidas: c.permitidas, maxPassos: Math.max(2, Math.min(8, limites.maxChamadas)) }, {
         modelo: pedido => chamar(signal => c.modelo(pedido, signal)),
         registrar: evento => { try { c.registrar?.(t, evento); } catch { /* o diário nunca derruba a conversa */ } },
         consultar: async consulta => (await ler(signal => c.consultar(consulta, t, signal))).filter(f => fonteVigente(f, t, agora()) && f.origem !== 'apoio'),
@@ -222,8 +224,8 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
   // responde sozinho): nada a responder nem a perguntar à equipe.
   if (!retomada && respostaAutomaticaDeEmpresa(t.pergunta)) return salvar(decisao("invalidado", MOTIVO_SEM_RESPOSTA_NECESSARIA));
   // A mensagem pronta do anúncio ("Olá, Grazing Table & Co, gostaria de falar com um
-  // atendente") não chama a equipe: ela se apresenta e oferece a equipe na resposta.
-  if (!retomada && aberturaGenerica(t.pergunta) !== "atendente" && /\b(humano|atendente|pessoa de verdade|falar com (?:uma )?pessoa)\b/i.test(t.pergunta)) return apoio("HUMANO_SOLICITADO", [], p.conversa ? AVISO_HUMANO : undefined);
+  // atendente") não chama a equipe: ela se apresenta e assume a conversa.
+  if (!retomada && pedeAtendente(t.pergunta)) return apoio("HUMANO_SOLICITADO", [], p.conversa ? AVISO_HUMANO : undefined);
   if(p.politicaHorario?.foraHorario){
     const texto=p.politicaHorario.resposta;
     if(typeof texto!=='string'||!texto.trim()||texto.length>4000||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(texto))return apoio('FORA_HORARIO');
