@@ -39,6 +39,20 @@ it('arrastar documento anexa uma vez, mantém a legenda e só envia após confir
  await waitFor(()=>expect(buscar.mock.calls.some(([u])=>String(u).endsWith('/mensagens/envio'))).toBe(true));
  const [,opcoes]=buscar.mock.calls.find(([u])=>String(u).endsWith('/mensagens/envio'))!;expect(JSON.parse(String(opcoes?.body))).toMatchObject({conversaId,tipo:'document',anexoId,texto:'Legenda com emoji 💜'});tela.unmount();
 });
+it('aceita o arquivo solto sobre as mensagens e mantém o aviso ao passar entre os balões',async()=>{
+ const {cliente}=fixture(),upload=vi.spyOn(cliente,'anexar').mockResolvedValue({id:anexoId,nome:'arquivo-ficticio.pdf',mime:'application/pdf',tamanho:30});render(<ChatOperacao cliente={cliente}/>);await abrir();
+ const area=screen.getByRole('region',{name:'Histórico da conversa'}),balao=screen.getByText('Mensagem fictícia 🙂👍🏽'),dataTransfer=transferencia([arquivoPDF()]);
+ const sair=(alvo:Element,destino:Element)=>{const evento=new Event('dragleave',{bubbles:true});Object.defineProperties(evento,{dataTransfer:{value:dataTransfer},relatedTarget:{value:destino}});fireEvent(alvo,evento);};
+ expect(fireEvent.dragOver(balao,{dataTransfer})).toBe(false);expect(dataTransfer.dropEffect).toBe('copy');expect(screen.getByText('Solte o arquivo para anexar ao rascunho')).toBeTruthy();
+ sair(balao,area);expect(screen.getByText('Solte o arquivo para anexar ao rascunho')).toBeTruthy();
+ sair(area,document.body);expect(screen.queryByText('Solte o arquivo para anexar ao rascunho')).toBeNull();
+ expect(fireEvent.drop(balao,{dataTransfer})).toBe(false);await screen.findByRole('group',{name:'Arquivo anexado ao rascunho'});expect(upload).toHaveBeenCalledOnce();
+});
+it('arquivo solto fora da conversa não abre no navegador nem é anexado',async()=>{
+ const {cliente}=fixture(),upload=vi.spyOn(cliente,'anexar');render(<ChatOperacao cliente={cliente}/>);await abrir();const dataTransfer=transferencia([arquivoPDF()]);
+ expect(fireEvent.dragOver(document.body,{dataTransfer})).toBe(false);expect(dataTransfer.dropEffect).toBe('none');expect(fireEvent.drop(document.body,{dataTransfer})).toBe(false);expect(upload).not.toHaveBeenCalled();
+ expect(fireEvent.dragOver(document.body,{dataTransfer:{types:['text/plain'],files:[]}})).toBe(true);
+});
 it('colar imagem prepara uma prévia, preserva texto e libera o blob ao remover',async()=>{
  const OriginalURL=URL,revogar=vi.fn();vi.stubGlobal('URL',class extends OriginalURL{static createObjectURL(){return 'blob:imagem-ficticia';}static revokeObjectURL(v:string){revogar(v);}});
  const {cliente,buscar}=fixture(),imagem=new File(['imagem-ficticia'],'colada.png',{type:'image/png'});const upload=vi.spyOn(cliente,'anexar').mockResolvedValue({id:anexoId,nome:imagem.name,mime:imagem.type,tamanho:imagem.size});

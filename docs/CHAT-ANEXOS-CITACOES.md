@@ -140,3 +140,11 @@ pela auditoria parcial sem achados; capturas de gravação e prévia em desktop/
 inspecionadas. Isso não comprova entrega externa no WhatsApp, Safari real ou WCAG.
 Artefatos privados em `.tmp/audio-20261019`; capturas na .tmp da cópia principal
 HUB. Revisão candidata e recibo final de publicação serão registrados após o deploy.
+
+## Arrastar sobre a conversa inteira — 15/12/2026
+
+Só o compositor aceitava o arquivo. Solto sobre as mensagens, o navegador abria o
+arquivo e tirava a pessoa do chat. Agora toda a área da conversa recebe o arquivo e
+mostra o aviso. Fora dela, a janela barra o arquivo solto sem anexar. Campos de
+arquivo e a planilha de Disparos continuam recebendo o arquivo normalmente.
+Permissão, um arquivo por mensagem, formatos, limites e envio só após Enviar não mudaram.
