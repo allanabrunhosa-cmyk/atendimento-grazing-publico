@@ -26,7 +26,7 @@ import {CHAVE_CONFIGURACAO_DUVIDAS,configuracaoDuvidasTx,fontesApoioTx,identidad
 import {MOTIVO_RESPOSTA_REDIGIDA,problemaRespostaConversa,validarTextoRedigidoIA} from './ia-resposta-fundamentada';
 import {pessoasInformadas} from './pessoas-informadas';
 import {cidadesDasRegras,REGRAS_GRAZING_PADRAO,type RegrasGrazingAgente} from './regras-grazing';
-import {aberturaGenerica,saudacaoSimples} from './mensagem-solta';
+import {aberturaGenerica,saudacaoSimples,TEXTO_ABERTURA_ANUNCIO} from './mensagem-solta';
 import {JANELA_RESPOSTA_EQUIPE_MS,respostaDaEquipe,type RespostaEquipe} from './resposta-equipe';
 import type {CasoDuvida} from './duvidas-aprendizagem';
 import type {FalhaSeguidaIA} from './ia-falhas';
@@ -81,12 +81,11 @@ export async function respostasEquipeTx(tx:PoolClient,casos:Pick<CasoDuvida,'id'
  for(const [id,mensagens] of porCaso){const proposta=respostaDaEquipe(mensagens);if(proposta&&!possuiDadosPessoais(proposta.texto))resultado[id]=proposta;}
  return resultado;
 }
-/** Apresentação para a abertura sem pedido. Na mensagem pronta de atendente, ela oferece
- * a equipe: o cliente que responder pedindo um atendente vai para a equipe. */
-const APRESENTACAO='Olá! Sou a Donatella, assistente virtual da Grazing Table & Co. Posso te ajudar a escolher tábuas e caixas, ver datas e entrega e tirar dúvidas sobre pedidos.';
+/** Apresentação para a abertura sem pedido. Na mensagem pronta de atendente, ela assume a
+ * conversa sem oferecer a equipe; quem responder pedindo um atendente vai para a equipe. */
 const ABERTURA_DONATELLA={
- ajuda:{id:'donatella_abertura_v1',versao:1,conteudo:`${APRESENTACAO} Me conta: o que você está procurando?`},
- atendente:{id:'donatella_abertura_atendente_v1',versao:1,conteudo:`${APRESENTACAO} Me conta o que você precisa. Se preferir falar com um atendente da equipe, é só me dizer.`},
+ ajuda:{id:'donatella_abertura_v1',versao:1,conteudo:TEXTO_ABERTURA_ANUNCIO},
+ atendente:{id:'donatella_abertura_atendente_v1',versao:2,conteudo:TEXTO_ABERTURA_ANUNCIO},
 } as const;
 /** Abertura sem pedido, como a mensagem pronta do anúncio ("podem me ajudar?",
  * "gostaria de falar com um atendente"): ela se apresenta e pergunta o que o cliente procura. */

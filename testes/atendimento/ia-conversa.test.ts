@@ -5,6 +5,7 @@ import { problemaRespostaConversa } from '../../src/lib/atendimento/ia-resposta-
 import { orquestrarIA, type ContextoIA, type DecisaoIA, type FonteIA, type PortasIA, type TarefaIA } from '../../src/lib/atendimento/ia-orquestrador';
 import { vetoQuebrado } from '../../src/lib/atendimento/vetos-grazing';
 import { AVISO_HUMANO, AVISO_VERIFICANDO } from '../../src/lib/atendimento/passagem-avisada';
+import { TEXTO_ABERTURA_ANUNCIO } from '../../src/lib/atendimento/mensagem-solta';
 import type { RespostaIADireta } from '../../src/lib/atendimento/ia-provedor-tipos';
 import { conversaId, contatoId } from './comercial-fixtures';
 
@@ -157,6 +158,35 @@ describe('orquestrador com o núcleo de conversa ligado', () => {
   it('pedido de atendente continua indo direto para a equipe, agora com aviso ao cliente', async () => {
     const a = ambienteIA([]), t = { ...tarefa, pergunta: 'Quero falar com um atendente', tema: 'procedimento' as const };
     expect(await orquestrarIA(t, limites, a.p)).toMatchObject({ estado: 'aguardando_apoio', motivo: 'HUMANO_SOLICITADO', texto: AVISO_HUMANO });
+  });
+  describe('a pronta de atendente do anúncio: ela assume a conversa', () => {
+    const pronta = 'Olá, Grazing Table & Co, gostaria de falar com um atendente';
+    const passar = () => chama('chamar_equipe', { motivo: 'cliente_pediu', o_que_falta: 'pediu atendente', mensagem_ao_cliente: 'Claro! Já deixei seu pedido de atendimento registrado. Nosso atendimento humano funciona de segunda a sexta.' });
+    const rodar = async (pergunta: string, respostas: RespostaIADireta[], historico?: { autor: 'cliente' | 'humano' | 'ia'; texto: string }[]) => {
+      const t = { ...tarefa, pergunta, tema: 'procedimento' as const }, a = ambienteIA(respostas, t);
+      if (historico) a.p.contextoRecente = async () => historico;
+      return { r: await orquestrarIA(t, limites, a.p), apoios: a.apoios, sobra: respostas.length };
+    };
+    it('o modelo tenta chamar a equipe, volta e se apresenta, sem abrir caso', async () => {
+      const oi = 'Olá! Sou a Donatella, da Grazing. Me conta: o que você está procurando?';
+      expect(await rodar(pronta, [passar(), fala(oi)])).toMatchObject({ r: { estado: 'rascunho', texto: oi }, apoios: [], sobra: 0 });
+    });
+    it('o modelo insiste: sai a apresentação padrão, sem abrir caso', async () => {
+      expect(await rodar(pronta, [passar(), passar()])).toMatchObject({ r: { estado: 'rascunho', texto: TEXTO_ABERTURA_ANUNCIO }, apoios: [] });
+      expect(conferir(TEXTO_ABERTURA_ANUNCIO, [], false)).toBeNull();
+    });
+    it('resposta que promete atendente sem chamar ninguém é recusada', async () => {
+      const promete = () => fala('Claro! Já deixei seu pedido de atendimento registrado.');
+      expect(await rodar(pronta, [promete(), fala('Oi! Sou a Donatella. O que você procura?')])).toMatchObject({ r: { texto: 'Oi! Sou a Donatella. O que você procura?' }, apoios: [] });
+      expect(await rodar(pronta, [promete(), promete(), promete()])).toMatchObject({ r: { estado: 'rascunho', texto: TEXTO_ABERTURA_ANUNCIO }, apoios: [] });
+    });
+    it('com uma pergunta junto, ela responde à pergunta', async () => {
+      const sim = 'Oi! Sou a Donatella. Me conta para quantas pessoas é o seu ano novo?';
+      expect(await rodar(`${pronta}.\nVocês aceitam pedido para o ano novo?`, [passar(), fala(sim)])).toMatchObject({ r: { estado: 'rascunho', texto: sim }, apoios: [] });
+    });
+    it('quem já tinha pedido uma pessoa com as próprias palavras continua indo para a equipe', async () => {
+      expect(await rodar(pronta, [passar()], [{ autor: 'cliente', texto: 'Quero falar com um atendente' }, { autor: 'ia', texto: 'Claro!' }, { autor: 'cliente', texto: pronta }])).toMatchObject({ r: { estado: 'aguardando_apoio', motivo: 'HUMANO_SOLICITADO' }, apoios: [{ motivo: 'HUMANO_SOLICITADO' }] });
+    });
   });
   it('alergia continua indo para a equipe sem resposta do modelo', async () => {
     const a = ambienteIA([fala('não deveria responder')]), t = { ...tarefa, pergunta: 'Tenho alergia a nozes, posso comer?', tema: 'alergia' as const };
