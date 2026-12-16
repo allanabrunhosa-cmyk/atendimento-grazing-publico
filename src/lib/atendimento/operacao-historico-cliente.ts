@@ -5,15 +5,19 @@ import {objetoOperacao} from './operacao-tipos';
 import {entregaPedidoWoo,horarioEntregaWoo,textoAgendamentoWoo} from './operacao-woocommerce-automacoes';
 import type {HistoricoClienteResposta} from './comercial-tipos';
 import {variantesTelefone} from './operacao-chamado-humano';
-import {criarLeitorPedidosWoo,instanteGmt,pedidoQuadro,textoWoo,type CredenciaisQuadroWoo} from './operacao-pipeline';
+import {criarLeitorPedidosWoo,instanteGmt,pedidoLancadoPelaEquipe,pedidoQuadro,textoWoo,type CredenciaisQuadroWoo} from './operacao-pipeline';
 
-/** Histórico de pedidos do site por telefone (SQL 049). Só o mínimo: sem nome, e-mail,
+/** Histórico de pedidos do site por telefone (SQL 049 e 050). Só o mínimo: sem nome, e-mail,
  * endereço, documento, observação nem as opções do produto, que podem ter texto do cliente. */
 export type ItemHistorico={produtoId:number|null;variacaoId:number|null;nome:string;quantidade:number};
-export type PedidoHistorico={id:string;telefone:string|null;status:string;criadoEm:string;modificadoEm:string;valor:string|null;entregaEm:string|null;entregaHorario:string|null;modalidade:'entrega'|'retirada'|null;itens:ItemHistorico[]};
+export type PedidoHistorico={id:string;telefone:string|null;status:string;criadoEm:string;modificadoEm:string;valor:string|null;entregaEm:string|null;entregaHorario:string|null;modalidade:'entrega'|'retirada'|null;itens:ItemHistorico[];
+ /** Pedido criado pela equipe no painel da loja; nulo quando a loja não informou. */
+ lancadoEquipe:boolean|null;pagoEm:string|null};
 /** Campos pedidos à loja. Os itens e os metadados vêm inteiros porque a loja não recorta
  * campos dentro de listas; o que não é usado é descartado na hora. */
-export const CAMPOS_PEDIDO_HISTORICO='id,status,total,date_created_gmt,date_modified_gmt,billing.phone,billing.cellphone,billing.country,meta_data,line_items';
+export const CAMPOS_PEDIDO_HISTORICO='id,status,total,created_via,date_created_gmt,date_modified_gmt,date_paid_gmt,billing.phone,billing.cellphone,billing.country,meta_data,line_items';
+/** Aumenta quando o histórico passa a guardar campos novos: a carga relê a loja uma vez. */
+export const VERSAO_CAMPOS_HISTORICO=2;
 const LIMITE_ITENS=40;
 
 function itensHistorico(v:unknown):ItemHistorico[]{
@@ -32,7 +36,7 @@ function itensHistorico(v:unknown):ItemHistorico[]{
 export function pedidoHistorico(v:unknown):PedidoHistorico{
  const q=pedidoQuadro(v),o=v as Record<string,unknown>,{metodo}=entregaPedidoWoo(o),modificadoEm=instanteGmt(o.date_modified_gmt)??q.criadoEm;
  if(!q.criadoEm||!modificadoEm)throw Error('HISTORICO_PEDIDO_SEM_DATA');
- return {id:q.id,telefone:q.telefones[0]??null,status:q.status,criadoEm:q.criadoEm,modificadoEm,valor:q.valor,entregaEm:q.entregaEm,entregaHorario:horarioEntregaWoo(o),modalidade:metodo==='delivery'?'entrega':metodo==='takeaway'?'retirada':null,itens:itensHistorico(o.line_items)};
+ return {id:q.id,telefone:q.telefones[0]??null,status:q.status,criadoEm:q.criadoEm,modificadoEm,valor:q.valor,entregaEm:q.entregaEm,entregaHorario:horarioEntregaWoo(o),modalidade:metodo==='delivery'?'entrega':metodo==='takeaway'?'retirada':null,itens:itensHistorico(o.line_items),lancadoEquipe:pedidoLancadoPelaEquipe(o),pagoEm:instanteGmt(o.date_paid_gmt)};
 }
 /** Rascunho aberto no painel da loja e nunca concluído: sem data de criação, não é pedido. */
 const rascunhoLoja=(v:unknown)=>objetoOperacao(v)&&v.status==='draft';
@@ -44,11 +48,11 @@ export async function gravarHistoricoTx(tx:PoolClient,empresaId:string,pedidos:P
  const unicos=new Map<string,PedidoHistorico>();
  for(const p of pedidos){const a=unicos.get(p.id);if(!a||a.modificadoEm<=p.modificadoEm)unicos.set(p.id,p);}
  if(!unicos.size)return 0;
- return (await tx.query(`INSERT INTO atendimento_operacao.woo_historico AS h(empresa_id,external_id,telefone,status,criado_em,modificado_em,valor,entrega_em,entrega_horario,modalidade,itens)
- SELECT $1,p.id,p.telefone,p.status,p."criadoEm",p."modificadoEm",p.valor,p."entregaEm",p."entregaHorario",p.modalidade,p.itens
- FROM jsonb_to_recordset($2::jsonb) AS p(id text,telefone text,status text,"criadoEm" timestamptz,"modificadoEm" timestamptz,valor numeric,"entregaEm" date,"entregaHorario" text,modalidade text,itens jsonb) ORDER BY p.id
- ON CONFLICT(empresa_id,external_id) DO UPDATE SET telefone=excluded.telefone,status=excluded.status,criado_em=excluded.criado_em,modificado_em=excluded.modificado_em,valor=excluded.valor,entrega_em=excluded.entrega_em,entrega_horario=excluded.entrega_horario,modalidade=excluded.modalidade,itens=excluded.itens,atualizado_em=now()
- WHERE excluded.modificado_em>=h.modificado_em AND (h.telefone,h.status,h.criado_em,h.modificado_em,h.valor,h.entrega_em,h.entrega_horario,h.modalidade,h.itens) IS DISTINCT FROM (excluded.telefone,excluded.status,excluded.criado_em,excluded.modificado_em,excluded.valor,excluded.entrega_em,excluded.entrega_horario,excluded.modalidade,excluded.itens)`,[empresaId,JSON.stringify([...unicos.values()])])).rowCount??0;
+ return (await tx.query(`INSERT INTO atendimento_operacao.woo_historico AS h(empresa_id,external_id,telefone,status,criado_em,modificado_em,valor,entrega_em,entrega_horario,modalidade,itens,lancado_equipe,pago_em)
+ SELECT $1,p.id,p.telefone,p.status,p."criadoEm",p."modificadoEm",p.valor,p."entregaEm",p."entregaHorario",p.modalidade,p.itens,p."lancadoEquipe",p."pagoEm"
+ FROM jsonb_to_recordset($2::jsonb) AS p(id text,telefone text,status text,"criadoEm" timestamptz,"modificadoEm" timestamptz,valor numeric,"entregaEm" date,"entregaHorario" text,modalidade text,itens jsonb,"lancadoEquipe" boolean,"pagoEm" timestamptz) ORDER BY p.id
+ ON CONFLICT(empresa_id,external_id) DO UPDATE SET telefone=excluded.telefone,status=excluded.status,criado_em=excluded.criado_em,modificado_em=excluded.modificado_em,valor=excluded.valor,entrega_em=excluded.entrega_em,entrega_horario=excluded.entrega_horario,modalidade=excluded.modalidade,itens=excluded.itens,lancado_equipe=coalesce(excluded.lancado_equipe,h.lancado_equipe),pago_em=excluded.pago_em,atualizado_em=now()
+ WHERE excluded.modificado_em>=h.modificado_em AND (h.telefone,h.status,h.criado_em,h.modificado_em,h.valor,h.entrega_em,h.entrega_horario,h.modalidade,h.itens,h.lancado_equipe,h.pago_em) IS DISTINCT FROM (excluded.telefone,excluded.status,excluded.criado_em,excluded.modificado_em,excluded.valor,excluded.entrega_em,excluded.entrega_horario,excluded.modalidade,excluded.itens,coalesce(excluded.lancado_equipe,h.lancado_equipe),excluded.pago_em)`,[empresaId,JSON.stringify([...unicos.values()])])).rowCount??0;
 }
 
 /** Ritmo da carga: uma página de 50 pedidos a cada 5 segundos, para não pesar na loja.
@@ -70,8 +74,10 @@ export class CargaHistoricoWoo{
  async passo():Promise<PassoCargaHistorico>{
   const {repo,empresaId}=this.op;
   const inicio=await repo.transacao(async tx=>{
-   if((await tx.query<{ok:boolean}>("SELECT to_regclass('atendimento_operacao.woo_historico_carga') IS NOT NULL ok")).rows[0]?.ok!==true)throw Error('HISTORICO_TABELA_AUSENTE');
-   await tx.query('INSERT INTO atendimento_operacao.woo_historico_carga(empresa_id) VALUES($1) ON CONFLICT(empresa_id) DO NOTHING',[empresaId]);
+   if((await tx.query<{ok:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('atendimento_operacao.woo_historico_carga') AND attname='versao_campos' AND NOT attisdropped) ok")).rows[0]?.ok!==true)throw Error('HISTORICO_TABELA_AUSENTE');
+   await tx.query('INSERT INTO atendimento_operacao.woo_historico_carga(empresa_id,versao_campos) VALUES($1,$2) ON CONFLICT(empresa_id) DO NOTHING',[empresaId,VERSAO_CAMPOS_HISTORICO]);
+   // Campos novos: volta ao começo uma vez. Os pedidos guardados continuam valendo durante a releitura.
+   await tx.query('UPDATE atendimento_operacao.woo_historico_carga SET versao_campos=$2,cursor_em=NULL,pagina=1,recusados=0,iniciada_em=now(),concluida_em=NULL WHERE empresa_id=$1 AND versao_campos<$2',[empresaId,VERSAO_CAMPOS_HISTORICO]);
    return (await tx.query<LinhaCarga>('SELECT cursor_em,pagina,concluida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1',[empresaId])).rows[0];
   });
   const cursor=inicio.cursor_em?inicio.cursor_em.getTime():null;
@@ -106,8 +112,10 @@ export class CargaHistoricoWoo{
  }
 }
 
+/** Lixeira e rascunhos: não são pedidos. */
+export const STATUS_FORA_DA_LOJA=['trash','draft','auto-draft','checkout-draft'];
 /** Situações que não são compra: cancelado, estornado, chargeback, proposta negada, sem pagamento e orçamento. */
-const STATUS_SEM_COMPRA=new Set(['cancelled','refunded','failed','negado','pending','on-hold']);
+export const STATUS_SEM_COMPRA:ReadonlySet<string>=new Set(['cancelled','refunded','failed','negado','pending','on-hold']);
 /** "Produto Externo": linha de descartáveis e bandejas que a equipe lança no pedido. */
 const PRODUTO_EXTERNO=1227;
 const MAXIMO_LIDO=1000,MAXIMO_MOSTRADO=50,MAXIMO_PRODUTOS=3;
@@ -130,7 +138,7 @@ export function resumirHistorico(pedidos:PedidoLidoHistorico[]):Pick<HistoricoCl
 }
 /** Pedidos do telefone, com e sem o nono dígito, do mais novo para o mais antigo. */
 async function lerPedidosTx(tx:PoolClient,empresaId:string,telefone:string):Promise<{pedidos:PedidoLidoHistorico[];parcial:boolean}>{
- const linhas=(await tx.query<{id:string;status:string;criado_em:Date;valor:string|null;entrega_em:string|null;entrega_horario:string|null;modalidade:PedidoHistorico['modalidade'];itens:ItemHistorico[]}>(`SELECT external_id id,status,criado_em,valor::text valor,entrega_em::text entrega_em,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) AND status NOT IN ('trash','draft','auto-draft','checkout-draft') ORDER BY criado_em DESC,external_id DESC LIMIT ${MAXIMO_LIDO+1}`,[empresaId,variantesTelefone(telefone)])).rows;
+ const linhas=(await tx.query<{id:string;status:string;criado_em:Date;valor:string|null;entrega_em:string|null;entrega_horario:string|null;modalidade:PedidoHistorico['modalidade'];itens:ItemHistorico[]}>(`SELECT external_id id,status,criado_em,valor::text valor,entrega_em::text entrega_em,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) AND status<>ALL($3::text[]) ORDER BY criado_em DESC,external_id DESC LIMIT ${MAXIMO_LIDO+1}`,[empresaId,variantesTelefone(telefone),STATUS_FORA_DA_LOJA])).rows;
  return {pedidos:linhas.slice(0,MAXIMO_LIDO).map(l=>({id:l.id,status:l.status,criadoEm:l.criado_em.toISOString(),valor:l.valor,entregaEm:l.entrega_em,entregaHorario:l.entrega_horario,modalidade:l.modalidade,itens:l.itens})),parcial:linhas.length>MAXIMO_LIDO};
 }
 /** Histórico para a tela da equipe. O telefone vem do canal, nunca da tela. */

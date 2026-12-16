@@ -65,8 +65,10 @@ export const instanteGmt=(v:unknown)=>{if(typeof v!=='string'||!/^\d{4}-\d\d-\d\
 
 /** Canal de onde o pedido veio, pelo último clique gravado pelo site. Pedido
  * lançado pela equipe no painel do site não tem origem de campanha. */
+/** A equipe criou o pedido no painel da loja. Nulo quando a loja não informou. */
+export const pedidoLancadoPelaEquipe=(o:Objeto):boolean|null=>typeof o.created_via==='string'&&o.created_via?o.created_via==='admin'||o.created_via==='rest-api':null;
 export function origemPedidoWoo(o:Objeto):string{
- if(o.created_via==='admin'||o.created_via==='rest-api')return 'Lançado pela equipe';
+ if(pedidoLancadoPelaEquipe(o))return 'Lançado pela equipe';
  const fonte=limpar(meta(o,'_wc_order_attribution_utm_source'),120).toLowerCase(),tipo=limpar(meta(o,'_wc_order_attribution_source_type'),40).toLowerCase(),meio=limpar(meta(o,'_wc_order_attribution_utm_medium'),120).toLowerCase();
  if(!fonte&&!tipo)return 'Não informada';
  if(fonte==='google_organic'||fonte.includes('google')&&tipo==='organic')return 'Google orgânico';

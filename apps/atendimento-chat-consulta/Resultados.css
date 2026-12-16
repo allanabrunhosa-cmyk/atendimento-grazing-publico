@@ -1,0 +1,79 @@
+/* Aba Resultados. Textos e fundos usam os tokens do tema. As cores das séries têm um tom
+   para cada tema, conferido para daltonismo; a tabela embaixo repete nome e valor. */
+.resultados{--serie-donatella:#257de0;--serie-com-equipe:#00b894;--serie-lancada:#f47230;--serie-fora:#a9a6c4;display:grid;gap:14px;min-width:0}
+.dark .resultados{--serie-donatella:#338ced;--serie-com-equipe:#00a888;--serie-lancada:#e76624;--serie-fora:#6f6784}
+.resultados>*{min-width:0}
+.resultados h2{margin:0 0 14px;font-size:16px}
+.resultados h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--muted-foreground)}
+.resultados-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.resultados-topo .flex-spacer{flex:1}
+.resultados-segmento{display:inline-flex;max-width:100%;overflow-x:auto;scrollbar-width:none;padding:3px;border:1px solid var(--border);border-radius:999px;background:var(--surface)}
+.resultados-segmento button{display:inline-flex;align-items:center;gap:6px;flex:none;padding:6px 12px;border:0;border-radius:999px;background:none;color:var(--muted-foreground);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.resultados-segmento button[aria-pressed=true]{background:var(--foreground);color:var(--card)}
+.resultados-segmento button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+/* A janela abre fora da área da tela, então traz as próprias cores de campo. */
+.resultados-datas form,.resultados-datas label{display:grid;gap:6px}
+.resultados-datas form{gap:12px}
+.resultados-datas label{font-size:13px}
+.resultados-datas .field{background:var(--surface);color:var(--foreground);border-color:var(--border)}
+.resultados-datas p{margin:0;font-size:13px;color:var(--danger,var(--destructive))}
+.resultados-datas .btn{justify-content:center}
+.dark .resultados-datas{color-scheme:dark}
+.resultados-nota{margin:12px 0 0;font-size:13px;line-height:1.5;color:var(--muted-foreground)}
+.resultados-topo .resultados-nota{margin:0}
+.resultados-aviso{display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;padding:9px 12px;border-radius:10px;background:var(--warning-bg);color:var(--warning);font-size:13px;line-height:1.45}
+.resultados-aviso>svg{flex:none;margin-top:1px}
+
+.resultados-numeros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.resultados-numero{display:grid;gap:3px;padding:12px 14px;border-radius:12px;background:var(--surface);font-size:13px;color:var(--muted-foreground)}
+.resultados-numero strong{font-size:23px;line-height:1.25;font-weight:600;color:var(--foreground)}
+
+.resultados-partes{display:flex;gap:2px;height:20px;margin-bottom:10px;border-radius:4px;overflow:hidden}
+.resultados-partes>span{flex-basis:0;min-width:3px}
+.resultados-marca{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:2px}
+.resultados-cor-donatella,.resultados-cor-aberto{background:var(--serie-donatella)}
+.resultados-cor-com_equipe{background:var(--serie-com-equipe)}
+.resultados-cor-lancada{background:var(--serie-lancada)}
+.resultados-cor-fora{background:var(--serie-fora)}
+
+.resultados-rolagem{overflow-x:auto}
+.resultados-tabela{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.resultados-tabela :is(th,td){padding:8px 0 8px 12px;text-align:right;font-weight:400;border-top:1px solid var(--border)}
+.resultados-tabela :is(th,td):first-child{padding-left:0;text-align:left}
+.resultados-tabela thead th{padding-block:0 6px;border-top:0;color:var(--muted-foreground);vertical-align:bottom}
+.resultados-tabela tfoot :is(th,td){font-weight:600}
+
+.resultados-duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:18px}
+.resultados-numeros+div:not(.resultados-duas){margin-top:18px}
+.resultados-barras{display:grid;gap:9px;margin:0;padding:0;list-style:none;font-size:13px}
+.resultados-barras li{display:grid;grid-template-columns:minmax(0,160px) minmax(0,1fr) 34px;gap:10px;align-items:center}
+.resultados-barras strong{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.resultados-trilho{height:14px}
+.resultados-trilho>i{display:block;height:100%;min-width:0;border-radius:0 4px 4px 0;background:var(--serie-donatella)}
+
+.resultados-legenda{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 12px;font-size:13px;color:var(--muted-foreground)}
+.resultados-horas{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;height:130px;border-bottom:1px solid var(--border)}
+.resultados-hora{position:relative;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;height:100%}
+.resultados-hora>i{width:100%;max-width:24px;flex:none}
+.resultados-hora>.resultados-dica+i{border-radius:4px 4px 0 0}
+.resultados-hora:hover>i{opacity:.8}
+.resultados-dica{position:absolute;z-index:2;bottom:calc(100% - 26px);left:50%;display:none;padding:6px 10px;border-radius:8px;background:var(--foreground);color:var(--card);font-size:12px;line-height:1.4;white-space:nowrap;transform:translateX(-50%);pointer-events:none}
+.resultados-dica strong,.resultados-dica small{display:block;font-size:12px}
+.resultados-hora:hover>.resultados-dica{display:block}
+.resultados-hora:nth-child(-n+3)>.resultados-dica{left:0;transform:none}
+.resultados-hora:nth-child(n+22)>.resultados-dica{right:0;left:auto;transform:none}
+.resultados-eixo{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;margin-top:5px;font-size:12px;color:var(--muted-foreground);text-align:center}
+.resultados-eixo span{display:flex;justify-content:center;white-space:nowrap}
+.resultados-detalhes{margin-top:10px;font-size:13px}
+.resultados-detalhes summary{width:max-content;color:var(--primary);cursor:pointer}
+.resultados-detalhes table{margin-top:8px;max-width:460px}
+
+@media (max-width:900px){.resultados-duas{grid-template-columns:minmax(0,1fr);gap:20px}}
+@media (max-width:640px){
+ .resultados-numeros{grid-template-columns:minmax(0,1fr)}
+ .resultados-numero{grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center}
+ .resultados-numero strong{grid-row:1/3;grid-column:2;font-size:20px}
+ .resultados-barras li{grid-template-columns:minmax(0,128px) minmax(0,1fr) 28px}
+ .resultados-segmento button{padding:6px 8px}
+ .resultados-segmento svg{display:none}
+}
