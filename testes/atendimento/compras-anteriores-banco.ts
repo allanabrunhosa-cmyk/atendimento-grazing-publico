@@ -45,7 +45,7 @@ async function atender(from:string){
  return {conversaId,tarefaId:String(tarefa.id),clienteId:String(tarefa.cliente_id),fixa:fixa.text,variavel:variavel.text,compras:variavel.text.match(/<compras_anteriores>\n([\s\S]*?)\n<\/compras_anteriores>/)?.[1]??null};
 }
 const eventos=async(tarefaId:string)=>(await pool.query<{codigo:string}>('SELECT codigo FROM atendimento_operacao.agente_evento WHERE tarefa_id=$1',[tarefaId])).rows.map(e=>e.codigo).filter(c=>c==='COMPRAS_ANTERIORES_INDISPONIVEIS');
-let n=0;const gravar=(telefone:string,pedidos:PedidoLidoHistorico[])=>repo.transacao(tx=>gravarHistoricoTx(tx,empresaId,pedidos.map(p=>({...p,id:String(8_800_000+ ++n),telefone,modificadoEm:p.criadoEm}))));
+let n=0;const gravar=(telefone:string,pedidos:PedidoLidoHistorico[])=>repo.transacao(tx=>gravarHistoricoTx(tx,empresaId,pedidos.map(p=>({...p,lancadoEquipe:false,pagoEm:p.criadoEm,id:String(8_800_000+ ++n),telefone,modificadoEm:p.criadoEm}))));
 try{
  await pool.query("INSERT INTO atendimento_operacao.configuracao(chave,conteudo) VALUES('agente_legado',$1::jsonb) ON CONFLICT(chave) DO NOTHING",[JSON.stringify({horarios:{timezone:'America/Sao_Paulo',inicio:'00:00',fim:'23:59',dias:[0,1,2,3,4,5,6],equipes:[],feriados:[],respostaForaHorario:'A equipe retorna no horário de atendimento.',cooldownMinutos:60}})]);
  await prepararDonatellaPainel(repo,ana,{idempotencia:randomUUID(),documentoSha256:'f'.repeat(64),modelo,orcamentoMaximoCentavosDia:500});

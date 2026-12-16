@@ -54,6 +54,8 @@ ainda não comprou não recebe o bloco.
 
 Telefone do comprador, número do pedido, situação, total, datas, dia e horário da
 entrega, entrega ou retirada, e os produtos (id, variação, nome e quantidade).
+Desde a SQL 050, também se a equipe lançou o pedido no painel da loja e quando ele foi
+pago, para a aba Resultados (`docs/RESULTADOS.md`).
 
 Não são guardados nome, e-mail, CPF, CNPJ, endereço, observação nem as opções do
 produto, que podem ter texto escrito pelo cliente. O telefone é o da compra; se ele não

@@ -95,6 +95,21 @@ try{
  // 9. O ponto da carga fica no banco: um serviço novo continua de onde parou.
  const nova=new CargaHistoricoWoo({repo,empresaId,woo:{site:'https://loja-ficticia.example',chave:'chave-ficticia',segredo:'segredo-ficticio'},transporte});
  igual((({estado,concluiuAgora,gravados})=>({estado,concluiuAgora,gravados}))(await nova.passo()),{estado:'em_dia',concluiuAgora:false,gravados:0},'retoma_depois_de_reiniciar');
+ // 10. Campos novos (SQL 050): banco que já tinha carregado relê a loja uma vez e preenche a origem
+ // e o pagamento, sem mudar o resto. A versão anterior do serviço gravava a linha sem eles.
+ const naLoja=[...loja.keys()].map(String),semCampos=async()=>Number((await pool.query('SELECT count(*) n FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND external_id=ANY($2::text[]) AND lancado_equipe IS NULL',[empresaId,naLoja])).rows[0].n);
+ const resto=async()=>(await pool.query("SELECT md5(string_agg((to_jsonb(h)-'lancado_equipe'-'pago_em'-'atualizado_em')::text,'|' ORDER BY external_id)) h FROM atendimento_operacao.woo_historico h WHERE empresa_id=$1",[empresaId])).rows[0].h;
+ igual(await semCampos()>0,true,'loja_que_nao_informa_origem_fica_nula');
+ for(const [n,p] of loja)if(p.status!=='draft')loja.set(n,{...p,created_via:n===base+3?'admin':'checkout',date_paid_gmt:n===base+4?null:p.date_created_gmt});
+ await pool.query('UPDATE atendimento_operacao.woo_historico_carga SET versao_campos=1 WHERE empresa_id=$1',[empresaId]);const antesDeReler=await resto();
+ let voltas=0;for(;;){voltas++;if((await nova.passo()).concluiuAgora)break;assert(voltas<20,'RELEITURA_NAO_TERMINOU');}
+ const origem=async(n:number)=>(await pool.query("SELECT lancado_equipe,pago_em=criado_em pago FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND external_id=$2",[empresaId,String(base+n)])).rows[0];
+ igual([await semCampos(),await origem(3),await origem(4),await origem(5)],[0,{lancado_equipe:true,pago:true},{lancado_equipe:false,pago:null},{lancado_equipe:false,pago:true}],'releitura_preenche_origem_e_pagamento');
+ igual(await resto(),antesDeReler,'releitura_nao_muda_o_resto');
+ igual((({estado,concluiuAgora,gravados})=>({estado,concluiuAgora,gravados}))(await nova.passo()),{estado:'em_dia',concluiuAgora:false,gravados:0},'rele_uma_vez_so');
+ // Aviso da loja: grava a origem na hora. Aviso sem a origem não apaga a que já estava.
+ await receber(pedido(300,'(11) 99999-0001',9800,{created_via:'admin',date_paid_gmt:null}));igual((await origem(300)).lancado_equipe,true,'webhook_grava_origem');
+ await receber(pedido(300,'(11) 99999-0001',9900,{status:'completed'}));igual([(await origem(300)).lancado_equipe,(await linha(300)).status],[true,'completed'],'origem_conhecida_nao_se_perde');
  igual(await intencoes()-intencoesAntes,0,'nenhuma_mensagem_criada');
  console.log(JSON.stringify({fase:'historico_cliente',provas,enviosExternos:0,inferencias:0}));
 }catch(e){console.error(JSON.stringify({fase:'historico_cliente_falhou',provas,erro:e instanceof Error?e.message.slice(0,900):'?'}));process.exitCode=1;}finally{await pool.end();}

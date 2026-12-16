@@ -6,16 +6,21 @@ import {agendamentoPedidoWoo,horarioEntregaWoo} from '../../src/lib/atendimento/
 import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
 
 const segundos=(iso:string)=>String(Date.parse(iso+'T00:00:00Z')/1000);
-const pedido=(id:number,modificado:string,extra:Record<string,unknown>={})=>({id,status:'processing',total:'420.80',date_created_gmt:'2026-10-10T12:00:00',date_modified_gmt:modificado,
+const pedido=(id:number,modificado:string,extra:Record<string,unknown>={})=>({id,status:'processing',total:'420.80',created_via:'checkout',date_created_gmt:'2026-10-10T12:00:00',date_paid_gmt:'2026-10-10T12:03:00',date_modified_gmt:modificado,
  billing:{first_name:'Pessoa',last_name:'Fictícia',email:'pessoa@exemplo.test',cpf:'00000000000',address_1:'Rua Fictícia, 1',phone:'(11) 99999-0001',country:'BR'},customer_note:'Observação fictícia',
  meta_data:[{key:'exwfood_date_deli_unix',value:segundos('2026-10-17')},{key:'exwfood_time_deli',value:'15h - 16h'},{key:'exwfood_order_method',value:'delivery'}],
  line_items:[{name:'Grazing para 4 &amp; taças',quantity:1,product_id:25,variation_id:0,meta_data:[{key:'Mensagem do cartão',value:'Texto escrito pelo cliente'}]},{name:'Pote de frutas',quantity:2,product_id:0,variation_id:31}],...extra});
 
 describe('o que o histórico guarda',()=>{
- it('guarda só telefone, datas, situação, total, entrega e produtos',()=>{
+ it('guarda só telefone, datas, situação, total, origem, entrega e produtos',()=>{
   const p=pedidoHistorico(pedido(89310,'2026-10-18T10:00:00'));
-  expect(p).toEqual({id:'89310',telefone:'5511999990001',status:'processing',criadoEm:'2026-10-10T12:00:00.000Z',modificadoEm:'2026-10-18T10:00:00.000Z',valor:'420.80',entregaEm:'2026-10-17',entregaHorario:'15h - 16h',modalidade:'entrega',itens:[{produtoId:25,variacaoId:null,nome:'Grazing para 4 & taças',quantidade:1},{produtoId:null,variacaoId:31,nome:'Pote de frutas',quantidade:2}]});
+  expect(p).toEqual({id:'89310',telefone:'5511999990001',status:'processing',criadoEm:'2026-10-10T12:00:00.000Z',modificadoEm:'2026-10-18T10:00:00.000Z',valor:'420.80',entregaEm:'2026-10-17',entregaHorario:'15h - 16h',modalidade:'entrega',itens:[{produtoId:25,variacaoId:null,nome:'Grazing para 4 & taças',quantidade:1},{produtoId:null,variacaoId:31,nome:'Pote de frutas',quantidade:2}],lancadoEquipe:false,pagoEm:'2026-10-10T12:03:00.000Z'});
   expect(JSON.stringify(p)).not.toMatch(/Pessoa|Fictícia|exemplo\.test|00000000000|Observação|cartão|escrito/);
+ });
+ it('sabe se a equipe lançou o pedido e não inventa origem nem pagamento',()=>{
+  const de=(extra:Record<string,unknown>)=>{const {lancadoEquipe,pagoEm}=pedidoHistorico(pedido(1,'2026-10-18T10:00:00',extra));return {lancadoEquipe,pagoEm};};
+  expect(de({created_via:'admin'}).lancadoEquipe).toBe(true);expect(de({created_via:'rest-api'}).lancadoEquipe).toBe(true);expect(de({created_via:'store-api'}).lancadoEquipe).toBe(false);
+  expect(de({created_via:'',date_paid_gmt:null})).toEqual({lancadoEquipe:null,pagoEm:null});
  });
  it('não pede nome, e-mail, documento nem endereço à loja',()=>{
   expect(CAMPOS_PEDIDO_HISTORICO.split(',').filter(c=>c.startsWith('billing'))).toEqual(['billing.phone','billing.cellphone','billing.country']);
@@ -45,12 +50,14 @@ describe('o que o histórico guarda',()=>{
 });
 
 /** Loja e banco em memória: a loja ordena por alteração e filtra como a real. */
-function ambiente(pedidos:ReturnType<typeof pedido>[],op:{tabela?:boolean}={}){
- const linha={cursor_em:null as Date|null,pagina:1,concluida_em:null as Date|null},gravados=new Map<string,PedidoHistorico>(),urls:URL[]=[],inits:RequestInit[]=[];
+function ambiente(pedidos:ReturnType<typeof pedido>[],op:{tabela?:boolean;versaoCampos?:number}={}){
+ const linha={cursor_em:null as Date|null,pagina:1,concluida_em:null as Date|null,versao:op.versaoCampos??0},gravados=new Map<string,PedidoHistorico>(),urls:URL[]=[],inits:RequestInit[]=[];
  const tx={query:async(sql:string,p:unknown[]=[])=>{
   if(sql.includes('to_regclass'))return {rows:[{ok:op.tabela!==false}]};
   if(sql.startsWith('SELECT cursor_em'))return {rows:[{...linha}]};
   if(sql.startsWith('INSERT INTO atendimento_operacao.woo_historico AS')){let n=0;for(const x of JSON.parse(String(p[1])) as PedidoHistorico[]){if(JSON.stringify(gravados.get(x.id))!==JSON.stringify(x))n++;gravados.set(x.id,x);}return {rows:[],rowCount:n};}
+  if(sql.startsWith('INSERT INTO atendimento_operacao.woo_historico_carga')){linha.versao||=Number(p[1]);return {rows:[],rowCount:1};}
+  if(sql.includes('SET versao_campos=$2')){if(linha.versao<Number(p[1]))Object.assign(linha,{versao:Number(p[1]),cursor_em:null,pagina:1,concluida_em:null});return {rows:[],rowCount:0};}
   if(sql.startsWith('UPDATE atendimento_operacao.woo_historico_carga')){linha.cursor_em=p[1]?new Date(String(p[1])):null;linha.pagina=Number(p[2]);if(p[4])linha.concluida_em??=new Date();}
   return {rows:[],rowCount:0};
  }};
@@ -106,6 +113,12 @@ describe('carga pela loja',()=>{
  });
  it('loja vazia termina sem cursor',async()=>{
   const a=ambiente([]);expect(await a.carga.passo()).toMatchObject({estado:'em_dia',lidos:0,ate:null});expect(a.linha.cursor_em).toBeNull();
+ });
+ it('campos novos: relê a loja desde o começo uma única vez',async()=>{
+  const a=ambiente([pedido(1,instante(0)),pedido(2,instante(60))],{versaoCampos:1});
+  Object.assign(a.linha,{cursor_em:new Date(instante(60)+'Z'),concluida_em:new Date()});
+  expect(await a.carga.passo()).toMatchObject({estado:'em_dia',concluiuAgora:true,lidos:2});expect(a.urls[0].searchParams.has('modified_after')).toBe(false);
+  expect(await a.carga.passo()).toMatchObject({estado:'em_dia',concluiuAgora:false,gravados:0});expect(a.urls[1].searchParams.has('modified_after')).toBe(true);
  });
  it('sem a tabela, não lê a loja',async()=>{
   const a=ambiente([pedido(1,instante(0))],{tabela:false});
