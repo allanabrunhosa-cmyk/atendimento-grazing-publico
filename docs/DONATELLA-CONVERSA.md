@@ -154,3 +154,9 @@ mensagem, para não quebrar o cache.
 - Sem achar o pedido, o modelo lê que isso não prova que ele não existe. Loja fora do ar volta como "consulta indisponível", não como "nada encontrado".
 - A mensagem citada pelo cliente e o que a Grazing mandou antes da primeira fala dele (a notificação do pedido, por exemplo) chegam ao modelo entre colchetes, como contexto. Só entra mensagem do próprio contato.
 - Prova no banco fictício: `testes/atendimento/pedido-do-cliente-banco.ts`.
+
+## Compras anteriores (16/12/2026)
+
+Quem já comprou pelo site tem um resumo em `<compras_anteriores>`, na parte de cada mensagem:
+quantas vezes comprou, o que costuma pedir e a última compra. Não leva valor nem situação do
+pedido, e não vale como fonte de preço ou link. Detalhes em `HISTORICO-CLIENTE.md`.

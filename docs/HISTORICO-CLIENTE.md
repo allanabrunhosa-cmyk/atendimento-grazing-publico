@@ -3,7 +3,7 @@
 ## O que faz
 
 Guarda, por telefone, os pedidos que o cliente já fez no site e mostra à equipe na seção
-"Histórico do cliente" do Chat. O resumo para a Donatella vem depois.
+"Histórico do cliente" do Chat. A Donatella recebe um resumo curto, para sugerir melhor.
 
 - **Carga inicial.** O serviço lê todos os pedidos da loja, 50 por vez, com 5
   segundos de pausa. Continua de onde parou depois de uma queda ou publicação.
@@ -29,6 +29,26 @@ telefone é o do canal do WhatsApp, lido no servidor. O telefone do cadastro nã
 porque a equipe pode editá-lo. Conversa do Instagram não tem histórico.
 
 Rota: `GET /comercial/historico?conversaId=…`. A resposta não traz o telefone.
+
+## O resumo para a Donatella
+
+Vai em `<compras_anteriores>`, na parte de cada mensagem, fora do cache. Até quatro linhas:
+
+- quantas vezes comprou e o mês da primeira compra;
+- o que costuma pedir e o que leva junto, com a mesma conta da seção do Chat;
+- a data e os itens da última compra, até seis.
+
+Não leva valor, número do pedido, situação, dia de entrega, endereço nem telefone. Quem
+ainda não comprou não recebe o bloco.
+
+- **Para que serve.** Começar a sugestão pelo que o cliente costuma pedir. Ela não recita o
+  histórico e não puxa o assunto se ele veio falar de outra coisa.
+- **Não é fonte.** Preço e link continuam vindo do site, e a situação de um pedido, da
+  consulta na loja. A conferência da resposta recusa o contrário.
+- **Quando entra.** Só com a conversa ligada e a habilidade de consultar pedidos ligada no
+  painel. Desligar a habilidade tira o resumo.
+- **Se a leitura falhar.** Ela responde sem o resumo, e o evento
+  `COMPRAS_ANTERIORES_INDISPONIVEIS` fica registrado.
 
 ## O que é guardado
 
@@ -94,3 +114,7 @@ Os dados guardados ficam no banco.
 - `testes/atendimento/historico-cliente-banco.ts` (fora do vitest, PostgreSQL local
   fictício): carga, webhook, versão antiga, falha isolada, permissões, índice e a
   leitura pela conversa.
+- `testes/atendimento/compras-anteriores-conversa.test.ts`: o texto do resumo, o que fica de
+  fora, a parte em cache e a conferência da resposta.
+- `testes/atendimento/compras-anteriores-banco.ts` (fora do vitest, modelo simulado): o
+  agente completo, cada cliente com o seu resumo, habilidade desligada e leitura com falha.
