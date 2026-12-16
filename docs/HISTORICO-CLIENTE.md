@@ -1,0 +1,76 @@
+# Histórico do cliente
+
+## O que faz
+
+Guarda, por telefone, os pedidos que o cliente já fez no site. É a base da seção
+"Histórico do cliente" no Chat e do resumo que a Donatella vai receber. Esta parte só
+grava os dados: a tela e o resumo vêm depois.
+
+- **Carga inicial.** O serviço lê todos os pedidos da loja, 50 por vez, com 5
+  segundos de pausa. Continua de onde parou depois de uma queda ou publicação.
+- **Pedido novo ou alterado.** O webhook grava na hora, na mesma transação do pedido.
+  Se o histórico falhar, o pedido e as notificações seguem, e a conferência refaz.
+- **Conferência.** A cada 30 minutos, uma leitura traz o que mudou na loja desde a
+  última. Cobre um webhook que não chegou.
+
+## O que é guardado
+
+Telefone do comprador, número do pedido, situação, total, datas, dia e horário da
+entrega, entrega ou retirada, e os produtos (id, variação, nome e quantidade).
+
+Não são guardados nome, e-mail, CPF, CNPJ, endereço, observação nem as opções do
+produto, que podem ter texto escrito pelo cliente. O telefone é o da compra; se ele não
+serve, vale o celular.
+
+## Por que uma tabela própria
+
+`woo_pedido` controla as notificações e o quadro. Carregar pedidos antigos nela faria o
+atendimento achar que já viu o status de cada um. A tabela nova não cria evento, aviso,
+card nem mensagem.
+
+## Como a carga anda
+
+Pela data de alteração do pedido, da mais antiga para a mais nova. Pedido alterado
+durante a carga vai para o fim da fila e é lido de novo. O ponto da leitura fica em
+`woo_historico_carga`. Uma versão mais antiga do pedido nunca substitui a mais nova.
+
+Se o site recusar a leitura (verificação de robô, limite ou chave), a carga pausa 1 hora,
+como a conferência do Pipeline. Outra falha espera 10 minutos.
+
+## Para quem vai ler estes dados
+
+- Serve ao atendimento. Não é público de campanha da Central de Disparos.
+- Buscar com `variantesTelefone`, que cobre o WhatsApp sem o nono dígito.
+- Agrupar por `produtoId`, porque o nome do produto muda. Produto apagado vem sem id.
+- Contar pedidos, não quantidades.
+- Deixar fora do "mais compra" o "Produto Externo" (id 1227), linha de descartáveis e
+  bandejas lançada pela equipe.
+- Cancelado, estornado, negado, pendente e em orçamento não são compra.
+- Um telefone pode ser de mais de uma pessoa.
+
+## Limites
+
+- Só pedidos do site. O iFood não entra.
+- Rascunho aberto no painel da loja e nunca concluído (`draft`) não entra.
+- Pedido sem telefone utilizável é guardado sem telefone e não aparece para ninguém.
+- Pedido apagado da loja depois da carga continua no histórico.
+
+## Ativação, nesta ordem
+
+1. Aplicar `scripts/atendimento/sql/049-historico-cliente.sql` nos dois bancos.
+2. Publicar o código. A carga começa 2 minutos depois de o serviço subir.
+3. Acompanhar `historicoPedidos` em `/operacao/saude`: `carregando` e depois `em_dia`.
+   `aguardando` por mais de 10 minutos é tabela ausente; `falha` tem o motivo no log.
+4. No log, `historico_carga_concluida` traz os totais. Comparar `pedidos` com o total de
+   pedidos da loja, menos os rascunhos do painel (status `draft`).
+
+Para desligar: `woocommerce.historicoPedidos: false` na configuração privada e reiniciar.
+Os dados guardados ficam no banco.
+
+## Validação
+
+- `testes/atendimento/historico-cliente.test.ts`: campos guardados e pedidos à loja,
+  empates, pedido alterado durante a carga, retomada, recusa e log sem dados.
+- `testes/atendimento/historico-cliente-banco.ts` (fora do vitest, PostgreSQL local
+  fictício): carga, webhook, versão antiga, falha isolada, permissões, índice e a
+  consulta por telefone.

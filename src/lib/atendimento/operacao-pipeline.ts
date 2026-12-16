@@ -44,7 +44,7 @@ export type PedidoQuadro={id:string;status:string;valor:string|null;criadoEm:str
 const limpar=(v:unknown,max:number)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max):'';
 const ENTIDADES:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ','#039':"'",'#39':"'"};
 /** Texto do Woo sem tags e com as entidades comuns: o painel mostra como texto puro. */
-const textoWoo=(v:unknown,max:number)=>limpar(typeof v==='string'||typeof v==='number'?String(v).replace(/<[^>]*>/g,' ').replace(/&(amp|lt|gt|quot|apos|nbsp|#0?39);/g,(_,e:string)=>ENTIDADES[e]):'',max);
+export const textoWoo=(v:unknown,max:number)=>limpar(typeof v==='string'||typeof v==='number'?String(v).replace(/<[^>]*>/g,' ').replace(/&(amp|lt|gt|quot|apos|nbsp|#0?39);/g,(_,e:string)=>ENTIDADES[e]):'',max);
 const LIMITE_ITENS=30,LIMITE_OPCOES=6,LIMITE_BYTES_ITENS=24000;
 function itensPedido(v:unknown):ItemPedidoQuadro[]{
  if(!Array.isArray(v))return [];
@@ -61,7 +61,7 @@ function itensPedido(v:unknown):ItemPedidoQuadro[]{
  return Buffer.byteLength(JSON.stringify(itens))>LIMITE_BYTES_ITENS?itens.map(i=>({...i,opcoes:[]})):itens;
 }
 const meta=(o:Objeto,chave:string)=>{const m=Array.isArray(o.meta_data)?o.meta_data.find(x=>objetoOperacao(x)&&x.key===chave):undefined;return objetoOperacao(m)?m.value:undefined;};
-const instanteGmt=(v:unknown)=>{if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z?$/.test(v))return null;const n=Date.parse(v.endsWith('Z')?v:v+'Z');return Number.isFinite(n)?new Date(n).toISOString():null;};
+export const instanteGmt=(v:unknown)=>{if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z?$/.test(v))return null;const n=Date.parse(v.endsWith('Z')?v:v+'Z');return Number.isFinite(n)?new Date(n).toISOString():null;};
 
 /** Canal de onde o pedido veio, pelo último clique gravado pelo site. Pedido
  * lançado pela equipe no painel do site não tem origem de campanha. */
@@ -299,26 +299,22 @@ export class RecusaLeituraWooQuadro extends Error{
 const tipoResposta=(v:string|null)=>{const t=v?.split(';')[0]?.trim().toLowerCase()??'';return /^[a-z0-9.+/-]{1,60}$/.test(t)?t:null;};
 const codigoRede=(e:unknown)=>{const c=e instanceof Error&&e.cause&&typeof e.cause==='object'&&'code' in e.cause?e.cause.code:null;return typeof c==='string'&&/^[A-Z0-9_]{1,40}$/.test(c)?c:null;};
 /** Quanto esperar até a próxima conferência e o que vai para o log, sem dado do site além de status e tipo. */
-export function proximaConferenciaQuadro(erro:unknown,agora=new Date()):{esperaMs:number;registro:Record<string,unknown>}{
- if(erro instanceof RecusaLeituraWooQuadro)return {esperaMs:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS,registro:{evento:'pipeline_conferencia_recusada',codigo:erro.message,status:erro.status,tipo:erro.tipo,rede:erro.rede,pausaMinutos:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS/60000,horario:agora.toISOString()}};
- const codigo=erro instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(erro.message)?erro.message:'PIPELINE_CONFERENCIA_FALHOU';
- return {esperaMs:INTERVALO_CONFERENCIA_QUADRO_MS,registro:{evento:'pipeline_conferencia_falha',codigo,horario:agora.toISOString()}};
+export function proximaConferenciaQuadro(erro:unknown,agora=new Date(),evento:'pipeline_conferencia'|'historico_carga'='pipeline_conferencia'):{esperaMs:number;registro:Record<string,unknown>}{
+ if(erro instanceof RecusaLeituraWooQuadro)return {esperaMs:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS,registro:{evento:evento+'_recusada',codigo:erro.message,status:erro.status,tipo:erro.tipo,rede:erro.rede,pausaMinutos:PAUSA_RECUSA_CONFERENCIA_QUADRO_MS/60000,horario:agora.toISOString()}};
+ const codigo=erro instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(erro.message)?erro.message:evento.toUpperCase()+'_FALHOU';
+ return {esperaMs:INTERVALO_CONFERENCIA_QUADRO_MS,registro:{evento:evento+'_falha',codigo,horario:agora.toISOString()}};
 }
 /**
- * Conferência periódica pelo site, só leitura: traz os orçamentos abertos (a carga
- * inicial do quadro) e o status atual dos pedidos dos cards em andamento. Cobre um
- * webhook que não chegou ou que falhou no quadro.
+ * Leitura de pedidos no site, só GET: usada pela conferência do quadro e pela carga do
+ * histórico do cliente. Não segue redirecionamento e não devolve nada além da lista.
  */
-export class ConferenciaQuadroWoo{
- private readonly base:URL;
- constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;woo:CredenciaisQuadroWoo;transporte?:typeof fetch}){
-  const u=new URL(op.woo.site);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||!op.woo.chave||!op.woo.segredo||op.woo.chave.includes(':'))throw Error('PIPELINE_WOO_CONFIGURACAO_INVALIDA');
-  this.base=new URL(u.pathname.replace(/\/?$/,'/')+'wp-json/wc/v3/',u.origin);
- }
- private async pedidos(query:Record<string,string>):Promise<unknown[]>{
-  const url=new URL('orders',this.base);url.search=new URLSearchParams({...query,_fields:CAMPOS_PEDIDO_QUADRO}).toString();
+export function criarLeitorPedidosWoo(woo:CredenciaisQuadroWoo,campos:string,transporte?:typeof fetch){
+ const u=new URL(woo.site);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||!woo.chave||!woo.segredo||woo.chave.includes(':'))throw Error('PIPELINE_WOO_CONFIGURACAO_INVALIDA');
+ const base=new URL(u.pathname.replace(/\/?$/,'/')+'wp-json/wc/v3/',u.origin);
+ return async(query:Record<string,string>):Promise<unknown[]>=>{
+  const url=new URL('orders',base);url.search=new URLSearchParams({...query,_fields:campos}).toString();
   let r:Response;
-  try{r=await (this.op.transporte??fetch)(url.href,{method:'GET',headers:{Accept:'application/json',Authorization:'Basic '+Buffer.from(this.op.woo.chave+':'+this.op.woo.segredo).toString('base64')},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});}
+  try{r=await (transporte??fetch)(url.href,{method:'GET',headers:{Accept:'application/json',Authorization:'Basic '+Buffer.from(woo.chave+':'+woo.segredo).toString('base64')},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});}
   catch(e){const rede=codigoRede(e);if(rede&&REDE_RECUSA.has(rede))throw new RecusaLeituraWooQuadro(null,null,rede);throw Error('PIPELINE_WOO_LEITURA_INDISPONIVEL');}
   const tipo=tipoResposta(r.headers.get('content-type'));
   if(!r.ok||tipo!=='application/json'){
@@ -329,6 +325,17 @@ export class ConferenciaQuadroWoo{
   }
   const bytes=Buffer.from(await r.arrayBuffer());if(bytes.length>2*1024*1024)throw Error('PIPELINE_WOO_RESPOSTA_GRANDE');
   const d=JSON.parse(bytes.toString('utf8')) as unknown;if(!Array.isArray(d))throw Error('PIPELINE_WOO_RESPOSTA_INVALIDA');return d;
+ };
+}
+/**
+ * Conferência periódica pelo site, só leitura: traz os orçamentos abertos (a carga
+ * inicial do quadro) e o status atual dos pedidos dos cards em andamento. Cobre um
+ * webhook que não chegou ou que falhou no quadro.
+ */
+export class ConferenciaQuadroWoo{
+ private readonly pedidos:(query:Record<string,string>)=>Promise<unknown[]>;
+ constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;woo:CredenciaisQuadroWoo;transporte?:typeof fetch}){
+  this.pedidos=criarLeitorPedidosWoo(op.woo,CAMPOS_PEDIDO_QUADRO,op.transporte);
  }
  async rodar(){
   const abertos=(await this.op.repo.transacao(tx=>tx.query<{pedido_externo_id:string}>(`SELECT n.pedido_externo_id FROM atendimento_operacao.negocio n JOIN atendimento_operacao.etapa e ON e.id=n.etapa_id WHERE n.pedido_externo_id IS NOT NULL AND (e.chave=ANY($1::text[]) OR e.chave='entregue' AND n.etapa_desde>now()-make_interval(days=>$2)) ORDER BY n.atualizada_em DESC LIMIT 100`,[ABERTAS,DIAS_ENTREGUE_NO_QUADRO]))).rows.map(r=>r.pedido_externo_id);
