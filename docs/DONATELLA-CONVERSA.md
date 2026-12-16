@@ -145,3 +145,12 @@ mensagem, para não quebrar o cache.
   do painel mande pedir.
 - Se vier só o primeiro nome, ela pede só o sobrenome. Se for apelido, nome de empresa ou não
   vier nada, ela pede nome e sobrenome uma vez.
+
+## Pedido do cliente (15/12/2026)
+
+- `consultar_pedido` acha o pedido pelo telefone, sem o número. A loja não busca por telefone: a procura é em `woo_pedido`, que guarda o que o site já mandou por webhook, e cada achado é conferido na loja com o telefone inteiro antes de ser usado. O nono dígito ausente no WhatsApp não atrapalha. Pedido de outro telefone nunca sai.
+- A resposta traz a data e o horário de entrega ou retirada, dos campos `exwfood_date_deli_unix`, `exwfood_time_deli` e `exwfood_order_method`. O restante dos metadados não sai do servidor.
+- O webhook liga o pedido ao contato com o mesmo telefone (`woo_pedido.contato_id`). Com isso o contato aparece como cliente e o chamado de quem tem pedido em andamento vai para o Suporte. Vínculo existente ou importado não é trocado.
+- Sem achar o pedido, o modelo lê que isso não prova que ele não existe. Loja fora do ar volta como "consulta indisponível", não como "nada encontrado".
+- A mensagem citada pelo cliente e o que a Grazing mandou antes da primeira fala dele (a notificação do pedido, por exemplo) chegam ao modelo entre colchetes, como contexto. Só entra mensagem do próprio contato.
+- Prova no banco fictício: `testes/atendimento/pedido-do-cliente-banco.ts`.

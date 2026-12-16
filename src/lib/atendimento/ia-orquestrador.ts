@@ -55,7 +55,8 @@ export type PortasIA = {
   respostaRedigida?: boolean;
   /** Cidades atendidas (veto 8 das Regras da Grazing). Sem lista, vale a padrão. */
   cidadesEntrega?: readonly string[];
-  contextoRecente?: (tarefa: TarefaIA) => Promise<{autor:'cliente'|'humano'|'ia';texto:string}[]>;
+  /** `citada`: a mensagem que o cliente citou ao responder no WhatsApp. */
+  contextoRecente?: (tarefa: TarefaIA) => Promise<{autor:'cliente'|'humano'|'ia';texto:string;citada?:string}[]>;
   imagem?: (tarefa: TarefaIA) => Promise<import('./ia-direta').ImagemIA | undefined>;
   referenciaOperacional?:()=>Promise<string>;
   politicaHorario?:{foraHorario:true;resposta:string};
@@ -174,12 +175,12 @@ export async function orquestrarIA(t: TarefaIA, limites: LimitesIA, p: PortasIA)
     try { return await Promise.race([executar(controller.signal), timeout]); } finally { clearTimeout(timer!); p.cancelamento?.removeEventListener('abort', abortar); }
   }
   async function conversar(c: NonNullable<PortasIA['conversa']>): Promise<DecisaoIA> {
-    let historico: { autor: 'cliente' | 'humano' | 'ia'; texto: string }[] = [];
+    let historico: { autor: 'cliente' | 'humano' | 'ia'; texto: string; citada?: string }[] = [];
     // Falha no meio do caminho: a equipe assume e o cliente é avisado uma vez, sem repetir o aviso.
     const aviso = () => historico.filter(m => m.autor !== 'cliente').slice(-3).some(m => m.texto.includes(AVISO_VERIFICANDO)) ? undefined : AVISO_VERIFICANDO;
     try {
       const recente = await p.contextoRecente?.(t) ?? [];
-      if (!Array.isArray(recente) || recente.length > 20 || recente.some(m => !['cliente', 'humano', 'ia'].includes(m.autor) || typeof m.texto !== 'string' || m.texto.length > 2000)) return apoio('CONTEXTO_RECENTE_INVALIDO');
+      if (!Array.isArray(recente) || recente.length > 20 || recente.some(m => !['cliente', 'humano', 'ia'].includes(m.autor) || typeof m.texto !== 'string' || m.texto.length > 2000 || m.citada !== undefined && (typeof m.citada !== 'string' || m.citada.length > 600))) return apoio('CONTEXTO_RECENTE_INVALIDO');
       historico = recente;
       // Conhecimento fora do ar não impede a conversa: as consultas e a equipe continuam disponíveis.
       // Leitura do banco, sem custo: não gasta o limite de chamadas, que fica todo para o modelo.

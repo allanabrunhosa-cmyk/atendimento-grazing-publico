@@ -24,7 +24,7 @@ function portas(respostas: RespostaIADireta[], consultar: PortasConversa['consul
 describe('conversa da Donatella: o modelo lê o diálogo e decide as consultas', () => {
   it('entrega o histórico como diálogo, com a pergunta atual uma vez só no fim', () => {
     const m = mensagensDaConversa([{ autor: 'ia', texto: 'Oi!' }, { autor: 'cliente', texto: 'Quero uma cesta' }, { autor: 'ia', texto: 'Para quantas pessoas?' }, { autor: 'humano', texto: 'Temos para 2.' }, { autor: 'cliente', texto: 'pra 2' }], 'pra 2');
-    expect(m).toEqual([{ role: 'user', content: 'Quero uma cesta' }, { role: 'assistant', content: 'Para quantas pessoas?\nTemos para 2.' }, { role: 'user', content: 'pra 2' }]);
+    expect(m).toEqual([{ role: 'user', content: '[Antes, a Grazing tinha enviado: "Oi!"]\nQuero uma cesta' }, { role: 'assistant', content: 'Para quantas pessoas?\nTemos para 2.' }, { role: 'user', content: 'pra 2' }]);
   });
   it('conversa simples sai sem consulta nem fonte: agradecimento recebe resposta', async () => {
     const { p } = portas([fala('Que alegria ler isso, Thiago! Esperamos que sua esposa adore.')]);

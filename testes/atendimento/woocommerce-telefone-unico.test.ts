@@ -24,6 +24,7 @@ function ambiente(candidatos:{id:string;identidade_canal:string|null;versao:numb
   if(sql.startsWith('INSERT INTO atendimento_operacao.contato'))return {rows:[{id:contato,telefone}]};
   if(sql.startsWith('SELECT id,versao,ficticia FROM atendimento_operacao.conversa'))return {rows:jaVinculado?[{id:conversa,versao:'1',ficticia:true}]:[]};
   if(sql.startsWith('INSERT INTO atendimento_operacao.conversa'))return {rows:[{id:conversa,versao:'1',ficticia:true}]};
+  if(sql.startsWith('UPDATE atendimento_operacao.woo_pedido SET contato_id'))return {rows:[],rowCount:1};
   if(sql.startsWith('SELECT pg_advisory_xact_lock')||sql.startsWith('UPDATE atendimento_operacao.woo_execucao'))return {rows:[],rowCount:1};
   throw Error('SQL_FIXTURE_INESPERADO:'+sql);
  });
