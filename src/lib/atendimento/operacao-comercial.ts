@@ -8,7 +8,7 @@ import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {HistoricoClienteResposta,ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
 import {variantesTelefone} from './operacao-chamado-humano';
-import {lerHistoricoTx} from './operacao-historico-cliente';
+import {lerComprasDonatellaTx,lerHistoricoTx} from './operacao-historico-cliente';
 import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,dataDoTexto,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
@@ -367,6 +367,17 @@ export class ServicoComercialOperacao{
    const c=(await tx.query<{identidade_canal:string|null}>('SELECT t.identidade_canal FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato t ON t.id=c.contato_id WHERE c.id=$1',[conversaId])).rows[0];
    if(!c)throw Error('OPERACAO_CONVERSA_AUSENTE');
    return lerHistoricoTx(tx,this.d.empresaId,telefoneDoCanal(c.identidade_canal)??null);
+  });
+ }
+ /** Compras anteriores para o prompt da Donatella. É contexto, não fonte: não autoriza preço,
+  * link nem promessa. Conversa sem telefone do WhatsApp ou cliente sem compra: texto vazio. */
+ async comprasDaConversa(i:IdentidadeOperacao,t:Pick<TarefaIA,'conversaId'|'clienteId'>):Promise<string>{
+  validarIdOperacao(t.conversaId);
+  return this.d.repo.transacao(async tx=>{
+   await this.d.repo.exigir(tx,i,'consultar');
+   const c=(await tx.query<{contato_id:string;identidade_canal:string|null}>('SELECT c.contato_id,t.identidade_canal FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato t ON t.id=c.contato_id WHERE c.id=$1',[t.conversaId])).rows[0];
+   const telefone=c?.contato_id===t.clienteId?telefoneDoCanal(c.identidade_canal):undefined;
+   return telefone?lerComprasDonatellaTx(tx,this.d.empresaId,telefone):'';
   });
  }
  async pedidos(i:IdentidadeOperacao,conversaId:string,numero:string,signal:AbortSignal,clienteId?:string):Promise<PedidosComerciaisResposta>{

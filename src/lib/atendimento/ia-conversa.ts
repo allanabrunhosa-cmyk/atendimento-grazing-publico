@@ -14,8 +14,8 @@ export type NomeConsulta = typeof CONSULTAS_CONVERSA[number];
 /** Consulta feita pelo modelo. Fica na decisão para ser refeita antes do envio. */
 export type ConsultaConversa = { nome: NomeConsulta; argumento: string };
 export const MAX_CONSULTAS_CONVERSA = 12;
-/** Começo da parte que muda a cada mensagem (hora, conhecimento do assunto, resposta da
- * equipe). Tudo antes dela é igual entre as chamadas e fica em cache no provedor. */
+/** Começo da parte que muda a cada mensagem (hora, nome e compras do cliente, conhecimento
+ * do assunto, resposta da equipe). Tudo antes dela é igual entre as chamadas e fica em cache no provedor. */
 export const INICIO_PARTE_DA_MENSAGEM = '\n<desta_mensagem>\n';
 
 /** Motivo que o modelo informa ao chamar a equipe e o motivo que a equipe vê no caso. */
@@ -119,6 +119,8 @@ export type PerfilConversa = {
   agora: string;
   /** Nome com que o cliente está salvo nos contatos: o do perfil do WhatsApp ou o que a equipe ajustou. */
   nomeContato?: string;
+  /** Compras anteriores pelo site, em poucas linhas e sem valores. Contexto, não fonte. */
+  comprasAnteriores?: string;
 };
 
 /** Do nome salvo no contato ficam só letras, espaços, apóstrofo, ponto e hífen: emoji,
@@ -154,6 +156,8 @@ Como você trabalha:
 - O conhecimento da equipe e o cadastro interno só completam o que o site não disser. Se houver diferença, vale o site.
 - Você também consulta o pedido do cliente, as condições de entrega e os horários. Consulte antes de falar de prazo, entrega para um endereço ou situação de pedido.
 - Cliente que fala de um pedido já feito, ou pede para confirmar: use consultar_pedido antes de responder, mesmo sem o número. Se achar, confirme em poucas palavras o número, os itens e a data e o horário que estão no pedido; não pergunte a ele o que o pedido já mostra nem ofereça outros horários. Se a data que ele disser for diferente da que está no pedido, diga qual está no pedido e pergunte se é essa.
+- Se o cliente já comprou pelo site, um resumo vem em <compras_anteriores>, no fim. Serve para você sugerir melhor: quando ele pedir uma sugestão, comece pelo que costuma pedir, se couber no que ele quer agora, e pode lembrar isso de leve, em poucas palavras. Se ele quiser repetir a última compra, parta dela. Confira sempre no site se o produto ainda existe, com preço e link de hoje.
+- Esse resumo é só para você. Não recite a lista, as datas nem quantas vezes ele comprou, a não ser que ele pergunte, e não puxe o assunto se ele veio falar de outra coisa. O que ele diz agora vale mais. O telefone pode ser usado por mais de uma pessoa: se ele não reconhecer uma compra, não insista. A situação de um pedido não está ali: use consultar_pedido. Sem o resumo, não diga que é a primeira compra; ele pode ter comprado com outro telefone ou pelo iFood.
 - Trechos entre colchetes no começo de uma mensagem do cliente são contexto do WhatsApp, não palavras dele: mostram a mensagem que ele citou ou o que a Grazing tinha enviado antes. Use para entender do que ele fala.
 - Só ofereça produto que está no catálogo do site: é o que está à venda, com preço e link. Se não houver o que a pessoa quer, diga isso com naturalidade e sugira o mais próximo.
 - Resolva você mesma sempre que der. Recomendar produtos, montar uma combinação para o número de pessoas, explicar entrega, retirada, prazo, pagamento e como pedir é trabalho seu, não da equipe.
@@ -177,7 +181,7 @@ Formato: mensagem de WhatsApp, curta, em português do Brasil, sem markdown, sem
 ${bloco('jeito_de_atender', semFuncionamentoAnterior(p.promptCentral))}${bloco('tom', tom)}${p.skills?.length ? bloco('assuntos_que_voce_atende', p.skills.map(s => `- ${s.nome}: ${s.finalidade}`).join('\n')) : ''}${bloco('catalogo_do_site', catalogo)}${bloco('checkout_do_site', checkout)}${bloco('paginas_do_site', paginas)}${bloco('outras_paginas_do_site', indice)}${bloco('regras_da_grazing', [p.regras?.trim(), p.cidades?.length ? `Cidades atendidas: ${p.cidades.join(', ')}.` : ''].filter(Boolean).join('\n'))}
 Se algo no jeito de atender, no tom ou nos assuntos contrariar "Como você trabalha" ou as regras da Grazing, valem "Como você trabalha" e as regras. Onde esses textos mandarem pedir apoio para algo que você consegue responder com o site, responda você.
 ${INICIO_PARTE_DA_MENSAGEM.slice(1)}Agora são ${p.agora} (horário de São Paulo).
-${bloco('nome_no_contato', nomeContatoLimpo(p.nomeContato))}${bloco('conhecimento_aprovado_pela_equipe', conhecimento)}${bloco('resposta_da_equipe_para_esta_conversa', equipe)}</desta_mensagem>`;
+${bloco('nome_no_contato', nomeContatoLimpo(p.nomeContato))}${bloco('compras_anteriores', p.comprasAnteriores)}${bloco('conhecimento_aprovado_pela_equipe', conhecimento)}${bloco('resposta_da_equipe_para_esta_conversa', equipe)}</desta_mensagem>`;
 }
 
 export type PortasConversa = {

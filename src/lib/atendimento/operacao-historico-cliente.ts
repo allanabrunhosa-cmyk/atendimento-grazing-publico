@@ -128,9 +128,34 @@ export function resumirHistorico(pedidos:PedidoLidoHistorico[]):Pick<HistoricoCl
   totalPedidos:pedidos.length,
  };
 }
-/** Histórico do telefone, com e sem o nono dígito. O telefone vem do canal, nunca da tela. */
-export async function lerHistoricoTx(tx:PoolClient,empresaId:string,telefone:string|null):Promise<HistoricoClienteResposta>{
- const linhas=telefone?(await tx.query<{id:string;status:string;criado_em:Date;valor:string|null;entrega_em:string|null;entrega_horario:string|null;modalidade:PedidoHistorico['modalidade'];itens:ItemHistorico[]}>(`SELECT external_id id,status,criado_em,valor::text valor,entrega_em::text entrega_em,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) AND status NOT IN ('trash','draft','auto-draft','checkout-draft') ORDER BY criado_em DESC,external_id DESC LIMIT ${MAXIMO_LIDO+1}`,[empresaId,variantesTelefone(telefone)])).rows:[];
- const carga=telefone?(await tx.query<{conferida_em:Date|null}>('SELECT conferida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1',[empresaId])).rows[0]:undefined;
- return {estado:telefone?'consultado':'sem_telefone',...resumirHistorico(linhas.slice(0,MAXIMO_LIDO).map(l=>({id:l.id,status:l.status,criadoEm:l.criado_em.toISOString(),valor:l.valor,entregaEm:l.entrega_em,entregaHorario:l.entrega_horario,modalidade:l.modalidade,itens:l.itens}))),parcial:linhas.length>MAXIMO_LIDO,conferidoEm:carga?.conferida_em?.toISOString()??null};
+/** Pedidos do telefone, com e sem o nono dígito, do mais novo para o mais antigo. */
+async function lerPedidosTx(tx:PoolClient,empresaId:string,telefone:string):Promise<{pedidos:PedidoLidoHistorico[];parcial:boolean}>{
+ const linhas=(await tx.query<{id:string;status:string;criado_em:Date;valor:string|null;entrega_em:string|null;entrega_horario:string|null;modalidade:PedidoHistorico['modalidade'];itens:ItemHistorico[]}>(`SELECT external_id id,status,criado_em,valor::text valor,entrega_em::text entrega_em,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) AND status NOT IN ('trash','draft','auto-draft','checkout-draft') ORDER BY criado_em DESC,external_id DESC LIMIT ${MAXIMO_LIDO+1}`,[empresaId,variantesTelefone(telefone)])).rows;
+ return {pedidos:linhas.slice(0,MAXIMO_LIDO).map(l=>({id:l.id,status:l.status,criadoEm:l.criado_em.toISOString(),valor:l.valor,entregaEm:l.entrega_em,entregaHorario:l.entrega_horario,modalidade:l.modalidade,itens:l.itens})),parcial:linhas.length>MAXIMO_LIDO};
 }
+/** Histórico para a tela da equipe. O telefone vem do canal, nunca da tela. */
+export async function lerHistoricoTx(tx:PoolClient,empresaId:string,telefone:string|null):Promise<HistoricoClienteResposta>{
+ const {pedidos,parcial}=telefone?await lerPedidosTx(tx,empresaId,telefone):{pedidos:[],parcial:false};
+ const carga=telefone?(await tx.query<{conferida_em:Date|null}>('SELECT conferida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1',[empresaId])).rows[0]:undefined;
+ return {estado:telefone?'consultado':'sem_telefone',...resumirHistorico(pedidos),parcial,conferidoEm:carga?.conferida_em?.toISOString()??null};
+}
+
+const ITENS_ULTIMA_COMPRA=6;
+/** Compras anteriores em poucas linhas, para a Donatella. Sem valor, endereço, telefone,
+ * número nem situação do pedido: para falar de um pedido, ela consulta a loja na hora.
+ * Sem compra, texto vazio. */
+export function comprasParaDonatella(pedidos:PedidoLidoHistorico[]):string{
+ const compras=pedidos.filter(p=>!STATUS_SEM_COMPRA.has(p.status));if(!compras.length)return '';
+ const {maisComprados,levaJunto}=resumirHistorico(compras),n=compras.length;
+ // O nome vem da loja e entra no prompt como dado: sem marcação e em uma linha só.
+ const nome=(v:string)=>v.replace(/[<>\s]+/gu,' ').trim().slice(0,100).trim(),data=(v:string,o:Intl.DateTimeFormatOptions)=>new Date(v).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo',...o});
+ const itens=compras[0].itens.filter(i=>i.produtoId!==PRODUTO_EXTERNO&&nome(i.nome)),mostrados=itens.slice(0,ITENS_ULTIMA_COMPRA).map(i=>(i.quantidade===1?'':i.quantidade.toLocaleString('pt-BR')+' × ')+nome(i.nome));
+ return [
+  n===1?'Comprou uma vez pelo site.':`Comprou ${n} vezes pelo site, a primeira em ${data(compras[n-1].criadoEm,{month:'long',year:'numeric'})}.`,
+  maisComprados.length?`Costuma pedir: ${maisComprados.map(p=>`${nome(p.nome)} (${p.pedidos} de ${n} compras)`).join('; ')}.`:'',
+  levaJunto.length?`Costuma levar junto: ${levaJunto.map(nome).join('; ')}.`:'',
+  `Última compra, em ${data(compras[0].criadoEm,{day:'2-digit',month:'2-digit',year:'numeric'})}${mostrados.length?`: ${mostrados.join('; ')}${itens.length>mostrados.length?' e outros itens':''}`:''}.`,
+ ].filter(Boolean).join('\n');
+}
+/** Compras do telefone da conversa, para o prompt. */
+export async function lerComprasDonatellaTx(tx:PoolClient,empresaId:string,telefone:string):Promise<string>{return comprasParaDonatella((await lerPedidosTx(tx,empresaId,telefone)).pedidos);}
