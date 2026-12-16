@@ -7,6 +7,8 @@ import {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-reposito
 import {CargaHistoricoWoo,receberPedidoHistoricoTx} from '../../src/lib/atendimento/operacao-historico-cliente';
 import {ServicoAutomacoesWoo,type ConfiguracaoAutomacoesWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
 import {variantesTelefone} from '../../src/lib/atendimento/operacao-chamado-humano';
+import {ServicoComercialOperacao} from '../../src/lib/atendimento/operacao-comercial';
+import type {IdentidadeOperacao} from '../../src/lib/atendimento/operacao-tipos';
 
 const endereco=process.env.OPERACAO_BANCO_TESTE??'',url=new URL(endereco);
 if(url.protocol!=='postgresql:'||url.pathname!=='/donatella_ensaio_operacao'||!['127.0.0.1','localhost'].includes(url.hostname))throw Error('ENSAIO_ISOLADO_EXIGIDO');
@@ -26,6 +28,9 @@ const woo=new ServicoAutomacoesWoo({repo,empresaId,canalNumeroId:'123456789',con
 const receber=async(p:Pedido)=>{const raw=Buffer.from(JSON.stringify(p));return woo.receber(raw,{'x-wc-webhook-signature':createHmac('sha256',cfg.segredo).update(raw).digest('base64'),'x-wc-webhook-id':'4402','x-wc-webhook-delivery-id':randomUUID(),'x-wc-webhook-topic':'order.updated','x-wc-webhook-source':cfg.site});};
 const linha=async(n:number)=>(await pool.query("SELECT telefone,status,valor::text,entrega_em::text,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND external_id=$2",[empresaId,String(base+n)])).rows[0];
 const contar=async(tabela:'woo_historico'|'woo_evento'|'woo_execucao'|'woo_pedido')=>Number((await pool.query(`SELECT count(*) n FROM atendimento_operacao.${tabela} WHERE empresa_id=$1`,[empresaId])).rows[0].n);
+// A tela lê pela conversa: o serviço acha o telefone no canal do contato.
+const pessoa:IdentidadeOperacao={id:'fixture-ana',nome:'Ana Fictícia',perfilId:'fixture',sessaoVersao:1,permissoes:[],tipo:'usuario'},comercial=new ServicoComercialOperacao({repo,empresaId}),contatos:string[]=[];
+async function conversaDe(canal:string,cadastro:string){const id=randomUUID(),conversaId=randomUUID();await pool.query('INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal) VALUES($1,$2,$3,$4)',[id,'Pessoa fictícia',cadastro,canal]);contatos.push(id);await pool.query("INSERT INTO atendimento_operacao.conversa(id,contato_id,estado,ficticia) VALUES($1,$2,'humano',true)",[conversaId,id]);return conversaId;}
 const intencoes=async()=>Number((await pool.query('SELECT count(*) n FROM atendimento_operacao.intencao')).rows[0].n);
 try{
  const intencoesAntes=await intencoes();
@@ -67,12 +72,23 @@ try{
  // 6. A consulta que o painel vai usar: todos os telefones do cliente, com e sem o nono dígito, e só dele.
  const doCliente=async(tel:string)=>(await pool.query('SELECT external_id FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) ORDER BY criado_em DESC',[empresaId,variantesTelefone(tel)])).rows.map(r=>Number(r.external_id)-base);
  igual(await doCliente(ana),[201,200,131,4,3,2,1],'historico_por_telefone');igual(await doCliente(anaSemNono),[201,200,131,4,3,2,1],'mesmo_historico_sem_nono_digito');igual(await doCliente(outra),[5],'outro_ddd_separado');
- const ranking=(await pool.query(`SELECT (i->>'produtoId')::bigint::int produto,count(DISTINCT h.external_id)::int pedidos,(array_agg(i->>'nome' ORDER BY h.criado_em DESC))[1] nome FROM atendimento_operacao.woo_historico h CROSS JOIN LATERAL jsonb_array_elements(h.itens) i WHERE h.empresa_id=$1 AND h.telefone=ANY($2::text[]) AND h.status NOT IN ('cancelled','refunded','failed','negado','pending','on-hold') AND (i->>'produtoId')::bigint IS DISTINCT FROM 1227 GROUP BY 1 ORDER BY 2 DESC,1`,[empresaId,variantesTelefone(ana)])).rows;
- igual(ranking,[{produto:25,pedidos:5,nome:'Grazing para 4'},{produto:16019,pedidos:1,nome:'Brie Folhado com Mel'}],'mais_compra_por_numero_de_pedidos');
+ const numeroCanal=String(base),daAna=await comercial.historico(pessoa,await conversaDe(`whatsapp:${numeroCanal}:${anaSemNono}`,outra));
+ igual(daAna.pedidos.map(p=>Number(p.numero)-base),[201,200,131,4,3,2,1],'tela_usa_o_telefone_do_canal_e_nao_o_do_cadastro');
+ igual([daAna.resumo.pedidos,daAna.resumo.total,daAna.totalPedidos,daAna.parcial],[5,'2104.00',7,false],'resumo_conta_so_compra');
+ igual([daAna.maisComprados,daAna.levaJunto],[[{nome:'Grazing para 4',pedidos:5}],[]],'mais_compra_por_numero_de_pedidos');
+ igual(daAna.pedidos.filter(p=>!p.compra).map(p=>[Number(p.numero)-base,p.status]),[[200,'cancelled'],[4,'cancelled']],'cancelado_aparece_sem_contar');
+ igual(daAna.pedidos[0].agendamento,'Entrega marcada para 17/10/2026 (sábado), das 15h às 16h','entrega_por_extenso');
+ igual([daAna.conferidoEm!==null,JSON.stringify(daAna).includes('999990001')],[true,false],'data_da_conferencia_e_sem_telefone');
+ const semTelefone=await comercial.historico(pessoa,await conversaDe('instagram:'+numeroCanal,ana));igual([semTelefone.estado,semTelefone.totalPedidos],['sem_telefone',0],'instagram_nao_usa_o_cadastro');
+ const semPedido=await comercial.historico(pessoa,await conversaDe(`whatsapp:${numeroCanal}:5531900000000`,''));igual([semPedido.estado,semPedido.totalPedidos,semPedido.resumo.desde],['consultado',0,null],'cliente_sem_pedido');
+ const negado=new ServicoComercialOperacao({repo:new RepositorioOperacaoPg(pool,(async(_i:unknown,acao:string)=>acao!=='contatos.visualizar') as never,()=>'operacao','/tmp/ensaio-historico-cliente'),empresaId});await assert.rejects(negado.historico(pessoa,await conversaDe(`whatsapp:${numeroCanal}1:${ana}`,ana)),/OPERACAO_ACESSO_NEGADO/);provas++;
  // 7. Com o volume da loja, a consulta usa o índice.
  await pool.query("INSERT INTO atendimento_operacao.woo_historico(empresa_id,external_id,telefone,status,criado_em,modificado_em,itens) SELECT $1,(90000000+n)::text,'55119'||lpad((10000000+n%8400)::text,8,'0'),'completed',now(),now(),'[]' FROM generate_series(1,15000) n",[empresaId]);await pool.query('ANALYZE atendimento_operacao.woo_historico');
  const plano=JSON.stringify((await pool.query('EXPLAIN (FORMAT JSON) SELECT * FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) ORDER BY criado_em DESC',[empresaId,variantesTelefone(ana)])).rows);
  igual(plano.includes('woo_historico_telefone')&&!plano.includes('Seq Scan'),true,'consulta_usa_indice');
+ // Telefone com mais pedidos do que a conta lê: avisa que é parcial e mostra os 50 mais recentes.
+ await pool.query("INSERT INTO atendimento_operacao.woo_historico(empresa_id,external_id,telefone,status,criado_em,modificado_em,valor,itens) SELECT $1,(80000000+n)::text,'5541900000000','completed',now()-n*interval '1 hour',now(),10,'[]' FROM generate_series(1,1001) n",[empresaId]);
+ const muitos=await comercial.historico(pessoa,await conversaDe(`whatsapp:${numeroCanal}:5541900000000`,''));igual([muitos.parcial,muitos.totalPedidos,muitos.pedidos.length,muitos.pedidos[0].numero,muitos.resumo.total],[true,1000,50,'80000001','10000.00'],'muitos_pedidos');
  // 8. Permissões: o serviço lê e grava, sem apagar; o backup só lê.
  const podem=async(papel:string)=>(await pool.query("SELECT t,array_agg(p ORDER BY p) p FROM unnest(ARRAY['woo_historico','woo_historico_carga']) t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) p WHERE has_table_privilege($1,'atendimento_operacao.'||t,p) GROUP BY t ORDER BY t",[papel])).rows.map(r=>r.p.join());
  igual(await podem('donatella_operacao_app'),['INSERT,SELECT,UPDATE','INSERT,SELECT,UPDATE'],'permissoes_do_servico');igual(await podem('donatella_operacao_backup'),['SELECT','SELECT'],'permissoes_do_backup');

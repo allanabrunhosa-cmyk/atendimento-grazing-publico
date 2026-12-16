@@ -2,7 +2,9 @@ import 'server-only';
 import type {PoolClient} from 'pg';
 import type {RepositorioOperacaoPg} from './operacao-repositorio-pg';
 import {objetoOperacao} from './operacao-tipos';
-import {entregaPedidoWoo,horarioEntregaWoo} from './operacao-woocommerce-automacoes';
+import {entregaPedidoWoo,horarioEntregaWoo,textoAgendamentoWoo} from './operacao-woocommerce-automacoes';
+import type {HistoricoClienteResposta} from './comercial-tipos';
+import {variantesTelefone} from './operacao-chamado-humano';
 import {criarLeitorPedidosWoo,instanteGmt,pedidoQuadro,textoWoo,type CredenciaisQuadroWoo} from './operacao-pipeline';
 
 /** Histórico de pedidos do site por telefone (SQL 049). Só o mínimo: sem nome, e-mail,
@@ -102,4 +104,33 @@ export class CargaHistoricoWoo{
   const r=(await this.op.repo.transacao(tx=>tx.query<{pedidos:string;sem_telefone:string;telefones:string}>('SELECT count(*) pedidos,count(*) FILTER(WHERE telefone IS NULL) sem_telefone,count(DISTINCT telefone) telefones FROM atendimento_operacao.woo_historico WHERE empresa_id=$1',[this.op.empresaId]))).rows[0];
   return {pedidos:Number(r.pedidos),semTelefone:Number(r.sem_telefone),telefones:Number(r.telefones)};
  }
+}
+
+/** Situações que não são compra: cancelado, estornado, chargeback, proposta negada, sem pagamento e orçamento. */
+const STATUS_SEM_COMPRA=new Set(['cancelled','refunded','failed','negado','pending','on-hold']);
+/** "Produto Externo": linha de descartáveis e bandejas que a equipe lança no pedido. */
+const PRODUTO_EXTERNO=1227;
+const MAXIMO_LIDO=1000,MAXIMO_MOSTRADO=50,MAXIMO_PRODUTOS=3;
+export type PedidoLidoHistorico=Pick<PedidoHistorico,'id'|'status'|'criadoEm'|'valor'|'entregaEm'|'entregaHorario'|'modalidade'|'itens'>;
+/** Resumo dos pedidos, do mais novo para o mais antigo. Produto só entra em "mais compra"
+ * quando aparece em dois pedidos ou mais; conta pedidos, não quantidades. */
+export function resumirHistorico(pedidos:PedidoLidoHistorico[]):Pick<HistoricoClienteResposta,'resumo'|'maisComprados'|'levaJunto'|'pedidos'|'totalPedidos'>{
+ const compras=pedidos.filter(p=>!STATUS_SEM_COMPRA.has(p.status)),produtos=new Map<string,{nome:string;pedidos:Set<string>}>();
+ // O nome do produto muda na loja: vale o do pedido mais novo. Produto apagado se agrupa pelo nome.
+ for(const p of compras)for(const i of p.itens){if(i.produtoId===PRODUTO_EXTERNO)continue;const chave=i.produtoId?'id:'+i.produtoId:'nome:'+i.nome.toLocaleLowerCase('pt-BR'),v=produtos.get(chave)??{nome:i.nome,pedidos:new Set<string>()};v.pedidos.add(p.id);produtos.set(chave,v);}
+ // A ordenação é estável: no empate fica na frente o comprado mais recentemente.
+ const repetidos=[...produtos.values()].filter(v=>v.pedidos.size>1).sort((a,b)=>b.pedidos.size-a.pedidos.size),principais=repetidos.slice(0,MAXIMO_PRODUTOS),comPrincipal=new Set(principais.flatMap(v=>[...v.pedidos]));
+ return {
+  resumo:{pedidos:compras.length,total:(compras.reduce((s,p)=>s+Math.round(Number(p.valor??0)*100),0)/100).toFixed(2),desde:compras.at(-1)?.criadoEm??null},
+  maisComprados:principais.map(v=>({nome:v.nome,pedidos:v.pedidos.size})),
+  levaJunto:repetidos.slice(MAXIMO_PRODUTOS).filter(v=>[...v.pedidos].every(id=>comPrincipal.has(id))).slice(0,MAXIMO_PRODUTOS).map(v=>v.nome),
+  pedidos:pedidos.slice(0,MAXIMO_MOSTRADO).map(p=>({numero:p.id,data:p.criadoEm,status:p.status,compra:!STATUS_SEM_COMPRA.has(p.status),valor:p.valor,agendamento:textoAgendamentoWoo(p.entregaEm,p.modalidade==='entrega'?'delivery':p.modalidade==='retirada'?'takeaway':null,p.entregaHorario),itens:p.itens.map(i=>({nome:i.nome,quantidade:i.quantidade}))})),
+  totalPedidos:pedidos.length,
+ };
+}
+/** Histórico do telefone, com e sem o nono dígito. O telefone vem do canal, nunca da tela. */
+export async function lerHistoricoTx(tx:PoolClient,empresaId:string,telefone:string|null):Promise<HistoricoClienteResposta>{
+ const linhas=telefone?(await tx.query<{id:string;status:string;criado_em:Date;valor:string|null;entrega_em:string|null;entrega_horario:string|null;modalidade:PedidoHistorico['modalidade'];itens:ItemHistorico[]}>(`SELECT external_id id,status,criado_em,valor::text valor,entrega_em::text entrega_em,entrega_horario,modalidade,itens FROM atendimento_operacao.woo_historico WHERE empresa_id=$1 AND telefone=ANY($2::text[]) AND status NOT IN ('trash','draft','auto-draft','checkout-draft') ORDER BY criado_em DESC,external_id DESC LIMIT ${MAXIMO_LIDO+1}`,[empresaId,variantesTelefone(telefone)])).rows:[];
+ const carga=telefone?(await tx.query<{conferida_em:Date|null}>('SELECT conferida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1',[empresaId])).rows[0]:undefined;
+ return {estado:telefone?'consultado':'sem_telefone',...resumirHistorico(linhas.slice(0,MAXIMO_LIDO).map(l=>({id:l.id,status:l.status,criadoEm:l.criado_em.toISOString(),valor:l.valor,entregaEm:l.entrega_em,entregaHorario:l.entrega_horario,modalidade:l.modalidade,itens:l.itens}))),parcial:linhas.length>MAXIMO_LIDO,conferidoEm:carga?.conferida_em?.toISOString()??null};
 }

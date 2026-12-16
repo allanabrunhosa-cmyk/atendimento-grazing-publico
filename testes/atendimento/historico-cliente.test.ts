@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
-import {CAMPOS_PEDIDO_HISTORICO,CargaHistoricoWoo,gravarHistoricoTx,pedidoHistorico,receberPedidoHistoricoTx,type PedidoHistorico} from '../../src/lib/atendimento/operacao-historico-cliente';
+import {CAMPOS_PEDIDO_HISTORICO,CargaHistoricoWoo,gravarHistoricoTx,lerHistoricoTx,pedidoHistorico,receberPedidoHistoricoTx,resumirHistorico,type PedidoHistorico,type PedidoLidoHistorico} from '../../src/lib/atendimento/operacao-historico-cliente';
 import {proximaConferenciaQuadro,RecusaLeituraWooQuadro} from '../../src/lib/atendimento/operacao-pipeline';
 import {agendamentoPedidoWoo,horarioEntregaWoo} from '../../src/lib/atendimento/operacao-woocommerce-automacoes';
 import type {RepositorioOperacaoPg} from '../../src/lib/atendimento/operacao-repositorio-pg';
@@ -137,4 +137,33 @@ describe('gravação',()=>{
   expect(enviados.map(p=>p.status)).toEqual(['completed']);
  });
  it('sem pedidos, não toca no banco',async()=>{const query=vi.fn();expect(await gravarHistoricoTx({query} as never,'grazing',[])).toBe(0);expect(query).not.toHaveBeenCalled();});
+});
+
+describe('o resumo para o atendimento',()=>{
+ const item=(produtoId:number|null,nome:string,quantidade=1)=>({produtoId,variacaoId:null,nome,quantidade});
+ const lido=(n:number,itens:PedidoLidoHistorico['itens'],extra:Partial<PedidoLidoHistorico>={}):PedidoLidoHistorico=>({id:String(9000-n),status:'pedido-entregue',criadoEm:new Date(Date.parse('2026-12-01T12:00:00Z')-n*86400000).toISOString(),valor:'100.10',entregaEm:null,entregaHorario:null,modalidade:null,itens,...extra});
+ it('conta pedidos e não quantidades, com o nome mais novo do produto',()=>{
+  const r=resumirHistorico([lido(1,[item(25,'Grazing para 4')]),lido(2,[item(25,'Grazing para 4 (antigo)',9)]),lido(3,[item(30,'Torta',50)])]);
+  expect(r.maisComprados).toEqual([{nome:'Grazing para 4',pedidos:2}]);expect(r.resumo).toEqual({pedidos:3,total:'300.30',desde:lido(3,[]).criadoEm});
+ });
+ it.each(['cancelled','refunded','failed','negado','pending','on-hold'])('%s aparece na lista, mas não é compra',status=>{
+  const r=resumirHistorico([lido(1,[item(25,'A')],{status}),lido(2,[item(25,'A')]),lido(3,[item(25,'A')],{status})]);
+  expect(r.resumo).toEqual({pedidos:1,total:'100.10',desde:lido(2,[]).criadoEm});expect(r.maisComprados).toEqual([]);expect(r.pedidos.map(p=>p.compra)).toEqual([false,true,false]);expect(r.totalPedidos).toBe(3);
+ });
+ it('deixa de fora o Produto Externo e junta pelo nome o produto apagado da loja',()=>{
+  const r=resumirHistorico([lido(1,[item(1227,'Produto Externo',20),item(null,'Caixa Antiga')]),lido(2,[item(1227,'Produto Externo'),item(null,'caixa antiga')])]);
+  expect(r.maisComprados).toEqual([{nome:'Caixa Antiga',pedidos:2}]);
+ });
+ it('mesmo produto duas vezes no pedido conta uma',()=>{expect(resumirHistorico([lido(1,[item(25,'A'),item(25,'A')])]).maisComprados).toEqual([]);});
+ it('leva junto é o que repete sempre ao lado de um dos três principais',()=>{
+  const principais=[item(1,'P1'),item(2,'P2'),item(3,'P3')],r=resumirHistorico([lido(1,[...principais,item(4,'Frutas')]),lido(2,[...principais,item(4,'Frutas')]),lido(3,[...principais,item(6,'Uma vez só')]),lido(4,[item(5,'Sozinho')]),lido(5,[item(5,'Sozinho')])]);
+  expect(r.maisComprados.map(p=>p.nome)).toEqual(['P1','P2','P3']);expect(r.levaJunto).toEqual(['Frutas']);
+ });
+ it('escreve a entrega como no resto do atendimento e mostra até 50 pedidos',()=>{
+  const r=resumirHistorico([lido(0,[],{entregaEm:'2026-12-19',entregaHorario:'15h - 16h',modalidade:'entrega'}),lido(1,[],{entregaEm:'2026-12-18',modalidade:'retirada'}),...Array.from({length:70},(_,n)=>lido(n+2,[]))]);
+  expect(r.pedidos.slice(0,3).map(p=>p.agendamento)).toEqual(['Entrega marcada para 19/12/2026 (sábado), das 15h às 16h','Retirada na loja marcada para 18/12/2026 (sexta-feira), sem horário no pedido',null]);expect([r.pedidos.length,r.totalPedidos,r.resumo.pedidos]).toEqual([50,72,72]);
+ });
+ it('sem pedidos e sem telefone, não consulta o banco',async()=>{
+  const query=vi.fn();expect(await lerHistoricoTx({query} as never,'grazing',null)).toEqual({estado:'sem_telefone',resumo:{pedidos:0,total:'0.00',desde:null},maisComprados:[],levaJunto:[],pedidos:[],totalPedidos:0,parcial:false,conferidoEm:null});expect(query).not.toHaveBeenCalled();
+ });
 });

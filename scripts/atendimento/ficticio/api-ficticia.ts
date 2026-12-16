@@ -14,6 +14,7 @@ import { cidadesDasRegras, REGRAS_GRAZING_PADRAO, type RegrasGrazingAgente } fro
 import { SKILLS_AGENTE_PADRAO, TOM_AGENTE_PADRAO, PROMPT_CENTRAL_PADRAO, validarPromptCentralAgente, validarRegrasGrazingAgente, skillPermiteAgente, classificarNaConversa, temaPergunta, validarConfiguracaoAgente, validarSkillsAgente, validarTomAgente, type ConfiguracaoAgente, type ConfiguracaoSkillsAgente, type FerramentaSkillAgente, type TomAgente } from '../../../src/lib/atendimento/repositorio-agente-pg';
 import { validarConfiguracaoFollowup, type ConfiguracaoFollowup } from '../../../src/lib/atendimento/operacao-followup';
 import { statusErroOperacao } from '../../../src/lib/atendimento/operacao-status-erro';
+import { resumirHistorico } from '../../../src/lib/atendimento/operacao-historico-cliente';
 import { ETAPAS_QUADRO, type ChaveEtapaQuadro } from '../../../src/lib/atendimento/operacao-pipeline';
 import { VALOR_EM_DINHEIRO, type FerramentaIA, type FonteIA, type TarefaIA, type TemaIA } from '../../../src/lib/atendimento/ia-orquestrador';
 import { criarConversaIA, MODELOS_CONVERSA, type IaFicticia } from './conversa-ia';
@@ -24,7 +25,7 @@ import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
 import { criarDisparosFicticios } from './disparos-ficticios';
 import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
 import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../../src/lib/atendimento/ia-falhas';
-import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
+import { COLEGA_FICTICIO, EMPRESA_FICTICIA, EQUIPE_FICTICIA, FONTES_FICTICIAS, PRODUTOS_FICTICIOS, SITE_FICTICIO, USUARIO_FICTICIO, conversasFicticias, historicosFicticios, type ProdutoFicticio, type ConversaFicticia, type MensagemFicticia } from './dados-ficticios';
 
 /** API do painel para o ambiente fictício local (npm run dev:ficticio).
  * Tudo fica em memória e some ao reiniciar. Não há banco, login do HUB, IA,
@@ -232,6 +233,8 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
 
   // Dois chamados fictícios nas primeiras conversas com a Donatella; somem quando alguém assume.
   const inicioChamados = agora().getTime();
+  const historicosLoja = historicosFicticios(agora());
+  const historicoCliente = (id: string | null) => { const c = conversa(id); return { estado: c.telefone ? 'consultado' as const : 'sem_telefone' as const, ...resumirHistorico(historicosLoja[c.id] ?? []), parcial: false, conferidoEm: c.telefone ? agora().toISOString() : null }; };
   const chamadosAbertos = () => conversas.filter(c => c.estado === 'ia' && c.id !== 'demo-conversa-carla').slice(0, 2).map((c, i) => ({ id: '00000000-0000-4000-a000-00000000000' + (i + 1), conversaId: c.id, nome: c.nome, equipe: i === 0 ? 'comercial' as const : 'suporte' as const, motivo: i === 0 ? 'PEDIDO_CORPORATIVO' : 'SEM_FONTE_VIGENTE', resumo: i === 0 ? 'Pedido corporativo: “Preciso de um café da manhã para 40 pessoas na empresa dia 12”' : 'Dúvida sem resposta: “O pedido que chegou hoje veio sem os talheres, como resolvo?”', abertoEm: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString(), avisos: [{ etapa: 'aviso' as const, destino: i === 0 ? 'comercial' as const : 'suporte' as const, estado: 'enfileirado' as const, em: new Date(inicioChamados - (i === 0 ? 4 : 18) * 60000).toISOString() }] }));
   // Dúvidas ao consultor: celular e template fictícios; uma dúvida de exemplo espera a resposta.
   let duvidasCfg: EntradaDuvidas = { habilitado: false, telefone: '', modeloNome: '', esperaMin: 10, diretoEquipe: ['revisao'] }, versaoDuvidas = 0, nomeDelegado: string | null = null;
@@ -458,7 +461,13 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
       if (path === '/atalhos') return atalhos;
       if (path === '/comercial/status') return { estado: 'nao_configurado', ultimoSucessoEm: null, ultimaTentativaEm: null, vinculosPendentes: 0, produtosVinculados: 0, detalhe: 'Ambiente fictício: catálogo e pedidos do site não são consultados.' };
       if (path === '/comercial/produtos') return { produtos: [], consultadoEm: agora().toISOString(), avisos: ['Ambiente fictício: o catálogo do site não é consultado.'], mais: false };
-      if (path === '/comercial/pedidos') return { estado: 'indisponivel', pedidos: [], consultadoEm: null, mensagem: 'Ambiente fictício: pedidos do site não são consultados.' };
+      if (path === '/comercial/historico') return historicoCliente(u.searchParams.get('conversaId'));
+      if (path === '/comercial/pedidos') {
+        const numero = (u.searchParams.get('numero') ?? '').replace(/^#/, ''), em = agora().toISOString();
+        const achados = historicoCliente(u.searchParams.get('conversaId')).pedidos.filter(p => p.numero === numero);
+        if (!achados.length) return { estado: 'verificacao_necessaria', pedidos: [], consultadoEm: null, mensagem: 'Não foi possível confirmar um pedido do site para este contato. Peça apoio à equipe. Pedidos de outros canais podem existir.' };
+        return { estado: 'consultado', pedidos: achados.map(p => ({ numero: p.numero, data: p.data, status: { codigo: p.status, rotulo: p.status, interpretacao: null }, itens: p.itens, modalidadeEntrega: 'nao_informada', agendamento: p.agendamento, rastreio: null, consultadoEm: em })), consultadoEm: em, mensagem: null };
+      }
       if (path === '/mensagens/estado') { const m = mensagens.find(v => v.id === u.searchParams.get('mensagemId') && v.conversaId === u.searchParams.get('conversaId')) ?? falha('OPERACAO_MENSAGEM_AUSENTE'); return { mensagemId: m.id, intencaoId: null, estado: m.estado, falhaCodigo: null, podeTentarNovamente: false }; }
       return undefined;
     }

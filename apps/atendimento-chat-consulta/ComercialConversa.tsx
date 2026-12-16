@@ -1,9 +1,10 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Copy,ExternalLink,Link,PackageSearch,RefreshCw,ShoppingBag} from 'lucide-react';
+import {Copy,ExternalLink,Link,PackageSearch,RefreshCw} from 'lucide-react';
 import {CampoBusca} from '../../src/components/campo-busca';
-import {ErroOperacao,limparTextoOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
-import {criarClienteComercial,type ProdutoComercial,type ProdutosComerciaisResposta,type PedidosComerciaisResposta,type StatusComercial} from './comercial-api';
+import {limparTextoOperacao,type ClienteOperacao} from './operacao-api';
+import {criarClienteComercial,erroConsulta,type ProdutoComercial,type ProdutosComerciaisResposta,type StatusComercial} from './comercial-api';
 import type {PrecoSiteComercial} from '../../src/lib/atendimento/comercial-tipos';
+import {HistoricoCliente} from './HistoricoCliente';
 import './ComercialConversa.css';
 
 type Props={cliente:ClienteOperacao;conversaId:string;podeConsultarProdutos:boolean;podeConsultarPedidos:boolean;podeInserir:boolean;inserir:(texto:string)=>boolean|void|Promise<boolean|void>};
@@ -14,31 +15,24 @@ export function precoSiteComercial(p:PrecoSiteComercial|null){if(!p)return '';co
 export function textoOfertaComercial(p:ProdutoComercial){
  if(!podeOferecer(p)||!p.oferta)return '';return [p.nome,p.motivo,p.oferta.preco?'Preço no site: '+precoSiteComercial(p.oferta.preco):'',p.oferta.tipo==='variavel'?'As opções são escolhidas na página do produto.':'',p.oferta.url].filter(Boolean).join('\n');
 }
-function erroConsulta(e:unknown,alvo:string){return e instanceof ErroOperacao&&(e.codigo==='LOGIN'||e.codigo==='PERMISSAO')?mensagemErroOperacao(e):'Não foi possível consultar '+alvo+' agora. Atualize para tentar novamente.';}
 
 /** As únicas ações preparam texto ou copiam uma URL. Não há envio de mensagem. */
 export default function ComercialConversa({cliente,conversaId,podeConsultarProdutos,podeConsultarPedidos,podeInserir,inserir}:Props){
  const api=useMemo(()=>criarClienteComercial(cliente),[cliente]);
  const [busca,setBusca]=useState({conversaId,texto:''}),[produtos,setProdutos]=useState<{conversaId:string;busca:string;valor:ProdutosComerciaisResposta|null;erro:string;carregando:boolean}|null>(null);
- const [numero,setNumero]=useState({conversaId,texto:''}),[pedidos,setPedidos]=useState<{conversaId:string;numero:string;valor:PedidosComerciaisResposta|null;erro:string;carregando:boolean}|null>(null);
  const [acao,setAcao]=useState<{conversaId:string;produtoId:string|null;erro:string;aviso:string}|null>(null);
- const geracaoProdutos=useRef(0),geracaoPedidos=useRef(0),geracaoAcao=useRef(0),pedidoAtual=useRef<AbortController|null>(null),acaoAtual=useRef<AbortController|null>(null);
- const buscaAtual=busca.conversaId===conversaId?busca.texto:'',numeroAtual=numero.conversaId===conversaId?numero.texto:'',consulta=buscaAtual.trim(),resultado=produtos?.conversaId===conversaId&&produtos.busca===consulta?produtos:null,resultadoPedidos=pedidos?.conversaId===conversaId&&pedidos.numero===numeroAtual?pedidos:null,acaoVisivel=acao?.conversaId===conversaId?acao:null;
+ const geracaoProdutos=useRef(0),geracaoAcao=useRef(0),acaoAtual=useRef<AbortController|null>(null);
+ const buscaAtual=busca.conversaId===conversaId?busca.texto:'',consulta=buscaAtual.trim(),resultado=produtos?.conversaId===conversaId&&produtos.busca===consulta?produtos:null,acaoVisivel=acao?.conversaId===conversaId?acao:null;
  useEffect(()=>{const ticket=++geracaoProdutos.current,controle=new AbortController();if(!podeConsultarProdutos||consulta.length<2)return()=>controle.abort();
   const timer=setTimeout(()=>{setProdutos({conversaId,busca:consulta,valor:null,erro:'',carregando:true});void api.comercialProdutos(consulta,controle.signal).then(valor=>{if(!controle.signal.aborted&&ticket===geracaoProdutos.current)setProdutos({conversaId,busca:consulta,valor,erro:'',carregando:false});}).catch(e=>{if(!controle.signal.aborted&&ticket===geracaoProdutos.current)setProdutos({conversaId,busca:consulta,valor:null,erro:erroConsulta(e,'os produtos'),carregando:false});});},300);
   return()=>{clearTimeout(timer);controle.abort();};
  },[api,conversaId,podeConsultarProdutos,consulta]);
- useEffect(()=>()=>{geracaoPedidos.current++;geracaoAcao.current++;pedidoAtual.current?.abort();acaoAtual.current?.abort();},[conversaId,podeConsultarProdutos,podeConsultarPedidos,podeInserir]);
+ useEffect(()=>()=>{geracaoAcao.current++;acaoAtual.current?.abort();},[conversaId,podeConsultarProdutos,podeInserir]);
  async function copiar(p:ProdutoComercial){if(!podeConsultarProdutos||!podeOferecer(p)||!p.oferta)return;const ticket=++geracaoAcao.current;try{await navigator.clipboard.writeText(p.oferta.url);if(ticket===geracaoAcao.current)setAcao({conversaId,produtoId:null,erro:'',aviso:'Link copiado.'});}catch{if(ticket===geracaoAcao.current)setAcao({conversaId,produtoId:null,erro:'Não foi possível copiar. Selecione o link para copiar manualmente.',aviso:''});}}
  async function preparar(p:ProdutoComercial){
   if(!podeInserir||!podeConsultarProdutos||!podeOferecer(p)||acaoVisivel?.produtoId)return;const controle=new AbortController(),ticket=++geracaoAcao.current;acaoAtual.current?.abort();acaoAtual.current=controle;setAcao({conversaId,produtoId:p.hubId,erro:'',aviso:''});
   try{const valor=await api.comercialProdutos(consulta,controle.signal);if(controle.signal.aborted||ticket!==geracaoAcao.current)return;setProdutos({conversaId,busca:consulta,valor,erro:'',carregando:false});const atual=valor.produtos.find(v=>v.hubId===p.hubId&&v.oferta?.produtoId===p.oferta?.produtoId&&v.oferta?.variacaoId===p.oferta?.variacaoId);if(!atual||!podeOferecer(atual))throw Error('OFERTA_ALTERADA');const texto=textoOfertaComercial(atual);if(!texto)throw Error('OFERTA_INDISPONIVEL');if(await inserir(texto)===false)throw Error('RASCUNHO_NAO_ALTERADO');if(!controle.signal.aborted&&ticket===geracaoAcao.current)setAcao({conversaId,produtoId:null,erro:'',aviso:'Produto inserido no rascunho. Revise a mensagem antes de enviar.'});}
   catch(e){if(!controle.signal.aborted&&ticket===geracaoAcao.current)setAcao({conversaId,produtoId:null,erro:e instanceof Error&&e.message==='RASCUNHO_NAO_ALTERADO'?'O texto não foi inserido. Confira o rascunho e o limite da mensagem.':e instanceof Error&&e.message==='OFERTA_ALTERADA'?'A oferta mudou. Confira as opções disponíveis antes de inserir.':erroConsulta(e,'a oferta do site'),aviso:''});}
- }
- async function atualizarPedidos(){
-  if(!podeConsultarPedidos)return;const controle=new AbortController(),ticket=++geracaoPedidos.current;pedidoAtual.current?.abort();pedidoAtual.current=controle;setPedidos({conversaId,numero:numeroAtual,valor:null,erro:'',carregando:true});
-  try{const valor=await api.comercialPedidos(conversaId,numeroAtual,controle.signal);if(!controle.signal.aborted&&ticket===geracaoPedidos.current)setPedidos({conversaId,numero:numeroAtual,valor,erro:'',carregando:false});}
-  catch(e){if(!controle.signal.aborted&&ticket===geracaoPedidos.current)setPedidos({conversaId,numero:numeroAtual,valor:null,erro:erroConsulta(e,'os pedidos do site'),carregando:false});}
  }
  return <div className="comercial-conversa">
   <section className="detail-section comercial-produtos" aria-label="Produtos do HUB e links do site"><h2><PackageSearch size={18} aria-hidden="true"/>Produtos e links do site</h2>{!podeConsultarProdutos?<p className="muted">Sua conta não tem permissão para consultar produtos neste atendimento.</p>:<>
@@ -53,14 +47,7 @@ export default function ComercialConversa({cliente,conversaId,podeConsultarProdu
     {(resultado.valor.mais||resultado.valor.produtos.length>3)&&<p className="muted">Mostrando até 3 opções. Refine a busca para encontrar outras.</p>}{resultado.valor.avisos.map((v,i)=><p key={i} className="muted">{v}</p>)}
    </>}{acaoVisivel?.erro&&<p className="comercial-erro" role="alert">{acaoVisivel.erro}</p>}{acaoVisivel?.aviso&&<p role="status">{acaoVisivel.aviso}</p>}
   </>}</section>
-  <section className="detail-section comercial-pedidos" aria-label="Pedidos do site"><div className="toolbar"><h2><ShoppingBag size={18} aria-hidden="true"/>Pedidos do site</h2><span className="flex-spacer"/><button type="button" className="btn icon" aria-label="Atualizar pedidos do site" title="Atualizar pedidos do site" disabled={!podeConsultarPedidos||resultadoPedidos?.carregando} onClick={()=>void atualizarPedidos()}><RefreshCw size={17} aria-hidden="true"/></button></div>{!podeConsultarPedidos?<p className="muted">Sua conta não tem permissão para consultar pedidos nesta conversa.</p>:<>
-   <label>Número visível do pedido (opcional)<input className="field" autoComplete="off" maxLength={40} value={numeroAtual} onChange={e=>{setNumero({conversaId,texto:e.target.value.replace(/[^A-Za-z0-9#_-]/g,'').slice(0,40)});geracaoPedidos.current++;pedidoAtual.current?.abort();}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void atualizarPedidos();}}}/></label>
-   {!resultadoPedidos?<p className="muted">Atualize para consultar os pedidos autorizados desta conversa.</p>:resultadoPedidos.carregando?<p role="status">Consultando pedidos do site…</p>:resultadoPedidos.erro?<p className="comercial-erro" role="alert">{resultadoPedidos.erro}</p>:resultadoPedidos.valor&&<>
-    {resultadoPedidos.valor.mensagem&&<p role="status">{resultadoPedidos.valor.mensagem}</p>}{resultadoPedidos.valor.estado==='consultado'&&!resultadoPedidos.valor.pedidos.length&&<p>Nenhum pedido do site localizado para esta consulta. Pedidos de outros canais podem existir.</p>}
-    {resultadoPedidos.valor.pedidos.map(p=><article className="comercial-pedido" key={p.numero}><h3>Pedido {p.numero}</h3><span className="chip">{p.status.rotulo}</span>{p.status.interpretacao&&<p>{p.status.interpretacao}</p>}<p className="muted">Pedido em {data(p.data)}.</p><ul>{p.itens.map((v,i)=><li key={i}>{v.quantidade} × {v.nome}</li>)}</ul>{p.modalidadeEntrega!=='nao_informada'&&<p>{p.modalidadeEntrega==='retirada'?'Retirada':'Entrega'}</p>}{p.agendamento&&<p>Agendamento: {p.agendamento}</p>}{p.rastreio&&<p>Rastreio: {p.rastreio}</p>}<small>Consultado em <time dateTime={p.consultadoEm}>{data(p.consultadoEm)}</time>.</small></article>)}
-    {resultadoPedidos.valor.consultadoEm&&<p className="muted">Consulta concluída em {data(resultadoPedidos.valor.consultadoEm)}.</p>}
-   </>}
-  </>}</section>
+  <HistoricoCliente key={conversaId} cliente={cliente} conversaId={conversaId} podeConsultar={podeConsultarPedidos}/>
  </div>;
 }
 

@@ -9,3 +9,7 @@ export type ProdutosComerciaisResposta={produtos:ProdutoComercial[];consultadoEm
 export type PedidoSiteComercial={numero:string;data:string;status:{codigo:string;rotulo:string;interpretacao:string|null};itens:{nome:string;quantidade:number}[];modalidadeEntrega:'entrega'|'retirada'|'nao_informada';agendamento:string|null;rastreio:string|null;consultadoEm:string};
 export type PedidosComerciaisResposta={estado:'consultado'|'verificacao_necessaria'|'indisponivel';pedidos:PedidoSiteComercial[];consultadoEm:string|null;mensagem:string|null};
 export type StatusComercial={estado:'conectado'|'parcial'|'indisponivel'|'nao_configurado';ultimoSucessoEm:string|null;ultimaTentativaEm:string|null;vinculosPendentes:number;produtosVinculados:number;detalhe:string|null};
+/** Histórico do cliente: pedidos do site feitos com o telefone do WhatsApp da conversa.
+ * `resumo` conta só compra; `pedidos` traz os mais recentes, inclusive os que não viraram compra. */
+export type PedidoHistoricoCliente={numero:string;data:string;status:string;compra:boolean;valor:string|null;agendamento:string|null;itens:{nome:string;quantidade:number}[]};
+export type HistoricoClienteResposta={estado:'consultado'|'sem_telefone';resumo:{pedidos:number;total:string;desde:string|null};maisComprados:{nome:string;pedidos:number}[];levaJunto:string[];pedidos:PedidoHistoricoCliente[];totalPedidos:number;/** Só os pedidos mais recentes entraram na conta. */parcial:boolean;/** Última conferência com a loja; nula enquanto a carga inicial não terminou. */conferidoEm:string|null};

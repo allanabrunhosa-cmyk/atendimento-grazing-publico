@@ -238,7 +238,7 @@ export function criarClienteOperacao(buscar:typeof fetch=fetch,ambiente:'operaca
    if(!['/atalhos/salvar','/atalhos/excluir'].includes(caminho))throw new ErroOperacao('INVALIDO');
    try{return await pedido(caminho,'POST',dados);}catch(e){if(!(e instanceof ErroOperacao)||e.codigo==='INVALIDO'&&e.status===0)throw new ErroOperacao('RESULTADO_INCERTO');throw e;}
   },
-  async consultarComercial(caminho:string,signal?:AbortSignal){if(!/^\/comercial\/(status|produtos|pedidos)(?:\?|$)/.test(caminho))throw new ErroOperacao('INVALIDO');return pedido(caminho,'GET',undefined,signal);},
+  async consultarComercial(caminho:string,signal?:AbortSignal){if(!/^\/comercial\/(status|produtos|pedidos|historico)(?:\?|$)/.test(caminho))throw new ErroOperacao('INVALIDO');return pedido(caminho,'GET',undefined,signal);},
   observarChat(avisar:(novaMensagem?:boolean)=>void,conexao:(ativa:boolean)=>void,falhar:(e:unknown)=>void){
   if(typeof EventSource==='undefined'||buscar!==fetch)return ()=>{};
   const eventos=new EventSource(base+'/eventos'+(ambiente==='ensaio'?'?ambiente=ensaio':''));

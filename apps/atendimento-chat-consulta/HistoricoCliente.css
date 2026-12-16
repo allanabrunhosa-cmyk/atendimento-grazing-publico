@@ -1,0 +1,20 @@
+.historico-cliente,.historico-grupo,.historico-pedidos,.historico-encontrado{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
+.historico-cliente :is(p,h3,ul,dl){margin:0}.historico-cliente h3{font-size:13px;font-weight:700}.historico-grupo{gap:8px}
+.historico-cliente small{color:var(--muted-foreground);font-size:11px;line-height:1.5}
+.historico-resumo{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:8px 12px;padding:10px 12px;border-radius:10px;background:var(--surface)}
+.historico-resumo dt{color:var(--muted-foreground);font-size:11px}.historico-resumo dd{margin:2px 0 0;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.historico-produtos{display:grid;gap:10px;padding:0;list-style:none}.historico-produtos li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;line-height:1.4}
+.historico-produtos i{grid-column:1/-1;height:5px;border-radius:999px;background:color-mix(in srgb,var(--muted-foreground) 18%,var(--card));overflow:hidden}.historico-produtos b{display:block;height:100%;border-radius:inherit;background:var(--primary)}
+.historico-pedidos{border:1px solid var(--border);border-radius:10px}.operacao-chat .historico-pedidos details{padding:0 12px;font-size:12px}.historico-pedidos details+details{border-top:1px solid var(--border)}
+.historico-pedidos summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:10px 0;font-variant-numeric:tabular-nums}.historico-pedidos summary span:first-child{flex:1 0 auto}
+.historico-pedidos summary::before{content:'';flex:none;width:6px;height:6px;border:solid var(--muted-foreground);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}.historico-pedidos details[open]>summary::before{transform:rotate(45deg)}.historico-pedidos summary::-webkit-details-marker{display:none}
+.historico-pedidos summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:6px}
+.historico-cliente ul:not(.historico-produtos){padding-left:18px;line-height:1.5;list-style:disc}.historico-pedidos details>.muted{padding:6px 0 12px}
+.operacao-chat .chip.historico-situacao{padding:3px 8px;font-size:11px;line-height:1.4;white-space:nowrap}
+.operacao-chat .chip.historico-situacao[data-situacao=pedido-entregue],.operacao-chat .chip.historico-situacao[data-situacao=retirado-entrega]{color:var(--success);background:color-mix(in srgb,var(--success) 14%,var(--card));border-color:transparent}
+.operacao-chat .chip.historico-situacao:is([data-situacao=cancelled],[data-situacao=refunded],[data-situacao=failed],[data-situacao=negado]){color:var(--muted-foreground);background:var(--surface);border-color:var(--border)}
+.historico-acoes{display:flex;flex-wrap:wrap;gap:8px}.historico-acoes .btn{flex:1 1 130px}
+.historico-busca{display:flex;align-items:end;gap:8px}.historico-busca label{display:grid;gap:6px;flex:1;min-width:0;font-size:12px}.historico-busca .field{width:100%;min-width:0}
+.historico-encontrado{gap:8px;padding:12px;border:1px solid var(--border);border-radius:10px}.historico-encontrado h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.historico-pedidos summary .historico-situacao{margin-left:auto}
+@media(prefers-reduced-motion:reduce){.historico-pedidos summary::before{transition:none}}

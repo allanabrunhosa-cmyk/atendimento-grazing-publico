@@ -15,6 +15,7 @@ export const pedidoWoo=(extra:Record<string,unknown>={})=>({id:71,number:'LOJA-0
  * produção continua responsável por autorização, transação, hash e ledger. */
 export function ambienteComercial(opcoes:{produtos?:ProdutoHubLeitura[];woo?:boolean;anuncio?:Record<string,unknown>;resolverWoo?:(u:URL,o:RequestInit)=>Response|Promise<Response>}={}){
  let cfg:{conteudo:{vinculos:VinculoProdutoComercial[]};versao:number}|null=null,contexto:{contato_id:string;identidade_canal:string;telefone:string;memoria:Record<string,unknown>}|null={contato_id:contatoId,identidade_canal:'whatsapp:12345678901:5511990000001',telefone:'5511990000001',memoria:{wooVinculoConfirmado:true,wooClienteId:0,wooPedidoId:71}};
+ let linhasHistorico:Record<string,unknown>[]=[],telefonesHistorico:unknown=null;
  let historicos:{external_id:string}[]=[],responderLoja=true,valorPreco='49.90',clock=Date.parse('2026-10-20T12:00:00Z');
  let comandos=new Map<string,{autor_id:string;hash:string;resultado:unknown}>(),auditorias:unknown[][]=[];
  const direitos=new Set<AcaoOperacao>(['consultar','contatos.visualizar','configuracao.visualizar','configurar']),sqls:string[]=[];
@@ -29,6 +30,8 @@ export function ambienteComercial(opcoes:{produtos?:ProdutoHubLeitura[];woo?:boo
   else if(sql.includes("FROM atendimento_operacao.configuracao WHERE chave='woo_catalogo_vinculos'"))rows=cfg?[cfg]:[];
   else if(sql.includes('FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato'))rows=contexto?[contexto]:[];
   else if(sql.includes('FROM atendimento_operacao.woo_pedido'))rows=historicos;
+  else if(sql.includes('FROM atendimento_operacao.woo_historico_carga'))rows=[{conferida_em:new Date(clock)}];
+  else if(sql.includes('FROM atendimento_operacao.woo_historico')){telefonesHistorico=args[1];rows=linhasHistorico;}
   else throw Error('SQL_NAO_PREVISTO_NO_ENSAIO');
   return {rows,rowCount:rows.length};
  });
@@ -37,5 +40,5 @@ export function ambienteComercial(opcoes:{produtos?:ProdutoHubLeitura[];woo?:boo
  const produtos=opcoes.produtos??[produtoHub()],hub={buscar:vi.fn(async()=>({produtos,mais:false})),obter:vi.fn(async(id:string)=>produtos.find(p=>p.id===id)??null)};
  const transporteWoo=vi.fn<typeof fetch>(async(input,init)=>{const u=new URL(String(input)),o=init??{};if(o.method==='HEAD')return new Response(null,{status:responderLoja?200:503});if(!responderLoja)return new Response(null,{status:503});if(opcoes.resolverWoo)return opcoes.resolverWoo(u,o);if(u.pathname.includes('/products/'))return Response.json(anuncioWoo({...opcoes.anuncio,price:valorPreco}));if(u.pathname.endsWith('/products'))return Response.json(opcoes.anuncio?[anuncioWoo({...opcoes.anuncio,price:valorPreco})]:[]);if(u.pathname.includes('/orders/'))return Response.json(pedidoWoo({id:Number(u.pathname.split('/').at(-1))}));if(u.pathname.endsWith('/orders'))return Response.json([]);throw Error('HTTP_FORA_ESCOPO_FICTICIO');});
  const servico=new ServicoComercialOperacao({repo,empresaId:'grazing',hub,...(opcoes.woo===false?{}:{woo:configWoo,transporteWoo}),agora:()=>clock});
- return {repo,servico,hub,transporteWoo,direitos,sqls,setVinculos:(v:VinculoProdutoComercial[],versao=1)=>{cfg={conteudo:{vinculos:v},versao};},setContexto:(c:typeof contexto)=>{contexto=c;},contexto:()=>contexto!,setHistoricos:(ids:number[])=>{historicos=ids.map(id=>({external_id:String(id)}));},setLoja:(v:boolean)=>{responderLoja=v;},setPreco:(v:string)=>{valorPreco=v;},avancarTempo:()=>{clock+=2000;},snapshot:()=>structuredClone({cfg,comandos:[...comandos],auditorias})};
+ return {repo,servico,hub,transporteWoo,direitos,sqls,setVinculos:(v:VinculoProdutoComercial[],versao=1)=>{cfg={conteudo:{vinculos:v},versao};},setContexto:(c:typeof contexto)=>{contexto=c;},contexto:()=>contexto!,setHistoricos:(ids:number[])=>{historicos=ids.map(id=>({external_id:String(id)}));},setLinhasHistorico:(v:Record<string,unknown>[])=>{linhasHistorico=v;},telefonesHistorico:()=>telefonesHistorico,setLoja:(v:boolean)=>{responderLoja=v;},setPreco:(v:string)=>{valorPreco=v;},avancarTempo:()=>{clock+=2000;},snapshot:()=>structuredClone({cfg,comandos:[...comandos],auditorias})};
 }

@@ -1,3 +1,5 @@
+import type { PedidoLidoHistorico } from '../../../src/lib/atendimento/operacao-historico-cliente';
+
 /** Dados de exemplo do ambiente fictício local. Nomes, telefones (DDD 00) e
  * textos são inventados; nada aqui vem da operação real. */
 export const EMPRESA_FICTICIA = 'demo-grazing';
@@ -70,3 +72,21 @@ export const FONTES_FICTICIAS: { pergunta: string; resposta: string; categoria: 
   { pergunta: 'Vocês emitem nota fiscal?', resposta: 'Texto de exemplo: a nota fiscal é enviada junto com a confirmação do pedido.', categoria: 'procedimento', aprovada: false },
   { pergunta: 'Atendem eventos corporativos?', resposta: 'Texto de exemplo: eventos corporativos são orçados pela equipe comercial.', categoria: 'procedimento', aprovada: false },
 ];
+
+/** Pedidos inventados para a seção "Histórico do cliente", do mais novo para o mais antigo. */
+export function historicosFicticios(agora: Date): Record<string, PedidoLidoHistorico[]> {
+  const TABUA_4 = [25, 'Tábua Exemplo para 4'], TABUA_10 = [26, 'Mesa Exemplo para 10'], BRIE = [27, 'Brie Folhado Exemplo com Mel'], FRUTAS = [28, 'Pote de frutas frescas (exemplo)'];
+  const pedido = (id: number, dias: number, entregaEmDias: number, valor: string, status: string, produtos: (number | string)[][], horario: string | null = '15h - 16h', modalidade: 'entrega' | 'retirada' = 'entrega'): PedidoLidoHistorico => ({ id: String(id), status, criadoEm: minutos(agora, dias * 1440), valor, entregaEm: minutos(agora, (dias - entregaEmDias) * 1440).slice(0, 10), entregaHorario: horario, modalidade, itens: produtos.map(([produtoId, nome, quantidade = 1]) => ({ produtoId: Number(produtoId), variacaoId: null, nome: String(nome), quantidade: Number(quantidade) })) });
+  return {
+    'demo-conversa-marina': [
+      pedido(90106, 4, 7, '1228.00', 'em-producao', [TABUA_10, BRIE]),
+      pedido(90081, 61, 5, '489.80', 'pedido-entregue', [TABUA_4, FRUTAS]),
+      pedido(90070, 98, 3, '289.90', 'cancelled', [TABUA_4]),
+      pedido(90064, 130, 6, '538.80', 'pedido-entregue', [TABUA_4, BRIE, FRUTAS]),
+      pedido(90052, 212, 4, '890.00', 'retirado-entrega', [TABUA_10], '10h - 11h', 'retirada'),
+      pedido(90037, 355, 8, '579.80', 'pedido-entregue', [[...TABUA_4, 2]]),
+      pedido(90011, 582, 5, '357.60', 'completed', [TABUA_4], null),
+    ],
+    'demo-conversa-joana': [pedido(90098, 12, 9, '289.90', 'pedido-entregue', [TABUA_4])],
+  };
+}
