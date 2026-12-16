@@ -1,0 +1,105 @@
+import 'server-only';
+import type {PoolClient} from 'pg';
+import type {RepositorioOperacaoPg} from './operacao-repositorio-pg';
+import {objetoOperacao} from './operacao-tipos';
+import {entregaPedidoWoo,horarioEntregaWoo} from './operacao-woocommerce-automacoes';
+import {criarLeitorPedidosWoo,instanteGmt,pedidoQuadro,textoWoo,type CredenciaisQuadroWoo} from './operacao-pipeline';
+
+/** Histórico de pedidos do site por telefone (SQL 049). Só o mínimo: sem nome, e-mail,
+ * endereço, documento, observação nem as opções do produto, que podem ter texto do cliente. */
+export type ItemHistorico={produtoId:number|null;variacaoId:number|null;nome:string;quantidade:number};
+export type PedidoHistorico={id:string;telefone:string|null;status:string;criadoEm:string;modificadoEm:string;valor:string|null;entregaEm:string|null;entregaHorario:string|null;modalidade:'entrega'|'retirada'|null;itens:ItemHistorico[]};
+/** Campos pedidos à loja. Os itens e os metadados vêm inteiros porque a loja não recorta
+ * campos dentro de listas; o que não é usado é descartado na hora. */
+export const CAMPOS_PEDIDO_HISTORICO='id,status,total,date_created_gmt,date_modified_gmt,billing.phone,billing.cellphone,billing.country,meta_data,line_items';
+const LIMITE_ITENS=40;
+
+function itensHistorico(v:unknown):ItemHistorico[]{
+ const idWoo=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0?n:null,itens:ItemHistorico[]=[];
+ for(const x of Array.isArray(v)?v:[]){
+  if(itens.length>=LIMITE_ITENS)break;
+  if(!objetoOperacao(x))continue;
+  const nome=textoWoo(x.name,160),q=typeof x.quantity==='string'&&/^\d{1,6}(?:\.\d{1,3})?$/.test(x.quantity)?Number(x.quantity):x.quantity;
+  if(!nome||typeof q!=='number'||!Number.isFinite(q)||q<=0||q>100000)continue;
+  // Produto apagado da loja vem com id 0: fica sem id e se agrupa pelo nome.
+  itens.push({produtoId:idWoo(x.product_id),variacaoId:idWoo(x.variation_id),nome,quantidade:q});
+ }
+ return itens;
+}
+/** O que o histórico guarda de um pedido. Recusa pedido sem número, status ou data. */
+export function pedidoHistorico(v:unknown):PedidoHistorico{
+ const q=pedidoQuadro(v),o=v as Record<string,unknown>,{metodo}=entregaPedidoWoo(o),modificadoEm=instanteGmt(o.date_modified_gmt)??q.criadoEm;
+ if(!q.criadoEm||!modificadoEm)throw Error('HISTORICO_PEDIDO_SEM_DATA');
+ return {id:q.id,telefone:q.telefones[0]??null,status:q.status,criadoEm:q.criadoEm,modificadoEm,valor:q.valor,entregaEm:q.entregaEm,entregaHorario:horarioEntregaWoo(o),modalidade:metodo==='delivery'?'entrega':metodo==='takeaway'?'retirada':null,itens:itensHistorico(o.line_items)};
+}
+/** Rascunho aberto no painel da loja e nunca concluído: sem data de criação, não é pedido. */
+const rascunhoLoja=(v:unknown)=>objetoOperacao(v)&&v.status==='draft';
+/** Pedido recebido pelo webhook. */
+export async function receberPedidoHistoricoTx(tx:PoolClient,empresaId:string,conteudo:unknown):Promise<void>{if(!rascunhoLoja(conteudo))await gravarHistoricoTx(tx,empresaId,[pedidoHistorico(conteudo)]);}
+/** Grava ou atualiza os pedidos. Uma versão mais antiga nunca substitui a mais nova, e
+ * pedido igual ao já guardado não é regravado. Devolve quantas linhas mudaram. */
+export async function gravarHistoricoTx(tx:PoolClient,empresaId:string,pedidos:PedidoHistorico[]):Promise<number>{
+ const unicos=new Map<string,PedidoHistorico>();
+ for(const p of pedidos){const a=unicos.get(p.id);if(!a||a.modificadoEm<=p.modificadoEm)unicos.set(p.id,p);}
+ if(!unicos.size)return 0;
+ return (await tx.query(`INSERT INTO atendimento_operacao.woo_historico AS h(empresa_id,external_id,telefone,status,criado_em,modificado_em,valor,entrega_em,entrega_horario,modalidade,itens)
+ SELECT $1,p.id,p.telefone,p.status,p."criadoEm",p."modificadoEm",p.valor,p."entregaEm",p."entregaHorario",p.modalidade,p.itens
+ FROM jsonb_to_recordset($2::jsonb) AS p(id text,telefone text,status text,"criadoEm" timestamptz,"modificadoEm" timestamptz,valor numeric,"entregaEm" date,"entregaHorario" text,modalidade text,itens jsonb) ORDER BY p.id
+ ON CONFLICT(empresa_id,external_id) DO UPDATE SET telefone=excluded.telefone,status=excluded.status,criado_em=excluded.criado_em,modificado_em=excluded.modificado_em,valor=excluded.valor,entrega_em=excluded.entrega_em,entrega_horario=excluded.entrega_horario,modalidade=excluded.modalidade,itens=excluded.itens,atualizado_em=now()
+ WHERE excluded.modificado_em>=h.modificado_em AND (h.telefone,h.status,h.criado_em,h.modificado_em,h.valor,h.entrega_em,h.entrega_horario,h.modalidade,h.itens) IS DISTINCT FROM (excluded.telefone,excluded.status,excluded.criado_em,excluded.modificado_em,excluded.valor,excluded.entrega_em,excluded.entrega_horario,excluded.modalidade,excluded.itens)`,[empresaId,JSON.stringify([...unicos.values()])])).rowCount??0;
+}
+
+/** Ritmo da carga: uma página de 50 pedidos a cada 5 segundos, para não pesar na loja.
+ * Em dia, uma leitura a cada 30 minutos cobre um webhook que não chegou. */
+export const INTERVALO_PAGINA_HISTORICO_MS=5000,INTERVALO_CONFERENCIA_HISTORICO_MS=30*60*1000;
+const POR_PAGINA=50,FOLGA_MS=2*60*1000;
+export type PassoCargaHistorico={estado:'carregando'|'em_dia';/** A carga inicial terminou neste passo. */concluiuAgora:boolean;lidos:number;gravados:number;recusados:number;ate:string|null};
+type LinhaCarga={cursor_em:Date|null;pagina:number;concluida_em:Date|null};
+/**
+ * Carga do histórico pela loja, só leitura. Anda pela data de alteração do pedido, da mais
+ * antiga para a mais nova: pedido alterado durante a carga vai para o fim da fila e é lido
+ * de novo, então nenhum fica para trás. A mesma leitura, depois de em dia, traz o que
+ * mudou desde a última vez. O ponto da leitura fica no banco e sobrevive a uma publicação.
+ */
+export class CargaHistoricoWoo{
+ private readonly pedidos:(query:Record<string,string>)=>Promise<unknown[]>;
+ constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;woo:CredenciaisQuadroWoo;transporte?:typeof fetch}){this.pedidos=criarLeitorPedidosWoo(op.woo,CAMPOS_PEDIDO_HISTORICO,op.transporte);}
+ /** Lê e grava uma página. */
+ async passo():Promise<PassoCargaHistorico>{
+  const {repo,empresaId}=this.op;
+  const inicio=await repo.transacao(async tx=>{
+   if((await tx.query<{ok:boolean}>("SELECT to_regclass('atendimento_operacao.woo_historico_carga') IS NOT NULL ok")).rows[0]?.ok!==true)throw Error('HISTORICO_TABELA_AUSENTE');
+   await tx.query('INSERT INTO atendimento_operacao.woo_historico_carga(empresa_id) VALUES($1) ON CONFLICT(empresa_id) DO NOTHING',[empresaId]);
+   return (await tx.query<LinhaCarga>('SELECT cursor_em,pagina,concluida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1',[empresaId])).rows[0];
+  });
+  const cursor=inicio.cursor_em?inicio.cursor_em.getTime():null;
+  // O filtro da loja exclui o próprio instante; um segundo antes inclui os pedidos empatados.
+  const lista=await this.pedidos({status:'any',orderby:'modified',order:'asc',per_page:String(POR_PAGINA),page:String(inicio.pagina),...cursor===null?{}:{modified_after:new Date(cursor-1000).toISOString().slice(0,19),dates_are_gmt:'true'}});
+  if(lista.length>POR_PAGINA)throw Error('HISTORICO_PAGINA_INVALIDA');
+  const pedidos:PedidoHistorico[]=[];let recusados=0,ultimo:number|null=null;
+  for(const v of lista){
+   const m=objetoOperacao(v)?instanteGmt(v.date_modified_gmt):null;
+   if(m){const t=Date.parse(m);if(ultimo!==null&&t<ultimo)throw Error('HISTORICO_ORDEM_INVALIDA');ultimo=t;}
+   if(rascunhoLoja(v))continue;
+   try{pedidos.push(pedidoHistorico(v));}catch{recusados++;}
+  }
+  const cheia=lista.length===POR_PAGINA,avancou=ultimo!==null&&(cursor===null||ultimo>cursor);
+  if(cheia&&ultimo===null)throw Error('HISTORICO_PAGINA_SEM_DATA');
+  // Página cheia de pedidos alterados no mesmo segundo: segue para a próxima página. Em dia,
+  // a próxima leitura volta dois minutos, para pegar uma gravação que demorou a aparecer.
+  const proximo=cheia?{cursor:avancou?ultimo:cursor,pagina:avancou?1:inicio.pagina+1}:{cursor:ultimo===null?cursor:ultimo-FOLGA_MS,pagina:1};
+  return repo.transacao(async tx=>{
+   const atual=(await tx.query<LinhaCarga>('SELECT cursor_em,pagina,concluida_em FROM atendimento_operacao.woo_historico_carga WHERE empresa_id=$1 FOR UPDATE',[empresaId])).rows[0];
+   // Durante uma publicação, a versão que sai e a que entra podem ler ao mesmo tempo.
+   if(!atual||(atual.cursor_em?.getTime()??null)!==cursor||atual.pagina!==inicio.pagina)throw Error('HISTORICO_CARGA_CONCORRENTE');
+   const gravados=await gravarHistoricoTx(tx,empresaId,pedidos),concluiuAgora=!cheia&&!atual.concluida_em;
+   await tx.query('UPDATE atendimento_operacao.woo_historico_carga SET cursor_em=$2,pagina=$3,recusados=recusados+$4,concluida_em=CASE WHEN $5 THEN coalesce(concluida_em,now()) ELSE concluida_em END,conferida_em=CASE WHEN $5 THEN now() ELSE conferida_em END WHERE empresa_id=$1',[empresaId,proximo.cursor===null?null:new Date(proximo.cursor).toISOString(),proximo.pagina,recusados,!cheia]);
+   return {estado:cheia?'carregando' as const:'em_dia' as const,concluiuAgora,lidos:lista.length,gravados,recusados,ate:ultimo===null?null:new Date(ultimo).toISOString()};
+  });
+ }
+ /** Totais para conferir a carga contra a loja. Só números: nada de cliente. */
+ async totais():Promise<{pedidos:number;semTelefone:number;telefones:number}>{
+  const r=(await this.op.repo.transacao(tx=>tx.query<{pedidos:string;sem_telefone:string;telefones:string}>('SELECT count(*) pedidos,count(*) FILTER(WHERE telefone IS NULL) sem_telefone,count(DISTINCT telefone) telefones FROM atendimento_operacao.woo_historico WHERE empresa_id=$1',[this.op.empresaId]))).rows[0];
+  return {pedidos:Number(r.pedidos),semTelefone:Number(r.sem_telefone),telefones:Number(r.telefones)};
+ }
+}

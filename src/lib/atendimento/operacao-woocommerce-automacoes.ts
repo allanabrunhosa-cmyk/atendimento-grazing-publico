@@ -33,6 +33,9 @@ export type ConfiguracaoAutomacoesWoo={site:string;segredo:string;webhookIds:str
 /** Leva o pedido recebido ao quadro do Pipeline, na mesma transação. Uma falha no
  * quadro não recusa o webhook: o pedido fica gravado e a conferência pelo site refaz. */
 export type QuadroPedidoWoo=(tx:PoolClient,p:{conteudo:Objeto;contatoId:string|null;ficticio:boolean})=>Promise<{estado:string;codigo?:string}>;
+/** Guarda o pedido recebido no histórico do cliente, também na mesma transação e sem
+ * recusar o webhook se falhar: a conferência pela loja refaz. */
+export type HistoricoPedidoWoo=(tx:PoolClient,conteudo:Objeto)=>Promise<void>;
 type ModeloWoo={id:string;nome:string;idioma:string;estado:string;componentes:unknown};
 type ExecucaoWoo={id:string;empresa_id:string;regra_id:string;external_id:string;event_id:string;target_signature:string;regra_hash:string;payload:Objeto;status_agendado:string;estado:string;intencao_id:string|null;modelo_hash:string|null;config_hash:string|null;variaveis:string[]|null;telefone:string|null};
 type RegraLinha={id:string;conteudo:RegraAutomacaoWoo;hash:string;modelo_id:string};
@@ -78,12 +81,14 @@ export function entregaPedidoWoo(o:Objeto):{dia:string|null;metodo:string|null}{
  const m=metaPedidoWoo(o,'exwfood_order_method');
  return {dia:Number.isSafeInteger(n)&&n>0?new Date(n*1000).toISOString().slice(0,10):null,metodo:typeof m==='string'&&/^[a-z_-]{1,40}$/.test(m)?m:null};
 }
+/** Faixa de horário escolhida no pedido, como o site grava: "15h - 16h". */
+export function horarioEntregaWoo(o:Objeto):string|null{const h=metaPedidoWoo(o,'exwfood_time_deli');return typeof h==='string'?h.replace(/<[^>]*>/g,'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,40).trim()||null:null;}
 /** Entrega marcada, em texto para a equipe e para a Donatella: "Entrega marcada para
  * 17/12/2026 (quinta-feira), das 15h às 16h". Sem dia no pedido, null. */
 export function agendamentoPedidoWoo(o:Objeto):string|null{
  const {dia,metodo}=entregaPedidoWoo(o);if(!dia)return null;
  const semana=new Intl.DateTimeFormat('pt-BR',{timeZone:'UTC',weekday:'long'}).format(new Date(dia+'T00:00:00Z')),[ano,mes,d]=dia.split('-');
- const h=metaPedidoWoo(o,'exwfood_time_deli'),faixa=typeof h==='string'?h.replace(/<[^>]*>/g,'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,40):'';
+ const faixa=horarioEntregaWoo(o)??'';
  const janela=/^([\dh:]{1,6})\s*[-–]\s*([\dh:]{1,6})$/.exec(faixa);
  const tipo=metodo==='takeaway'?'Retirada na loja marcada':metodo==='delivery'?'Entrega marcada':'Data marcada';
  return `${tipo} para ${d}/${mes}/${ano} (${semana})${janela?`, das ${janela[1]} às ${janela[2]}`:faixa?`, horário ${faixa}`:', sem horário no pedido'}`;
@@ -153,7 +158,7 @@ const podeExecutar=(c:ConfiguracaoAutomacoesWoo)=>podeReceber(c)&&c.modo==='oper
 const configHash=(c:ConfiguracaoAutomacoesWoo,numero:string)=>hashWoo({site:siteWoo(c.site),webhookIds:[...c.webhookIds].sort(),numero,ficticio:c.ficticio===true});
 async function exigirBanco(tx:PoolClient,c:ConfiguracaoAutomacoesWoo){const db=(await tx.query('SELECT current_database() nome')).rows[0]?.nome;if(!['donatella_operacao','donatella_ensaio_operacao'].includes(db)||c.ficticio===true&&db!=='donatella_ensaio_operacao')throw Error('WOO_BANCO_RECUSADO');}
 export class ServicoAutomacoesWoo{
- constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;configuracao:()=>ConfiguracaoAutomacoesWoo;identidade?:IdentidadeOperacao;agora?:()=>Date;pipeline?:QuadroPedidoWoo}){if(!campoTexto(op.empresaId,100)||!op.empresaId||!/^\d{5,30}$/.test(op.canalNumeroId))throw Error('WOO_SERVICO_CONFIGURACAO_INVALIDA');}
+ constructor(readonly op:{repo:RepositorioOperacaoPg;empresaId:string;canalNumeroId:string;configuracao:()=>ConfiguracaoAutomacoesWoo;identidade?:IdentidadeOperacao;agora?:()=>Date;pipeline?:QuadroPedidoWoo;historico?:HistoricoPedidoWoo}){if(!campoTexto(op.empresaId,100)||!op.empresaId||!/^\d{5,30}$/.test(op.canalNumeroId))throw Error('WOO_SERVICO_CONFIGURACAO_INVALIDA');}
  private get identidade(){return this.op.identidade??IDENTIDADE_AUTOMACAO_WOO;}
  private agora(){return this.op.agora?.()??new Date();}
  async receber(raw:Buffer,headers:Record<string,string|undefined>){
@@ -178,6 +183,7 @@ export class ServicoAutomacoesWoo{
    }
    const agendadasCrm=cfg.crmHabilitado===false?0:await programarCrmWooTx(tx,{empresaId:this.op.empresaId,externalId:p.id,eventId,topic:h.topic,status:p.status,anterior:anterior?.ultimo_status_processado??null,payload:p.original,agora:this.agora()});
    const pipeline=await this.quadroTx(tx,p.original,anterior?.contato_id??null,cfg.ficticio===true);
+   await this.historicoTx(tx,p.original);
    return {estado:'preservado',agendadas,agendadasCrm,...(pipeline?{pipeline}:{})} as const;
   });
  }
@@ -188,10 +194,19 @@ export class ServicoAutomacoesWoo{
   await tx.query('UPDATE atendimento_operacao.woo_pedido SET contato_id=c.id FROM (SELECT id FROM atendimento_operacao.contato WHERE identidade_canal=ANY($3::text[]) ORDER BY array_position($3::text[],identidade_canal) LIMIT 1) c WHERE empresa_id=$1 AND external_id=$2 AND contato_id IS NULL AND contato_origem_id IS NULL',[this.op.empresaId,pedidoId,identidades]);
  }
  private async quadroTx(tx:PoolClient,conteudo:Objeto,contatoId:string|null,ficticio:boolean){
-  if(!this.op.pipeline)return null;
-  await tx.query('SAVEPOINT quadro_pedido');
-  try{const r=await this.op.pipeline(tx,{conteudo,contatoId,ficticio});await tx.query('RELEASE SAVEPOINT quadro_pedido');return r;}
-  catch(e){await tx.query('ROLLBACK TO SAVEPOINT quadro_pedido');const codigo=e instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'PIPELINE_FALHOU',sqlstate=typeof (e as {code?:unknown})?.code==='string'&&/^[0-9A-Z]{5}$/.test((e as {code:string}).code)?(e as {code:string}).code:null;console.error(JSON.stringify({evento:'pipeline_pedido_falha',codigo,sqlstate,horario:new Date().toISOString()}));return {estado:'falhou',codigo};}
+  const pipeline=this.op.pipeline;if(!pipeline)return null;
+  const r=await this.isoladoTx(tx,'quadro_pedido',()=>pipeline(tx,{conteudo,contatoId,ficticio}),{evento:'pipeline_pedido_falha',codigo:'PIPELINE_FALHOU'});
+  return r.ok?r.valor:{estado:'falhou',codigo:r.codigo};
+ }
+ private async historicoTx(tx:PoolClient,conteudo:Objeto){
+  const historico=this.op.historico;if(historico)await this.isoladoTx(tx,'historico_pedido',()=>historico(tx,conteudo),{evento:'historico_pedido_falha',codigo:'HISTORICO_FALHOU'});
+ }
+ /** Passo complementar do webhook: uma falha desfaz só o passo, vai para o log sem dado do
+  * pedido e o pedido continua gravado. */
+ private async isoladoTx<T>(tx:PoolClient,ponto:'quadro_pedido'|'historico_pedido',passo:()=>Promise<T>,falha:{evento:string;codigo:string}):Promise<{ok:true;valor:T}|{ok:false;codigo:string}>{
+  await tx.query('SAVEPOINT '+ponto);
+  try{const valor=await passo();await tx.query('RELEASE SAVEPOINT '+ponto);return {ok:true,valor};}
+  catch(e){await tx.query('ROLLBACK TO SAVEPOINT '+ponto);const codigo=e instanceof Error&&/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:falha.codigo,sqlstate=typeof (e as {code?:unknown})?.code==='string'&&/^[0-9A-Z]{5}$/.test((e as {code:string}).code)?(e as {code:string}).code:null;console.error(JSON.stringify({evento:falha.evento,codigo,sqlstate,horario:new Date().toISOString()}));return {ok:false,codigo};}
  }
  private async cancelarPedidoTx(tx:PoolClient,pedido:string,regra:string,codigo:string){
   const a=await tx.query("UPDATE atendimento_operacao.woo_execucao e SET estado='cancelada',codigo=$4,atualizada_em=now() WHERE empresa_id=$1 AND external_id=$2 AND regra_id=$3 AND (estado='pendente' OR estado='enfileirada' AND EXISTS(SELECT 1 FROM atendimento_operacao.intencao i WHERE i.id=e.intencao_id AND i.estado='pendente')) RETURNING intencao_id",[this.op.empresaId,pedido,regra,codigo]);
