@@ -29,14 +29,15 @@ const MOTIVOS_EQUIPE: Readonly<Record<string, string>> = {
 };
 
 const texto = (descricao: string) => ({ type: 'string', description: descricao });
-const DEFINICOES: Readonly<Record<NomeConsulta, { descricao: string; parametro?: { nome: string; descricao: string; obrigatorio: boolean } }>> = {
+const DEFINICOES: Readonly<Record<NomeConsulta, { descricao: string; parametro?: { nome: string; descricao: string; obrigatorio: boolean }; /** O que o modelo lê quando a consulta não acha nada. */ vazio?: string }>> = {
   buscar_produtos: {
     descricao: 'Traz do site os detalhes dos produtos: descrição completa, opções que o cliente escolhe, preço atual e link oficial. Use quando precisar explicar o que vem em um produto ou comparar opções. Uma busca curta costuma bastar; se precisar de mais de uma, peça todas de uma vez.',
     parametro: { nome: 'consulta', descricao: 'O que procurar, em poucas palavras: tipo de produto, quantidade de pessoas, ocasião. Ex.: "cesta café da manhã 2 pessoas", "natal".', obrigatorio: true },
   },
   consultar_pedido: {
-    descricao: 'Consulta a situação do pedido do site ligado a este cliente. Só devolve pedido de quem está falando.',
-    parametro: { nome: 'numero', descricao: 'Número do pedido, se o cliente informou. Deixe vazio para o pedido mais recente.', obrigatorio: false },
+    descricao: 'Consulta os pedidos do site feitos com o telefone deste cliente: situação, itens, data e horário de entrega. Não precisa do número do pedido. Só devolve pedido de quem está falando.',
+    parametro: { nome: 'numero', descricao: 'Número do pedido, se ele aparecer na conversa (o cliente informou ou está na mensagem citada). Deixe vazio para os pedidos mais recentes.', obrigatorio: false },
+    vazio: 'Nenhum pedido encontrado com o telefone deste contato. Isso não prova que o pedido não existe: ele pode ter sido feito com outro telefone. Não diga que não há pedido nem sugira que ele não foi finalizado ou pago. Se ainda não tiver o número do pedido, peça só isso. Se o cliente já deu o número, chame a equipe com o motivo falta_informacao.',
   },
   condicoes_entrega: { descricao: 'Texto de apoio da equipe sobre entrega: cidades atendidas, prazos, retirada e pagamento. Se divergir do checkout ou de uma página do site, vale o site.' },
   ler_pagina_site: {
@@ -79,20 +80,28 @@ export function ferramentasConversa(permitidas: readonly NomeConsulta[]): Defini
   }];
 }
 
-type Fala = { autor: 'cliente' | 'humano' | 'ia'; texto: string };
+/** `citada`: a mensagem em cima da qual o cliente respondeu no WhatsApp. */
+type Fala = { autor: 'cliente' | 'humano' | 'ia'; texto: string; citada?: string };
+const emLinha = (v: string, max: number) => { const t = v.replace(/\s+/gu, ' ').trim(); return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t; };
 /** Histórico como diálogo: cliente fala como usuário; Donatella e equipe, como a
- * Grazing. A última mensagem é sempre a pergunta atual do cliente. */
+ * Grazing. A última mensagem é sempre a pergunta atual do cliente. O diálogo precisa
+ * começar pelo cliente: o que a Grazing mandou antes (a notificação do pedido, por
+ * exemplo) entra como contexto da primeira fala dele, entre colchetes. */
 export function mensagensDaConversa(historico: readonly Fala[], pergunta: string): MensagemIA[] {
   const falas = [...historico];
   // O histórico vem até a mensagem de origem, inclusive: ela entra uma vez só, como pergunta.
-  if (falas.at(-1)?.autor === 'cliente') falas.pop();
-  const saida: MensagemIA[] = [];
-  for (const f of [...falas, { autor: 'cliente' as const, texto: pergunta }]) {
-    const conteudo = f.texto.trim();
+  const citadaAgora = falas.at(-1)?.autor === 'cliente' ? falas.pop()?.citada : undefined;
+  const saida: MensagemIA[] = [], antes: string[] = [];
+  for (const f of [...falas, { autor: 'cliente' as const, texto: pergunta, citada: citadaAgora }]) {
+    let conteudo = f.texto.trim();
     if (!conteudo) continue;
     const role = f.autor === 'cliente' ? 'user' as const : 'assistant' as const;
     const ultima = saida.at(-1);
-    if (!ultima && role === 'assistant') continue;
+    if (!ultima && role === 'assistant') { antes.push(emLinha(conteudo, 600)); continue; }
+    const citada = role === 'user' && f.citada ? emLinha(f.citada, 600) : '';
+    if (citada) conteudo = `[O cliente respondeu em cima desta mensagem: "${citada}"]\n${conteudo}`;
+    const anteriores = ultima ? [] : antes.slice(-2).filter(a => !citada || !a.startsWith(citada.slice(0, 300)));
+    if (anteriores.length) conteudo = `${anteriores.map(a => `[Antes, a Grazing tinha enviado: "${a}"]`).join('\n')}\n${conteudo}`;
     if (ultima?.role === role) ultima.content = `${ultima.content}\n${conteudo}`;
     else saida.push({ role, content: conteudo });
   }
@@ -144,6 +153,8 @@ Como você trabalha:
 - Para listar o que existe (por exemplo, os produtos de uma categoria ou de uma ocasião), o catálogo abaixo basta. Use a busca de produtos quando precisar dos detalhes: o que vem no produto, opções que o cliente escolhe, o que dá para personalizar.
 - O conhecimento da equipe e o cadastro interno só completam o que o site não disser. Se houver diferença, vale o site.
 - Você também consulta o pedido do cliente, as condições de entrega e os horários. Consulte antes de falar de prazo, entrega para um endereço ou situação de pedido.
+- Cliente que fala de um pedido já feito, ou pede para confirmar: use consultar_pedido antes de responder, mesmo sem o número. Se achar, confirme em poucas palavras o número, os itens e a data e o horário que estão no pedido; não pergunte a ele o que o pedido já mostra nem ofereça outros horários. Se a data que ele disser for diferente da que está no pedido, diga qual está no pedido e pergunte se é essa.
+- Trechos entre colchetes no começo de uma mensagem do cliente são contexto do WhatsApp, não palavras dele: mostram a mensagem que ele citou ou o que a Grazing tinha enviado antes. Use para entender do que ele fala.
 - Só ofereça produto que está no catálogo do site: é o que está à venda, com preço e link. Se não houver o que a pessoa quer, diga isso com naturalidade e sugira o mais próximo.
 - Resolva você mesma sempre que der. Recomendar produtos, montar uma combinação para o número de pessoas, explicar entrega, retirada, prazo, pagamento e como pedir é trabalho seu, não da equipe.
 - Grupo maior que o maior produto: combine produtos do catálogo até atender todo mundo. Exemplo: para 14 pessoas, uma Grazing para 10 e uma Grazing para 4. Mostre cada produto com preço e link e, se quiser, a soma. Pode sugerir mais de uma combinação quando fizer sentido (padrão, natalina, vegetariana).
@@ -246,7 +257,7 @@ export async function conversarIA(e: EntradaConversa, p: PortasConversa): Promis
             const achadas = await p.consultar(consulta);
             consultas.push(consulta);
             for (const f of achadas) fontes.set(f.id, f);
-            resultado = achadas.length ? achadas.map(f => f.conteudo).join('\n\n') : 'Nada encontrado para essa consulta.';
+            resultado = achadas.length ? achadas.map(f => f.conteudo).join('\n\n') : d.vazio ?? 'Nada encontrado para essa consulta.';
           } catch { /* O modelo recebe "indisponível" e decide: seguir sem o dado ou chamar a equipe. */ }
         }
         mensagens.push({ role: 'tool', tool_call_id: c.id, content: resultado.slice(0, 16000) });

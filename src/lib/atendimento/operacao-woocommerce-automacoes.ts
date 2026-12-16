@@ -6,6 +6,7 @@ import type {IdentidadeOperacao,ModoOperacao} from './operacao-tipos';
 import type {IntencaoOperacao} from './operacao-envio';
 import {modeloTextoSuportadoOperacao,variaveisModeloOperacao,contratoModeloOperacao} from './operacao-modelos';
 import {programarCrmWooTx,processarCrmWooProxima} from './operacao-woocommerce-crm';
+import {variantesTelefone} from './operacao-chamado-humano';
 
 type Objeto=Record<string,unknown>;
 const objeto=(v:unknown):v is Objeto=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -76,6 +77,16 @@ export function entregaPedidoWoo(o:Objeto):{dia:string|null;metodo:string|null}{
  const u=metaPedidoWoo(o,'exwfood_date_deli_unix'),n=typeof u==='number'?u:typeof u==='string'&&/^\d{9,11}$/.test(u)?Number(u):NaN;
  const m=metaPedidoWoo(o,'exwfood_order_method');
  return {dia:Number.isSafeInteger(n)&&n>0?new Date(n*1000).toISOString().slice(0,10):null,metodo:typeof m==='string'&&/^[a-z_-]{1,40}$/.test(m)?m:null};
+}
+/** Entrega marcada, em texto para a equipe e para a Donatella: "Entrega marcada para
+ * 17/12/2026 (quinta-feira), das 15h às 16h". Sem dia no pedido, null. */
+export function agendamentoPedidoWoo(o:Objeto):string|null{
+ const {dia,metodo}=entregaPedidoWoo(o);if(!dia)return null;
+ const semana=new Intl.DateTimeFormat('pt-BR',{timeZone:'UTC',weekday:'long'}).format(new Date(dia+'T00:00:00Z')),[ano,mes,d]=dia.split('-');
+ const h=metaPedidoWoo(o,'exwfood_time_deli'),faixa=typeof h==='string'?h.replace(/<[^>]*>/g,'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,40):'';
+ const janela=/^([\dh:]{1,6})\s*[-–]\s*([\dh:]{1,6})$/.exec(faixa);
+ const tipo=metodo==='takeaway'?'Retirada na loja marcada':metodo==='delivery'?'Entrega marcada':'Data marcada';
+ return `${tipo} para ${d}/${mes}/${ano} (${semana})${janela?`, das ${janela[1]} às ${janela[2]}`:faixa?`, horário ${faixa}`:', sem horário no pedido'}`;
 }
 export const diaSaoPauloWoo=(d:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 /** Motivo para não avisar este pedido, ou null. Regras sem trava não bloqueiam. */
@@ -156,6 +167,7 @@ export class ServicoAutomacoesWoo{
    const antigo=!!(p.modificadoEm&&anterior?.modificado_em&&Date.parse(p.modificadoEm)<new Date(anterior.modificado_em).getTime()),eventId=randomUUID();
    await tx.query('INSERT INTO atendimento_operacao.woo_evento(id,empresa_id,webhook_id,delivery_id,topic,external_id,payload_hash,raw,estado,status_anterior) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[eventId,this.op.empresaId,h.webhookId,h.deliveryId,h.topic,p.id,payloadHash,raw,antigo?'antigo':'processado',anterior?.ultimo_status_processado??null]);if(antigo)return {estado:'antigo',agendadas:0} as const;
    await tx.query('INSERT INTO atendimento_operacao.woo_pedido(empresa_id,external_id,status,ultimo_status_processado,conteudo,modificado_em,importado,ultimo_evento_id) VALUES($1,$2,$3,$3,$4::jsonb,$5,false,$6) ON CONFLICT(empresa_id,external_id) DO UPDATE SET status=excluded.status,ultimo_status_processado=excluded.ultimo_status_processado,conteudo=excluded.conteudo,modificado_em=coalesce(excluded.modificado_em,atendimento_operacao.woo_pedido.modificado_em),importado=false,ultimo_evento_id=excluded.ultimo_evento_id,versao=atendimento_operacao.woo_pedido.versao+1,atualizado_em=now()',[this.op.empresaId,p.id,p.status,JSON.stringify(p.original),p.modificadoEm,eventId]);
+   if(!anterior?.contato_id&&p.telefone)await this.ligarContatoTx(tx,p.id,p.telefone);
    const regras=(await tx.query<RegraLinha>('SELECT id,conteudo,hash,modelo_id FROM atendimento_operacao.woo_regra WHERE empresa_id=$1 ORDER BY id FOR SHARE',[this.op.empresaId])).rows.filter(l=>!cfg.apenasRegrasPainel||tipoRegraPainelWoo(l.conteudo)!==null);let agendadas=0;
    for(const linha of regras){const r=linha.conteudo;if(linha.hash!==hashWoo(r))throw Error('WOO_REGRA_DIVERGENTE');
     if(!estadoAlvoAindaValidoWoo(r,p.status))await this.cancelarPedidoTx(tx,p.id,r.id,'STATUS_ALTERADO');
@@ -168,6 +180,12 @@ export class ServicoAutomacoesWoo{
    const pipeline=await this.quadroTx(tx,p.original,anterior?.contato_id??null,cfg.ficticio===true);
    return {estado:'preservado',agendadas,agendadasCrm,...(pipeline?{pipeline}:{})} as const;
   });
+ }
+ /** Liga o pedido ao contato do WhatsApp com o mesmo telefone, se ele já existir. Um
+  * vínculo existente, ou importado do sistema anterior, nunca é trocado. */
+ private async ligarContatoTx(tx:PoolClient,pedidoId:string,telefone:string){
+  const identidades=variantesTelefone(telefone).map(t=>`whatsapp:${this.op.canalNumeroId}:${t}`);
+  await tx.query('UPDATE atendimento_operacao.woo_pedido SET contato_id=c.id FROM (SELECT id FROM atendimento_operacao.contato WHERE identidade_canal=ANY($3::text[]) ORDER BY array_position($3::text[],identidade_canal) LIMIT 1) c WHERE empresa_id=$1 AND external_id=$2 AND contato_id IS NULL AND contato_origem_id IS NULL',[this.op.empresaId,pedidoId,identidades]);
  }
  private async quadroTx(tx:PoolClient,conteudo:Objeto,contatoId:string|null,ficticio:boolean){
   if(!this.op.pipeline)return null;
@@ -199,6 +217,7 @@ export class ServicoAutomacoesWoo{
    const p=analisarPedidoWoo(e.payload);if(!p.telefone)return esperar('DESTINATARIO_AMBIGUO');if(analisarPedidoWoo(atual.conteudo).telefone!==p.telefone)return cancelar('DESTINATARIO_ALTERADO');let variaveis:string[];try{variaveis=parametrosRegraWoo(r,p,modelo.componentes);}catch{return esperar('MODELO_OU_VARIAVEIS_INCOMPATIVEIS');}
    const canal=`whatsapp:${this.op.canalNumeroId}:${p.telefone}`;await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[canal]);
    let contato=(await tx.query('SELECT id,telefone FROM atendimento_operacao.contato WHERE identidade_canal=$1',[canal])).rows[0];if(!contato){if((await this.op.repo.contatosTelefoneExatoTx(tx,p.telefone)).length)return esperar('IDENTIDADE_CONFLITO');contato=(await tx.query('INSERT INTO atendimento_operacao.contato(id,nome,telefone,identidade_canal,memoria) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING id,telefone',[randomUUID(),p.primeiroNome.trim()||'Cliente WooCommerce',p.telefone,canal,JSON.stringify({origemAutenticada:'woocommerce',pedidoOrigemId:p.id})])).rows[0];}if(contato.telefone!==p.telefone)return esperar('DESTINATARIO_ALTERADO');
+   await this.ligarContatoTx(tx,p.id,p.telefone);
    let conversa=(await tx.query('SELECT id,versao,ficticia FROM atendimento_operacao.conversa WHERE contato_id=$1 AND estado<>\'encerrada\' AND ficticia=$2 ORDER BY criada_em DESC,id LIMIT 1 FOR UPDATE',[contato.id,cfg.ficticio===true])).rows[0];if(!conversa){
     // Segue a mesma decisão das conversas recebidas: com a Donatella fora do automático, a conversa nasce com a equipe.
     const inicial=this.op.repo.estadoInicialConversa,estado=typeof inicial==='function'?await inicial(tx,this.agora().toISOString()):inicial??'ia';

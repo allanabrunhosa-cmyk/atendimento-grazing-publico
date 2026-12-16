@@ -7,6 +7,7 @@ import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
 import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
+import {variantesTelefone} from './operacao-chamado-humano';
 import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,dataDoTexto,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
@@ -346,7 +347,10 @@ export class ServicoComercialOperacao{
    const telefone=typeof c.telefone==='string'&&/^[+\d().\-\s]+$/.test(c.telefone)?c.telefone.replace(/\D/g,''):null;
    if(!identidade||!telefone||!/^[1-9]\d{7,14}$/.test(telefone)||telefone!==identidade)return null;
    const memoria=objeto(c.memoria)?c.memoria:{},confiavel=memoria.wooVinculoConfirmado===true,clienteWooId=confiavel&&Number.isSafeInteger(memoria.wooClienteId)&&Number(memoria.wooClienteId)>=0?Number(memoria.wooClienteId):undefined;
-   const historicos=await tx.query<{external_id:string}>('SELECT external_id FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND contato_id=$2 ORDER BY atualizado_em DESC LIMIT 3',[this.d.empresaId,c.contato_id]);
+   // A loja não busca por telefone. Os pedidos que ela já mandou para cá trazem o telefone
+   // da compra; cada achado ainda é conferido na loja, com o telefone, antes de ser usado.
+   const telefones=[...new Set(variantesTelefone(telefone).flatMap(t=>/^55\d{10,11}$/.test(t)?[t,t.slice(2)]:[t]))];
+   const historicos=await tx.query<{external_id:string}>(`SELECT external_id FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND status NOT IN ('trash','auto-draft','checkout-draft') AND (contato_id=$2 OR regexp_replace(coalesce(conteudo->'billing'->>'phone',''),'[^0-9]','','g')=ANY($3::text[])) ORDER BY length(external_id) DESC,external_id DESC LIMIT 3`,[this.d.empresaId,c.contato_id,telefones]);
    const candidatos=[...(confiavel&&numeroId(memoria.wooPedidoId)?[memoria.wooPedidoId]:[]),...historicos.rows.map(v=>Number(v.external_id)).filter(numeroId)];
    return {contatoId:c.contato_id,telefone,...(clienteWooId!==undefined?{clienteWooId}:{}),candidatos:[...new Set(candidatos)].slice(0,3)};
   });
@@ -391,7 +395,7 @@ export class ServicoComercialOperacao{
   return [...fontesProdutosConversa(t,r.produtos,agora),...(this.d.woo?[fonteSiteOficial(t,this.d.woo.site,agora)]:[])];
  }
  async fontesPedido(i:IdentidadeOperacao,t:TarefaIA,signal:AbortSignal,numero?:string):Promise<FonteIA[]>{
-  const r=await this.pedidos(i,t.conversaId,numero!==undefined?(/^#?[A-Za-z0-9_-]{1,40}$/.test(numero)?numero:''):numeroPedidoNaPergunta(t.pergunta),signal,t.clienteId);if(r.estado!=='consultado')throw Error('WOO_PEDIDO_NAO_VINCULADO');
-  return r.pedidos.map(p=>fonte(t,'woo_pedido_'+hash(p.numero).toString('hex').slice(0,24),`Pedido #${p.numero}, feito em ${p.data}: ${p.status.rotulo}. Itens comprados: ${p.itens.map(v=>`${v.quantidade} × ${v.nome}`).join('; ')}. Modalidade: ${p.modalidadeEntrega}. ${p.agendamento??'Agendamento não informado.'} ${p.rastreio??'Rastreio não informado.'} ${r.mensagem}`,{numero:p.numero,data:p.data,status:p.status,itens:p.itens,modalidade:p.modalidadeEntrega,agendamento:p.agendamento,rastreio:p.rastreio},this.agora()));
+  const r=await this.pedidos(i,t.conversaId,numero!==undefined?(/^#?[A-Za-z0-9_-]{1,40}$/.test(numero)?numero:''):numeroPedidoNaPergunta(t.pergunta),signal,t.clienteId);if(r.estado==='indisponivel')throw Error('WOO_LEITURA_INDISPONIVEL');if(r.estado!=='consultado')throw Error('WOO_PEDIDO_NAO_VINCULADO');
+  return r.pedidos.map(p=>fonte(t,'woo_pedido_'+hash(p.numero).toString('hex').slice(0,24),`Pedido #${p.numero}, feito em ${p.data}: ${p.status.rotulo}. Itens comprados: ${p.itens.map(v=>`${v.quantidade} × ${v.nome}`).join('; ')}. Modalidade: ${p.modalidadeEntrega}. ${p.agendamento?p.agendamento+'.':'Agendamento não informado.'} ${p.rastreio??'Rastreio não informado.'} ${r.mensagem}`,{numero:p.numero,data:p.data,status:p.status,itens:p.itens,modalidade:p.modalidadeEntrega,agendamento:p.agendamento,rastreio:p.rastreio},this.agora()));
  }
 }

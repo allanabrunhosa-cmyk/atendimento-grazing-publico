@@ -1,6 +1,7 @@
 import 'server-only';
 import type {CredenciaisWoo} from './operacao-ferramentas';
-import {normalizarTelefoneWoo} from './operacao-woocommerce-automacoes';
+import {agendamentoPedidoWoo,entregaPedidoWoo,normalizarTelefoneWoo} from './operacao-woocommerce-automacoes';
+import {mesmoTelefone} from './operacao-chamado-humano';
 import {identidadeProdutoSemantica,produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
 type Objeto=Record<string,unknown>;
@@ -15,16 +16,17 @@ const camposProduto='id,parent_id,name,type,status,catalog_visibility,sku,permal
 const camposVariacao='id,parent_id,status,sku,permalink,image,price,purchasable,stock_status';
 const camposCandidato='id,parent_id,name,type,status,catalog_visibility';
 // A loja instalada projeta billing.phone/country, mas omite arrays quando
-// _fields usa line_items.name ou shipping_lines.method_id. Esses dois arrays
-// são lidos no servidor e reduzidos imediatamente; metadata nunca sai daqui.
-const camposPedido='id,number,date_created_gmt,status,customer_id,billing.phone,billing.country,line_items,shipping_lines';
+// _fields usa line_items.name ou shipping_lines.method_id. Esses arrays são
+// lidos no servidor e reduzidos imediatamente. De meta_data só saem o dia, o
+// horário e o método de entrega; o restante nunca sai daqui.
+const camposPedido='id,number,date_created_gmt,status,customer_id,billing.phone,billing.country,line_items,shipping_lines,meta_data';
 const rotulosStatus:Record<string,string>={pending:'Pendente de pagamento',processing:'Processando na loja','on-hold':'Em espera na loja',completed:'Concluído na loja',cancelled:'Cancelado',refunded:'Reembolsado',failed:'Falha na loja','checkout-draft':'Rascunho na loja',trash:'Na lixeira da loja'};
 
 export type VinculoOfertaWoo={hubProdutoId:string;produtoWooId?:number;variacaoWooId?:number;sku?:string;permitirOculto?:true};
 export type ProdutoHubParaAssociar={hubProdutoId:string;nome:string;especificacao?:string};
 export type OfertaWooConsultada={hubProdutoId:string;produtoWooId:number;variacaoWooId:number|null;sku:string;nomeAnuncio:string;url:string;imagemUrl:string|null;tipo:'simples'|'variavel'|'variacao';preco:{valor:string;moeda:string;tipo:'fixo'|'a_partir'}|null;compravel:true;disponibilidade:'instock'|'onbackorder';consultadoEm:string;avisos:string[]};
 export type IdentidadePedidoWoo={telefoneCanonico:string;clienteWooId?:number};
-export type PedidoWooAutorizado={pedidoWooId:number;numeroVisivel:string;data:string;estadoBruto:string;rotulo:string;interpretacao:null;itens:{nome:string;quantidade:number;produtoWooId:number;variacaoWooId:number|null}[];modalidadeEntrega:'entrega'|'retirada'|'nao_informada';metodosEntrega:string[];agendamento:null;rastreio:null;consultadoEm:string;avisos:string[]};
+export type PedidoWooAutorizado={pedidoWooId:number;numeroVisivel:string;data:string;estadoBruto:string;rotulo:string;interpretacao:null;itens:{nome:string;quantidade:number;produtoWooId:number;variacaoWooId:number|null}[];modalidadeEntrega:'entrega'|'retirada'|'nao_informada';metodosEntrega:string[];agendamento:string|null;rastreio:null;consultadoEm:string;avisos:string[]};
 export type BuscaPedidosWoo={pedidos:PedidoWooAutorizado[];limitacao:string|null};
 export type ConfiguracaoConsultasWoo=CredenciaisWoo&{/** Somente moeda já conferida pelo servidor na própria loja. */moeda?:string};
 
@@ -154,15 +156,16 @@ export function criarConsultasWoo(config:ConfiguracaoConsultasWoo,transporte:typ
   return atual;
  }
  function autorizarPedido(p:unknown,i:IdentidadePedidoWoo,pedidoId?:number):p is Objeto{
-  return objeto(p)&&inteiro(p.id)&&(pedidoId===undefined||p.id===pedidoId)&&inteiro(p.customer_id,0)&&(i.clienteWooId===undefined||p.customer_id===i.clienteWooId)&&objeto(p.billing)&&normalizarTelefoneWoo(p.billing.phone,typeof p.billing.country==='string'?p.billing.country:'')===i.telefoneCanonico;
+  return objeto(p)&&inteiro(p.id)&&(pedidoId===undefined||p.id===pedidoId)&&inteiro(p.customer_id,0)&&(i.clienteWooId===undefined||p.customer_id===i.clienteWooId)&&objeto(p.billing)&&mesmoTelefone(normalizarTelefoneWoo(p.billing.phone,typeof p.billing.country==='string'?p.billing.country:'')??'',i.telefoneCanonico);
  }
  function projetarPedido(p:Objeto):PedidoWooAutorizado{
   if(!numeroValido(p.number)||!texto(p.status,60)||!/^[a-z0-9-]{1,60}$/.test(p.status)||!texto(p.date_created_gmt,30)||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z)?$/.test(p.date_created_gmt)||!Array.isArray(p.line_items)||p.line_items.length>100||!Array.isArray(p.shipping_lines)||p.shipping_lines.length>10)throw Error('WOO_PEDIDO_INVALIDO');
   const data=new Date(p.date_created_gmt.replace(/Z$/,'')+'Z');if(!Number.isFinite(data.getTime())||data.toISOString().slice(0,19)!==p.date_created_gmt.replace(/Z$/,''))throw Error('WOO_PEDIDO_INVALIDO');
   const itens=p.line_items.map(l=>{if(!objeto(l)||!texto(l.name,500)||!limpar(l.name,200)||!inteiro(l.quantity)||l.quantity>10000||!inteiro(l.product_id,0)||!inteiro(l.variation_id,0))throw Error('WOO_PEDIDO_INVALIDO');return {nome:limpar(l.name,200),quantidade:l.quantity,produtoWooId:l.product_id,variacaoWooId:l.variation_id||null};});
   const linhas=p.shipping_lines.map(s=>{if(!objeto(s)||!texto(s.method_id,80)||!texto(s.method_title,200))throw Error('WOO_PEDIDO_INVALIDO');return {id:s.method_id,nome:limpar(s.method_title,120)};});
-  const retirada=linhas.length>0&&linhas.every(s=>s.id==='local_pickup'),entrega=linhas.length>0&&linhas.every(s=>['flat_rate','free_shipping'].includes(s.id));
-  return {pedidoWooId:Number(p.id),numeroVisivel:p.number,data:data.toISOString(),estadoBruto:p.status,rotulo:rotulosStatus[p.status]??p.status,interpretacao:null,itens,modalidadeEntrega:retirada?'retirada':entrega?'entrega':'nao_informada',metodosEntrega:linhas.map(s=>s.nome).filter(Boolean),agendamento:null,rastreio:null,consultadoEm:agora(),avisos:[...(rotulosStatus[p.status]?[]:['STATUS_NAO_MAPEADO']),'STATUS_NAO_COMPROVA_PREPARO_OU_ENTREGA']};
+  // O método do plugin de entrega vale mais que a linha de frete, que muitos pedidos não têm.
+  const {metodo}=entregaPedidoWoo(p),retirada=metodo==='takeaway'||metodo!=='delivery'&&linhas.length>0&&linhas.every(s=>s.id==='local_pickup'),entrega=metodo==='delivery'||metodo!=='takeaway'&&linhas.length>0&&linhas.every(s=>['flat_rate','free_shipping'].includes(s.id));
+  return {pedidoWooId:Number(p.id),numeroVisivel:p.number,data:data.toISOString(),estadoBruto:p.status,rotulo:rotulosStatus[p.status]??p.status,interpretacao:null,itens,modalidadeEntrega:retirada?'retirada':entrega?'entrega':'nao_informada',metodosEntrega:linhas.map(s=>s.nome).filter(Boolean),agendamento:agendamentoPedidoWoo(p),rastreio:null,consultadoEm:agora(),avisos:[...(rotulosStatus[p.status]?[]:['STATUS_NAO_MAPEADO']),'STATUS_NAO_COMPROVA_PREPARO_OU_ENTREGA']};
  }
  async function pedidoAutorizado(v:IdentidadePedidoWoo&{pedidoWooId:number},signal:AbortSignal){signal=AbortSignal.any([signal,AbortSignal.timeout(12000)]);identidadeValida(v);if(!inteiro(v.pedidoWooId))throw Error('WOO_PEDIDO_NAO_VINCULADO');const p=await get('orders/'+v.pedidoWooId,{_fields:camposPedido},signal);if(!autorizarPedido(p,v,v.pedidoWooId))throw Error('WOO_PEDIDO_ESCOPO_RECUSADO');return projetarPedido(p);}
  async function buscarPedidosDaIdentidade(i:IdentidadePedidoWoo&{numeroVisivel?:string},signal:AbortSignal):Promise<BuscaPedidosWoo>{
