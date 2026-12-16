@@ -5,9 +5,10 @@ import {hashOperacao} from './operacao-repositorio-pg';
 import type {IdentidadeOperacao} from './operacao-tipos';
 import {validarIdOperacao,validarTextoOperacao} from './operacao-tipos';
 import type {FonteIA,TarefaIA} from './ia-orquestrador';
-import type {ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
+import type {HistoricoClienteResposta,ProdutosComerciaisResposta,PedidosComerciaisResposta,StatusComercial,ProdutoComercial,PedidoSiteComercial} from './comercial-tipos';
 import {criarConsultasWoo,type ConfiguracaoConsultasWoo} from './operacao-woo-consultas';
 import {variantesTelefone} from './operacao-chamado-humano';
+import {lerHistoricoTx} from './operacao-historico-cliente';
 import {buscarNoCatalogoSite,buscarPaginasSite,cepDoTexto,criarLeitorSite,dataDoTexto,paginaPrincipal,termosBuscaSite,type CheckoutSite,type ModoCheckout,type LeitorSite,type PaginaSite,type ProdutoSite} from './site-grazing';
 import {produtosSemanticamenteEquivalentes} from './produto-identidade-semantica';
 
@@ -17,6 +18,8 @@ export type VinculoProdutoComercial={hubId:string;produtoWooId:number;variacaoWo
 type Dependencias={repo:RepositorioOperacaoPg;empresaId:string;hub?:CatalogoHubComercial;woo?:ConfiguracaoConsultasWoo;transporteWoo?:typeof fetch;agora?:()=>number};
 type ContextoPedido={contatoId:string;telefone:string;clienteWooId?:number;candidatos:number[]};
 const objeto=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+/** O telefone de quem está falando, atestado pelo WhatsApp. Outros canais não trazem telefone. */
+const telefoneDoCanal=(identidade:string|null)=>identidade?.match(/^whatsapp:[0-9]{5,25}:([1-9]\d{7,14})$/)?.[1];
 const numeroId=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
 const normalizar=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt-BR');
 const palavrasVazias=new Set('para com uma umas uns dos das que qual quais quero queria gostaria preciso poderia favor tenho tem pode voce voces por favor produto produtos opcao opcoes pessoa pessoas reais comprar link mandar enviar este esta esse essa isso algo recomenda recomendar recomendacao sugere sugerir sugestao indicacao indica indicar ideal melhor seria somos um de do da dos das em no na nos nas ao aos os as se eu meu minha meus minhas vai vou ser sera algo alguma algum tipo'.split(' '));
@@ -342,7 +345,7 @@ export class ServicoComercialOperacao{
    await this.d.repo.exigir(tx,i,'consultar');if(i.tipo!=='ia')await this.d.repo.exigir(tx,i,'contatos.visualizar');
    const c=(await tx.query<{contato_id:string;identidade_canal:string;telefone:string;memoria:unknown}>(`SELECT c.contato_id,t.identidade_canal,t.telefone,t.memoria FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato t ON t.id=c.contato_id WHERE c.id=$1`,[conversaId])).rows[0];
    if(!c||clienteId&&c.contato_id!==clienteId)return null;
-   const identidade=c.identidade_canal?.match(/^whatsapp:[0-9]{5,25}:([1-9]\d{7,14})$/)?.[1];
+   const identidade=telefoneDoCanal(c.identidade_canal);
    // O canal comprova quem fala. Cadastro editável ou números finais não bastam.
    const telefone=typeof c.telefone==='string'&&/^[+\d().\-\s]+$/.test(c.telefone)?c.telefone.replace(/\D/g,''):null;
    if(!identidade||!telefone||!/^[1-9]\d{7,14}$/.test(telefone)||telefone!==identidade)return null;
@@ -353,6 +356,17 @@ export class ServicoComercialOperacao{
    const historicos=await tx.query<{external_id:string}>(`SELECT external_id FROM atendimento_operacao.woo_pedido WHERE empresa_id=$1 AND status NOT IN ('trash','auto-draft','checkout-draft') AND (contato_id=$2 OR regexp_replace(coalesce(conteudo->'billing'->>'phone',''),'[^0-9]','','g')=ANY($3::text[])) ORDER BY length(external_id) DESC,external_id DESC LIMIT 3`,[this.d.empresaId,c.contato_id,telefones]);
    const candidatos=[...(confiavel&&numeroId(memoria.wooPedidoId)?[memoria.wooPedidoId]:[]),...historicos.rows.map(v=>Number(v.external_id)).filter(numeroId)];
    return {contatoId:c.contato_id,telefone,...(clienteWooId!==undefined?{clienteWooId}:{}),candidatos:[...new Set(candidatos)].slice(0,3)};
+  });
+ }
+ /** Histórico de pedidos para a equipe. Vale o telefone do canal, mesmo que o cadastro tenha outro:
+  * quem edita o contato não passa a ver os pedidos de outra pessoa. */
+ async historico(i:IdentidadeOperacao,conversaId:string):Promise<HistoricoClienteResposta>{
+  validarIdOperacao(conversaId);
+  return this.d.repo.transacao(async tx=>{
+   await this.d.repo.exigir(tx,i,'consultar');await this.d.repo.exigir(tx,i,'contatos.visualizar');
+   const c=(await tx.query<{identidade_canal:string|null}>('SELECT t.identidade_canal FROM atendimento_operacao.conversa c JOIN atendimento_operacao.contato t ON t.id=c.contato_id WHERE c.id=$1',[conversaId])).rows[0];
+   if(!c)throw Error('OPERACAO_CONVERSA_AUSENTE');
+   return lerHistoricoTx(tx,this.d.empresaId,telefoneDoCanal(c.identidade_canal)??null);
   });
  }
  async pedidos(i:IdentidadeOperacao,conversaId:string,numero:string,signal:AbortSignal,clienteId?:string):Promise<PedidosComerciaisResposta>{

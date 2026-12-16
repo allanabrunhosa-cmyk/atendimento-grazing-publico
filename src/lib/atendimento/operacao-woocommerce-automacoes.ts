@@ -86,9 +86,12 @@ export function horarioEntregaWoo(o:Objeto):string|null{const h=metaPedidoWoo(o,
 /** Entrega marcada, em texto para a equipe e para a Donatella: "Entrega marcada para
  * 17/12/2026 (quinta-feira), das 15h às 16h". Sem dia no pedido, null. */
 export function agendamentoPedidoWoo(o:Objeto):string|null{
- const {dia,metodo}=entregaPedidoWoo(o);if(!dia)return null;
+ const {dia,metodo}=entregaPedidoWoo(o);return textoAgendamentoWoo(dia,metodo,horarioEntregaWoo(o));
+}
+export function textoAgendamentoWoo(dia:string|null,metodo:string|null,horario:string|null):string|null{
+ if(!dia)return null;
  const semana=new Intl.DateTimeFormat('pt-BR',{timeZone:'UTC',weekday:'long'}).format(new Date(dia+'T00:00:00Z')),[ano,mes,d]=dia.split('-');
- const faixa=horarioEntregaWoo(o)??'';
+ const faixa=horario??'';
  const janela=/^([\dh:]{1,6})\s*[-–]\s*([\dh:]{1,6})$/.exec(faixa);
  const tipo=metodo==='takeaway'?'Retirada na loja marcada':metodo==='delivery'?'Entrega marcada':'Data marcada';
  return `${tipo} para ${d}/${mes}/${ano} (${semana})${janela?`, das ${janela[1]} às ${janela[2]}`:faixa?`, horário ${faixa}`:', sem horário no pedido'}`;

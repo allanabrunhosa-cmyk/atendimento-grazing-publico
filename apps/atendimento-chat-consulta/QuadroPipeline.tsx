@@ -10,7 +10,7 @@ type Propriedades={cliente:ClienteOperacao;sessao:SessaoOperacao;falhar:(e:unkno
 type Rascunho={titulo:string;valor:string;notas:string};
 
 /** Rótulos dos status do pedido, como aparecem no painel do site. */
-const STATUS_PEDIDO:Record<string,string>={'on-hold':'Em orçamento',processing:'Pago Online',completed:'Pago Manual / Confirmado','em-producao':'Impresso','pedido-pronto':'Pronto','retirado-entrega':'Retirado','pedido-entregue':'Entregue',negado:'Proposta negada',cancelled:'Cancelado',refunded:'Estornado',failed:'Chargeback',pending:'Novo pedido'};
+export const STATUS_PEDIDO:Record<string,string>={'on-hold':'Em orçamento',processing:'Pago Online',completed:'Pago Manual / Confirmado','em-producao':'Impresso','pedido-pronto':'Pronto','retirado-entrega':'Retirado','pedido-entregue':'Entregue',negado:'Proposta negada',cancelled:'Cancelado',refunded:'Estornado',failed:'Chargeback',pending:'Novo pedido'};
 const moeda=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 export const formatarValorQuadro=(v:string|null)=>v===null?'':moeda.format(Number(v));
 /** Data sem horário (AAAA-MM-DD) fica no próprio dia, sem conversão de fuso. */

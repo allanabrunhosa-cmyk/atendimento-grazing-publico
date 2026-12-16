@@ -2,9 +2,8 @@
 
 ## O que faz
 
-Guarda, por telefone, os pedidos que o cliente já fez no site. É a base da seção
-"Histórico do cliente" no Chat e do resumo que a Donatella vai receber. Esta parte só
-grava os dados: a tela e o resumo vêm depois.
+Guarda, por telefone, os pedidos que o cliente já fez no site e mostra à equipe na seção
+"Histórico do cliente" do Chat. O resumo para a Donatella vem depois.
 
 - **Carga inicial.** O serviço lê todos os pedidos da loja, 50 por vez, com 5
   segundos de pausa. Continua de onde parou depois de uma queda ou publicação.
@@ -12,6 +11,24 @@ grava os dados: a tela e o resumo vêm depois.
   Se o histórico falhar, o pedido e as notificações seguem, e a conferência refaz.
 - **Conferência.** A cada 30 minutos, uma leitura traz o que mudou na loja desde a
   última. Cobre um webhook que não chegou.
+
+## A seção no Chat
+
+Fica em "Dados do cliente", no lugar de "Pedidos do site". Abre sozinha com a conversa e
+lê só o banco do atendimento: não consulta a loja.
+
+- **Resumo.** Compras, total gasto e o mês da primeira compra.
+- **Mais compra.** Até três produtos que aparecem em duas compras ou mais.
+- **Costuma levar junto.** Outros produtos que se repetem, sempre ao lado de um dos três.
+- **Pedidos.** Do mais novo para o mais antigo, até 50, com itens, entrega e valor. Os
+  cancelados aparecem, mas não entram na conta.
+- **Buscar por número.** Consulta a loja na hora, como antes.
+
+Exige `consultar` e `contatos.visualizar`, as mesmas permissões da consulta de pedidos. O
+telefone é o do canal do WhatsApp, lido no servidor. O telefone do cadastro não vale,
+porque a equipe pode editá-lo. Conversa do Instagram não tem histórico.
+
+Rota: `GET /comercial/historico?conversaId=…`. A resposta não traz o telefone.
 
 ## O que é guardado
 
@@ -54,6 +71,7 @@ como a conferência do Pipeline. Outra falha espera 10 minutos.
 - Rascunho aberto no painel da loja e nunca concluído (`draft`) não entra.
 - Pedido sem telefone utilizável é guardado sem telefone e não aparece para ninguém.
 - Pedido apagado da loja depois da carga continua no histórico.
+- Telefone com mais de 1.000 pedidos: a conta usa os 1.000 mais recentes, e a tela avisa.
 
 ## Ativação, nesta ordem
 
@@ -70,7 +88,9 @@ Os dados guardados ficam no banco.
 ## Validação
 
 - `testes/atendimento/historico-cliente.test.ts`: campos guardados e pedidos à loja,
-  empates, pedido alterado durante a carga, retomada, recusa e log sem dados.
+  empates, pedido alterado durante a carga, retomada, recusa, log sem dados e o resumo.
+- `testes/atendimento/comercial-conversa.test.tsx` e `comercial-http.test.ts`: a seção, a
+  rota, as permissões e a troca de conversa.
 - `testes/atendimento/historico-cliente-banco.ts` (fora do vitest, PostgreSQL local
   fictício): carga, webhook, versão antiga, falha isolada, permissões, índice e a
-  consulta por telefone.
+  leitura pela conversa.
