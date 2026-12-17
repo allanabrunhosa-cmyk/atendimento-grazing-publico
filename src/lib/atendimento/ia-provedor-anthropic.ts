@@ -1,6 +1,6 @@
 import 'server-only';
 import {ferramentasConhecidasIA,validarPedidoIA,postJsonIA,lerConsumoIA,conferirChamadaRespostaIA} from './ia-provedor-comum';
-import type {PedidoIADireta,RespostaIADireta,MensagemIA} from './ia-provedor-tipos';
+import {RespostaForaDoFormatoIA,type PedidoIADireta,type RespostaIADireta,type MensagemIA} from './ia-provedor-tipos';
 import {ESFORCO_API,ESFORCOS_IA,perfilModeloIA} from './ia-modelos';
 
 type Chamada = {id: string;type: 'function';function: {name: string;arguments: string}};
@@ -39,6 +39,16 @@ function converterMensagens(mensagens: MensagemIA[]) {
     if(!blocos.length)falhar();saida.push({role:m.role as 'user'|'assistant',content:blocos});
   }
   if(pendentes.size||!saida.length||saida[0].role!=='user')falhar();return saida;
+}
+const rotulo=(v:unknown)=>typeof v==='string'&&/^[a-z_]{1,40}$/.test(v)?v:'outro';
+/** Só o formato de uma resposta que a leitura recusou: motivo de parada, categoria
+ * da recusa de segurança e tipos de bloco (até 10). Nenhum texto do cliente ou da IA. */
+export function formatoRespostaAnthropic(r:Record<string,unknown>){
+  const parada=r.stop_reason===undefined||r.stop_reason===null?undefined:rotulo(r.stop_reason);
+  const d=r.stop_details,categoria=parada==='refusal'&&d&&typeof d==='object'&&!Array.isArray(d)?(d as Record<string,unknown>).category:undefined;
+  const tipos=Array.isArray(r.content)?r.content.map(b=>b&&typeof b==='object'&&!Array.isArray(b)?rotulo((b as Record<string,unknown>).type):'outro'):undefined;
+  const blocos=tipos&&(tipos.length?tipos.slice(0,10).join(',')+(tipos.length>10?',mais':''):'nenhum');
+  return {...(parada?{paradaMotivo:parada}:{}),...(typeof categoria==='string'?{recusaCategoria:rotulo(categoria)}:{}),...(blocos?{blocos}:{})};
 }
 /** Modelos que garantem o formato da resposta por esquema. Nos demais, o contrato
  * do texto e a leitura do adaptador continuam valendo. */
@@ -85,6 +95,8 @@ export async function responderAnthropicIA(pedido: PedidoIADireta,fetchImpl: typ
     if(Buffer.byteLength(body)>(pedido.imagem||pedido.mensagens.some(m=>m.imagem)?4*1024*1024:512*1024))falhar();
   } catch {throw new Error('IA_PEDIDO_INVALIDO');}
   return postJsonIA<RespostaIADireta>(pedido,'anthropic','https://api.anthropic.com/v1/messages',{'x-api-key':pedido.chave,'anthropic-version':'2023-06-01'},JSON.parse(body),fetchImpl,(resposta,requestId)=>{
+   // Qualquer recusa da leitura sai com o formato da resposta, para o motivo ficar registrado.
+   try{
     if(!resposta||typeof resposta!=='object'||!('content' in resposta)||!Array.isArray(resposta.content))falhar();
     const nativa=resposta as {content: unknown[];stop_reason?: unknown};
     if(!['end_turn','tool_use','max_tokens'].includes(String(nativa.stop_reason)))falhar();
@@ -105,5 +117,6 @@ export async function responderAnthropicIA(pedido: PedidoIADireta,fetchImpl: typ
     if(chamadas.length>5||(!textos.length&&!chamadas.length)||(nativa.stop_reason==='tool_use'&&!chamadas.length))falhar();
     const consumo=lerConsumoIA('anthropic',resposta,requestId);
     return {conteudo:textos.join('\n'),chamadas,truncada:nativa.stop_reason==='max_tokens',modelo:pedido.modelo,provedor:'anthropic',consumo};
+   }catch{throw new RespostaForaDoFormatoIA(formatoRespostaAnthropic(resposta));}
   });
 }

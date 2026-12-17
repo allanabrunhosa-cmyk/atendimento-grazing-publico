@@ -52,6 +52,32 @@ describe('motivo da recusa do provedor', () => {
     const e = await falha(new Response('{"quebrado"', { status: 200 }));
     expect(e).toMatchObject({ resultado: 'incerto', consumo: { statusHttp: 200 } });
   });
+  // Respostas 200 fictícias, com textos que não podem ir para o registro.
+  const resposta200 = (extra: Record<string, unknown>) => Response.json({ id: 'msg_ficticio', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 10, output_tokens: 5 }, ...extra });
+  it('recusa de segurança: guarda o motivo de parada, a categoria e os blocos, sem texto', async () => {
+    const e = await falha(resposta200({ content: [{ type: 'text', text: 'Texto privado da resposta' }], stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'general_harms', explanation: 'Explicação privada' } }));
+    expect(e).toMatchObject({ resultado: 'incerto', consumo: { observado: true, tokensSaida: 5, statusHttp: 200, paradaMotivo: 'refusal', recusaCategoria: 'general_harms', blocos: 'text' } });
+    expect(JSON.stringify(e.consumo)).not.toMatch(/privad|Explica/);
+    expect(motivoFalhaIA(e.consumo)).toBe('recusa_seguranca');
+  });
+  it('bloco desconhecido, resposta vazia e muitos blocos: guarda só os tipos', async () => {
+    const novo = await falha(resposta200({ content: [{ type: 'text', text: 'privado' }, { type: 'bloco_novo' }, { type: 'Tipo <estranho>' }, 'solto'], stop_reason: 'end_turn' }));
+    expect(novo.consumo).toMatchObject({ statusHttp: 200, paradaMotivo: 'end_turn', blocos: 'text,bloco_novo,outro,outro' });
+    expect(novo.consumo.recusaCategoria).toBeUndefined();
+    expect(motivoFalhaIA(novo.consumo)).toBe('resposta_invalida');
+    const vazia = await falha(resposta200({ content: [], stop_reason: 'end_turn' }));
+    expect(vazia.consumo).toMatchObject({ paradaMotivo: 'end_turn', blocos: 'nenhum' });
+    const muitos = await falha(resposta200({ content: Array.from({ length: 12 }, () => ({ type: 'bloco_novo' })), stop_reason: 'parada nova' }));
+    expect(muitos.consumo).toMatchObject({ paradaMotivo: 'outro', blocos: [...Array(10).fill('bloco_novo'), 'mais'].join(',') });
+  });
+  it('a recusa de segurança registrada leva o formato', async () => {
+    const registrados: ObservacaoConsumoIA[] = [];
+    const provedor = criarProvedorEvidenciasDireto({ chave: 'somente-ficticia', modelo: 'claude-sonnet-5-5', maxTokens: 100, registrarConsumo: o => { registrados.push(o); } }, async () => resposta200({ content: [], stop_reason: 'refusal', stop_details: { type: 'refusal', category: null } }));
+    await expect(provedor({ sistema: 'Contrato fictício', perguntaNaoConfiavel: 'Oi', fontes: [] }, new AbortController().signal)).rejects.toThrow('IA_INDISPONIVEL');
+    expect(registrados).toHaveLength(1);
+    expect(registrados[0]).toMatchObject({ resultado: 'incerta', consumo: { statusHttp: 200, paradaMotivo: 'refusal', blocos: 'nenhum' } });
+    expect(registrados[0].consumo.recusaCategoria).toBeUndefined();
+  });
   it('o consumo registrado leva o motivo da recusa', async () => {
     const registrados: ObservacaoConsumoIA[] = [];
     const provedor = criarProvedorEvidenciasDireto({ chave: 'somente-ficticia', modelo: 'claude-sonnet-5-5', maxTokens: 100, registrarConsumo: o => { registrados.push(o); } }, async () => erroAnthropic(401, 'authentication_error'));
@@ -76,6 +102,8 @@ describe('classificação e texto do motivo', () => {
     [{ statusHttp: 504, erroTipo: 'timeout_error' }, 'sem_resposta'],
     [{}, 'sem_resposta'],
     [{ statusHttp: 200 }, 'resposta_invalida'],
+    [{ statusHttp: 200, paradaMotivo: 'end_turn' }, 'resposta_invalida'],
+    [{ statusHttp: 200, paradaMotivo: 'refusal' }, 'recusa_seguranca'],
   ] as const)('%o → %s', (erro, motivo) => expect(motivoFalhaIA(erro)).toBe(motivo));
   it('todo motivo tem frase e ação, com o nome do provedor', () => {
     for (const m of MOTIVOS_FALHA_IA) {
@@ -85,6 +113,7 @@ describe('classificação e texto do motivo', () => {
     }
     expect(textoFalhaIA('chave_recusada', 'anthropic').motivo).toBe('a Anthropic recusou a chave da API');
     expect(textoFalhaIA('sem_credito', 'openai').acao).toContain('console da OpenAI');
+    expect(textoFalhaIA('recusa_seguranca', 'anthropic').motivo).toBe('a Anthropic se recusou a responder por segurança');
   });
 });
 

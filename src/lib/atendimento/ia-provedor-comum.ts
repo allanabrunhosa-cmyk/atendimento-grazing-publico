@@ -1,5 +1,5 @@
 import 'server-only';
-import {FalhaProvedorIA,type ConsumoIA,type PedidoIADireta,type ProvedorIA,type ChamadaIA,type ImagemIA} from './ia-provedor-tipos';
+import {FalhaProvedorIA,RespostaForaDoFormatoIA,type ConsumoIA,type PedidoIADireta,type ProvedorIA,type ChamadaIA,type ImagemIA} from './ia-provedor-tipos';
 export const ferramentasConhecidasIA=new Set(['create_appointment','reschedule_appointment','cancel_appointment','request_human_handoff','search_products','buscar_produtos','consultar_pedido','condicoes_entrega','calcular_frete','ler_pagina_site','horarios_disponiveis','consultar_conhecimento','chamar_equipe']);
 export const identificadorIA=/^[A-Za-z0-9_-]{1,200}$/;
 export const objetoIA=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -71,6 +71,6 @@ export async function postJsonIA<T>(p:PedidoIADireta,provedor:ProvedorIA,url:str
   if(!r.body)throw Error();const reader=r.body.getReader(),partes:Uint8Array[]=[];let tamanho=0;
   try{for(;;){const q=await reader.read();if(q.done)break;tamanho+=q.value.byteLength;if(tamanho>2*1024*1024){await reader.cancel();throw Error();}partes.push(q.value);}}finally{reader.releaseLock();}
   const v:unknown=JSON.parse(Buffer.concat(partes).toString('utf8'));if(!objetoIA(v))falharRespostaIA();consumo=lerConsumoIA(provedor,v,requestId);return parse(v,requestId);
- }catch(e){if(e instanceof FalhaProvedorIA)throw e;throw new FalhaProvedorIA(provedor,p.modelo,'incerto',{...consumo,...(status!==undefined?{statusHttp:status}:{}),...(requestId?{requisicaoId:requestId}:{})});}
+ }catch(e){if(e instanceof FalhaProvedorIA)throw e;throw new FalhaProvedorIA(provedor,p.modelo,'incerto',{...consumo,...(e instanceof RespostaForaDoFormatoIA?e.formato:{}),...(status!==undefined?{statusHttp:status}:{}),...(requestId?{requisicaoId:requestId}:{})});}
 }
 export function completarConsumoIA(base:ConsumoIA,modelo:unknown,id:unknown,requestId?:string):ConsumoIA{return {...base,...(idConsumoIA(modelo)?{modeloObservado:idConsumoIA(modelo)}:{}),...(idConsumoIA(id)?{respostaId:idConsumoIA(id)}:{}),...(requestId?{requisicaoId:requestId}:{})};}

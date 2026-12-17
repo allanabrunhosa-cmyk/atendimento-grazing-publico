@@ -9,5 +9,5 @@ const quando=(s:string)=>new Date(s).toLocaleString('pt-BR',{day:'2-digit',month
 export default function AvisoFalhaIA({falha}:{falha:FalhaSeguidaIA|null|undefined}){
  if(!falha)return null;
  const t=textoFalhaIA(falha.motivo,falha.provedor);
- return <div className="aviso aviso-falha-ia" role="alert"><CircleAlert size={18} aria-hidden="true"/><span><strong>A Donatella não está conseguindo responder desde {quando(falha.desde)}.</strong> As últimas {falha.falhas} chamadas à IA falharam{falha.statusHttp?` (erro ${falha.statusHttp})`:''}: {t.motivo}. {t.acao} Enquanto isso, as mensagens novas vão para Dúvidas e precisam de resposta da equipe.</span></div>;
+ return <div className="aviso aviso-falha-ia" role="alert"><CircleAlert size={18} aria-hidden="true"/><span><strong>A Donatella não está conseguindo responder desde {quando(falha.desde)}.</strong> As últimas {falha.falhas} chamadas à IA falharam{falha.statusHttp&&falha.statusHttp>=400?` (erro ${falha.statusHttp})`:''}: {t.motivo}. {t.acao} Enquanto isso, as mensagens novas vão para Dúvidas e precisam de resposta da equipe.</span></div>;
 }
