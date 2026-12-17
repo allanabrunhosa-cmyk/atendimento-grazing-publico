@@ -374,7 +374,7 @@ export class RepositorioAgentePg implements RepositorioIA {
   * resposta. Só as concluídas: uma chamada em curso não conta como falha. */
  async falhaIA(agora=Date.now()){return this.tx(async tx=>{
   const r=await tx.query<{resultado:ChamadaIARegistrada['resultado'];em:Date;provedor:string;consumo:Record<string,unknown>}>(`SELECT resultado,concluida_em em,provedor,consumo FROM atendimento_operacao.agente_consumo WHERE empresa_id=$1 AND operacao='inferencia' AND concluida_em IS NOT NULL AND concluida_em>now()-interval '7 days' ORDER BY concluida_em DESC,id DESC LIMIT 500`,[this.empresaId]);
-  return falhaSeguidaIA(r.rows.map(v=>({resultado:v.resultado,em:v.em,provedor:v.provedor,...(typeof v.consumo?.statusHttp==='number'?{statusHttp:v.consumo.statusHttp}:{}),...(typeof v.consumo?.erroTipo==='string'?{erroTipo:v.consumo.erroTipo}:{}),...(typeof v.consumo?.erroCodigo==='string'?{erroCodigo:v.consumo.erroCodigo}:{})})),agora);
+  return falhaSeguidaIA(r.rows.map(v=>({resultado:v.resultado,em:v.em,provedor:v.provedor,...(typeof v.consumo?.statusHttp==='number'?{statusHttp:v.consumo.statusHttp}:{}),...(typeof v.consumo?.erroTipo==='string'?{erroTipo:v.consumo.erroTipo}:{}),...(typeof v.consumo?.erroCodigo==='string'?{erroCodigo:v.consumo.erroCodigo}:{}),...(typeof v.consumo?.paradaMotivo==='string'?{paradaMotivo:v.consumo.paradaMotivo}:{})})),agora);
  });}
  async evento(tarefaId:string|null,codigo:string) {if(!/^[A-Z_]{1,100}$/.test(codigo))throw Error('AGENTE_EVENTO_INVALIDO');return this.tx(tx=>tx.query('INSERT INTO atendimento_operacao.agente_evento(id,tarefa_id,codigo) VALUES($1,$2,$3)',[randomUUID(),tarefaId,codigo]));}
  async iniciarInferencia(t:TarefaIA,versao:number,provedor:ProvedorAgente,modelo:string){return this.tx(async tx=>{
@@ -393,6 +393,9 @@ export class RepositorioAgentePg implements RepositorioIA {
   // Motivo da falha, sem o texto do erro: status HTTP, tipo e código do provedor.
   if(o.consumo.statusHttp!==undefined){if(!Number.isSafeInteger(o.consumo.statusHttp)||o.consumo.statusHttp<100||o.consumo.statusHttp>599)throw Error('AGENTE_CONSUMO_INVALIDO');consumo.statusHttp=o.consumo.statusHttp;}
   for(const k of ['erroTipo','erroCodigo'] as const){const v=o.consumo[k];if(v!==undefined){if(typeof v!=='string'||!/^[A-Za-z0-9_.:-]{1,80}$/.test(v))throw Error('AGENTE_CONSUMO_INVALIDO');consumo[k]=v;}}
+  // Formato de uma resposta 200 que a leitura recusou: rótulos da API, nunca texto.
+  for(const k of ['paradaMotivo','recusaCategoria'] as const){const v=o.consumo[k];if(v!==undefined){if(typeof v!=='string'||!/^[a-z_]{1,40}$/.test(v))throw Error('AGENTE_CONSUMO_INVALIDO');consumo[k]=v;}}
+  if(o.consumo.blocos!==undefined){if(typeof o.consumo.blocos!=='string'||!/^[a-z_]{1,40}(?:,[a-z_]{1,40}){0,10}$/.test(o.consumo.blocos))throw Error('AGENTE_CONSUMO_INVALIDO');consumo.blocos=o.consumo.blocos;}
   return this.tx(async tx=>{
    // A reserva permanece mesmo quando a configuração mudou em plena chamada.
    // Metadados do fornecedor são preservados sem conteúdo, prompt ou credencial.

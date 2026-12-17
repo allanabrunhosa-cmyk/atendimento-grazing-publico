@@ -15,6 +15,12 @@ it('diz desde quando, quantas falharam, o motivo e o que fazer',()=>{
  expect(aviso.textContent).toContain('Troque a chave no servidor.');
  expect(aviso.textContent).toContain('vão para Dúvidas');
 });
+it('status 200 não aparece como erro',()=>{
+ render(<AvisoFalhaIA falha={{motivo:'recusa_seguranca',provedor:'anthropic',falhas:3,desde:'2026-12-04T21:22:00.000Z',ultimaEm:'2026-12-04T21:23:00.000Z',statusHttp:200}}/>);
+ const aviso=screen.getByRole('alert');
+ expect(aviso.textContent).toContain('As últimas 3 chamadas à IA falharam: a Anthropic se recusou a responder por segurança.');
+ expect(aviso.textContent).not.toContain('erro 200');
+});
 it('sem falha, não mostra nada',()=>{
  const {container}=render(<><AvisoFalhaIA falha={null}/><AvisoFalhaIA falha={undefined}/></>);
  expect(container.textContent).toBe('');
