@@ -14,8 +14,8 @@ Guarda, por telefone, os pedidos que o cliente já fez no site e mostra à equip
 
 ## A seção no Chat
 
-Fica em "Dados do cliente", no lugar de "Pedidos do site". Abre sozinha com a conversa e
-lê só o banco do atendimento: não consulta a loja.
+Fica no alto de "Dados do cliente", logo abaixo do nome e do telefone. Abre sozinha com
+a conversa e lê só o banco do atendimento: não consulta a loja.
 
 - **Resumo.** Compras, total gasto e o mês da primeira compra.
 - **Mais compra.** Até três produtos que aparecem em duas compras ou mais.

@@ -4,10 +4,9 @@ import {CampoBusca} from '../../src/components/campo-busca';
 import {limparTextoOperacao,type ClienteOperacao} from './operacao-api';
 import {criarClienteComercial,erroConsulta,type ProdutoComercial,type ProdutosComerciaisResposta,type StatusComercial} from './comercial-api';
 import type {PrecoSiteComercial} from '../../src/lib/atendimento/comercial-tipos';
-import {HistoricoCliente} from './HistoricoCliente';
 import './ComercialConversa.css';
 
-type Props={cliente:ClienteOperacao;conversaId:string;podeConsultarProdutos:boolean;podeConsultarPedidos:boolean;podeInserir:boolean;inserir:(texto:string)=>boolean|void|Promise<boolean|void>};
+type Props={cliente:ClienteOperacao;conversaId:string;podeConsultarProdutos:boolean;podeInserir:boolean;inserir:(texto:string)=>boolean|void|Promise<boolean|void>};
 const data=(s:string|null)=>s?new Date(s).toLocaleString('pt-BR'):'Sem consulta registrada';
 const podeOferecer=(p:ProdutoComercial)=>p.vinculo.estado==='confirmado'&&p.oferta?.compravel===true;
 const moeda=(v:string,c:string)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:c,maximumFractionDigits:4}).format(Number(v));
@@ -17,7 +16,7 @@ export function textoOfertaComercial(p:ProdutoComercial){
 }
 
 /** As únicas ações preparam texto ou copiam uma URL. Não há envio de mensagem. */
-export default function ComercialConversa({cliente,conversaId,podeConsultarProdutos,podeConsultarPedidos,podeInserir,inserir}:Props){
+export default function ComercialConversa({cliente,conversaId,podeConsultarProdutos,podeInserir,inserir}:Props){
  const api=useMemo(()=>criarClienteComercial(cliente),[cliente]);
  const [busca,setBusca]=useState({conversaId,texto:''}),[produtos,setProdutos]=useState<{conversaId:string;busca:string;valor:ProdutosComerciaisResposta|null;erro:string;carregando:boolean}|null>(null);
  const [acao,setAcao]=useState<{conversaId:string;produtoId:string|null;erro:string;aviso:string}|null>(null);
@@ -47,7 +46,6 @@ export default function ComercialConversa({cliente,conversaId,podeConsultarProdu
     {(resultado.valor.mais||resultado.valor.produtos.length>3)&&<p className="muted">Mostrando até 3 opções. Refine a busca para encontrar outras.</p>}{resultado.valor.avisos.map((v,i)=><p key={i} className="muted">{v}</p>)}
    </>}{acaoVisivel?.erro&&<p className="comercial-erro" role="alert">{acaoVisivel.erro}</p>}{acaoVisivel?.aviso&&<p role="status">{acaoVisivel.aviso}</p>}
   </>}</section>
-  <HistoricoCliente key={conversaId} cliente={cliente} conversaId={conversaId} podeConsultar={podeConsultarPedidos}/>
  </div>;
 }
 
