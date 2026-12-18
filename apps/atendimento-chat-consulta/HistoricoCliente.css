@@ -1,5 +1,5 @@
 .historico-cliente,.historico-grupo,.historico-pedidos,.historico-encontrado{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
-.historico-cliente :is(p,h3,ul,dl){margin:0}.historico-cliente h3{font-size:13px;font-weight:700}.historico-grupo{gap:8px}
+.historico-cliente :is(p,h3,ul,dl){margin:0}.historico-cliente p{line-height:1.5}.historico-cliente h3{font-size:13px;font-weight:700}.historico-grupo{gap:8px}
 .historico-cliente small{color:var(--muted-foreground);font-size:11px;line-height:1.5}
 .historico-resumo{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:8px 12px;padding:10px 12px;border-radius:10px;background:var(--surface)}
 .historico-resumo dt{color:var(--muted-foreground);font-size:11px}.historico-resumo dd{margin:2px 0 0;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
