@@ -134,6 +134,7 @@ describe('portas do envio',()=>{
   expect(()=>conferirEnvioChat(escopo,'automacao','5511900001234',IDENTIDADE_DISPAROS)).toThrow('CHAT_ENVIO_RECUSADO');
   expect(()=>conferirEnvioChat({...escopo,disparosEnvio:true},'automacao','5511900001234',IDENTIDADE_AUTOMACAO_WOO)).toThrow('CHAT_ENVIO_RECUSADO');
   expect(escritaChatPermitida('/disparos/campanha/enviar',{})).toBe(true);
+  expect(escritaChatPermitida('/disparos/campanha/editar',{})).toBe(true);
  });
 });
 

@@ -25,10 +25,10 @@ describe('templates na central',()=>{
 
 describe('portas do servidor',()=>{
  it('o modo do chat humano libera as rotas da central; quem segura o envio é disparos.envio no servidor',()=>{
-  for(const rota of ['/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/campanha/enviar','/disparos/regras','/disparos/teste'])expect(escritaChatPermitida(rota,{})).toBe(true);
+  for(const rota of ['/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/campanha/enviar','/disparos/campanha/editar','/disparos/regras','/disparos/teste'])expect(escritaChatPermitida(rota,{})).toBe(true);
  });
  it('só as rotas com a lista aceitam corpo grande',()=>{
-  expect([...ROTAS_LISTA_DISPARO].sort()).toEqual(['/disparos/campanhas','/disparos/lista']);
+  expect([...ROTAS_LISTA_DISPARO].sort()).toEqual(['/disparos/campanha/editar','/disparos/campanhas','/disparos/lista']);
  });
  it('envio desligado é conflito e dado errado é 400, para o painel não tratar como resultado incerto',()=>{
   expect(statusErroOperacao('DISPARO_ENVIO_DESLIGADO')).toBe(409);
@@ -36,6 +36,7 @@ describe('portas do servidor',()=>{
   expect(statusErroOperacao('DISPARO_REGRAS_CONFLITO')).toBe(409);
   expect(statusErroOperacao('DISPARO_CAMPANHA_CONFLITO')).toBe(409);
   expect(statusErroOperacao('DISPARO_CAMPANHA_AUSENTE')).toBe(404);
+  expect(statusErroOperacao('DISPARO_EDICAO_INVALIDA')).toBe(400);
   for(const c of ['DISPARO_LISTA_INVALIDA','DISPARO_REGRAS_INVALIDAS','DISPARO_MODELO_INVALIDO','DISPARO_NOME_INVALIDO','DISPARO_RITMO_INVALIDO','DISPARO_INICIO_INVALIDO','DISPARO_ENTRADA_INVALIDA','DISPARO_ACAO_INVALIDA','DISPARO_FEED_INVALIDO','DISPARO_SEM_CONTATOS_INVALIDO',
    'DISPARO_TESTE_NUMERO_INVALIDO','DISPARO_TESTE_PENDENTE_INVALIDO','DISPARO_CONFIRMACAO_INVALIDA','DISPARO_ACIMA_LIMITE_INVALIDO'])expect(statusErroOperacao(c)).toBe(400);
   for(const c of ['DISPARO_COMERCIAL_INDISPONIVEL','DISPARO_TESTE_INDISPONIVEL','DISPARO_TESTE_CONTATO_CONFLITO','DISPARO_IMAGEM_INDISPONIVEL','DISPARO_IMAGEM_GRANDE','DISPARO_IMAGEM_RECUSADA'])expect(statusErroOperacao(c)).toBe(409);
@@ -51,7 +52,7 @@ describe('rotas da central',()=>{
   const repo={transacao:async(f:(tx:unknown)=>Promise<unknown>)=>f(tx),exigir:async(_tx:unknown,_i:unknown,a:string)=>{exigidas.push(a);}};
   const s=new ServicoDisparosOperacao({repo:repo as never});
   const chamadas:string[]=[];
-  for(const m of ['painel','conferir','salvarCampanha','agir','enviarRascunho','salvarRegras'] as const)vi.spyOn(s,m).mockImplementation(async()=>{chamadas.push(m);return {ok:m} as never;});
+  for(const m of ['painel','conferir','salvarCampanha','agir','enviarRascunho','editarCampanha','salvarRegras'] as const)vi.spyOn(s,m).mockImplementation(async()=>{chamadas.push(m);return {ok:m} as never;});
   const ext=criarExtensaoDisparos(s);
   const pedir=async(metodo:string,caminho:string,p?:Record<string,unknown>)=>{
    let status=0,texto='';
@@ -68,8 +69,9 @@ describe('rotas da central',()=>{
   expect((await pedir('POST','/disparos/campanhas',{})).corpo).toEqual({ok:'salvarCampanha'});
   expect((await pedir('POST','/disparos/campanha/acao',{})).corpo).toEqual({ok:'agir'});
   expect((await pedir('POST','/disparos/campanha/enviar',{})).corpo).toEqual({ok:'enviarRascunho'});
+  expect((await pedir('POST','/disparos/campanha/editar',{})).corpo).toEqual({ok:'editarCampanha'});
   expect((await pedir('POST','/disparos/regras',{})).corpo).toEqual({ok:'salvarRegras'});
-  expect(chamadas).toEqual(['painel','conferir','salvarCampanha','agir','enviarRascunho','salvarRegras']);
+  expect(chamadas).toEqual(['painel','conferir','salvarCampanha','agir','enviarRascunho','editarCampanha','salvarRegras']);
   expect((await pedir('GET','/pipeline/quadro')).tratou).toBe(false);
   expect((await pedir('DELETE','/disparos/regras')).tratou).toBe(false);
   expect((await pedir('GET','/disparos/lista')).tratou).toBe(false);

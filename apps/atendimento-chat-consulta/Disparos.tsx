@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useState,type KeyboardEvent} from 'react';
 import {Ban,Inbox,Plus,Radio,ShieldCheck,SlidersHorizontal,TriangleAlert} from 'lucide-react';
-import {COMO_SAIU,QUALIDADES_NUMERO,porcentagemDisparo,type NumeroDisparo,type PainelDisparos} from '../../src/lib/atendimento/operacao-disparos';
+import {COMO_SAIU,QUALIDADES_NUMERO,porcentagemDisparo,type CampanhaDisparo,type NumeroDisparo,type PainelDisparos} from '../../src/lib/atendimento/operacao-disparos';
 import {ErroOperacao,type ClienteOperacao,type SessaoOperacao} from './operacao-api';
 import DisparosFeed from './DisparosFeed';
 import DisparosCampanhas from './DisparosCampanhas';
@@ -27,6 +27,9 @@ export function NumeroEnvio({numero}:{numero:NumeroDisparo}){
 
 export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Propriedades){
  const [painel,setPainel]=useState<PainelDisparos|null>(null),[indisponivel,setIndisponivel]=useState(false),[aba,setAba]=useState<Aba>('feed'),[campanhaAberta,setCampanhaAberta]=useState<string|null>(null),[revisao,setRevisao]=useState(0);
+ // Campanha em edição, como estava ao abrir: a versão dela vai junto para o servidor recusar se mudou.
+ const [editando,setEditando]=useState<CampanhaDisparo|null>(null);
+ const irPara=(a:Aba)=>{setAba(a);setEditando(null);};
  const pode=sessao.usuario.permissoes.includes('configurar');
  const carregar=useCallback(async(signal?:AbortSignal)=>{
   try{const p=await cliente.painelDisparos(signal);if(!signal?.aborted){setPainel(p);setIndisponivel(false);}}
@@ -34,7 +37,7 @@ export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Pr
  },[cliente,falhar]);
  useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(!c.signal.aborted)void carregar(c.signal);});return()=>c.abort();},[carregar,revisao]);
  const atualizar=useCallback(()=>setRevisao(v=>v+1),[]);
- function teclado(e:KeyboardEvent<HTMLDivElement>){let n=ABAS.findIndex(a=>a.id===aba);if(e.key==='ArrowRight')n=(n+1)%ABAS.length;else if(e.key==='ArrowLeft')n=(n+ABAS.length-1)%ABAS.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=ABAS.length-1;else return;e.preventDefault();setAba(ABAS[n].id);e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')[n]?.focus();}
+ function teclado(e:KeyboardEvent<HTMLDivElement>){let n=ABAS.findIndex(a=>a.id===aba);if(e.key==='ArrowRight')n=(n+1)%ABAS.length;else if(e.key==='ArrowLeft')n=(n+ABAS.length-1)%ABAS.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=ABAS.length-1;else return;e.preventDefault();irPara(ABAS[n].id);e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')[n]?.focus();}
  if(indisponivel)return <section className="panel empty-state"><h2>Central de Disparos</h2><p>Esta central ainda não está ligada no servidor. Nenhuma mensagem é enviada por aqui.</p></section>;
  if(!painel)return <section className="panel"><p role="status">Carregando a central…</p></section>;
  return <div className="disparos">
@@ -42,11 +45,12 @@ export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Pr
   {!sessao.escritasReais&&<div className="disparos-faixa disparos-tinta-aviso" role="status"><TriangleAlert size={17} aria-hidden="true"/><span>Envios reais desarmados: nada desta tela sai para clientes.</span></div>}
   {painel.numero.qualidade==='media'||painel.numero.qualidade==='baixa'?<div className="disparos-faixa disparos-tinta-perigo" role="alert"><ShieldCheck size={17} aria-hidden="true"/><span>A qualidade do número caiu para {QUALIDADES_NUMERO[painel.numero.qualidade]}. {painel.regras.pausarQualidade?'As campanhas ficam pausadas até ela voltar a Alta.':'Considere pausar as campanhas.'}</span></div>:null}
   <div className="disparos-abas" role="tablist" aria-label="Áreas da Central de Disparos" onKeyDown={teclado}>
-   {ABAS.map(({id,nome,Icone})=><button key={id} id={'aba-disparos-'+id} role="tab" aria-selected={aba===id} aria-controls={'painel-disparos-'+id} tabIndex={aba===id?0:-1} className={'disparos-aba'+(aba===id?' ativa':'')} onClick={()=>setAba(id)}><Icone size={17} aria-hidden="true"/>{nome}{id==='campanhas'&&<span className="disparos-contador">{painel.campanhas.length}</span>}{id==='descadastrados'&&<span className="disparos-contador">{qtd(painel.descadastros.total)}</span>}</button>)}
+   {ABAS.map(({id,nome,Icone})=><button key={id} id={'aba-disparos-'+id} role="tab" aria-selected={aba===id} aria-controls={'painel-disparos-'+id} tabIndex={aba===id?0:-1} className={'disparos-aba'+(aba===id?' ativa':'')} onClick={()=>irPara(id)}><Icone size={17} aria-hidden="true"/>{nome}{id==='campanhas'&&<span className="disparos-contador">{painel.campanhas.length}</span>}{id==='descadastrados'&&<span className="disparos-contador">{qtd(painel.descadastros.total)}</span>}</button>)}
   </div>
   <div role="tabpanel" id={'painel-disparos-'+aba} aria-labelledby={'aba-disparos-'+aba} className="disparos">
    {aba==='feed'&&<DisparosFeed cliente={cliente} campanhas={painel.campanhas} falhar={falhar} abrirConversa={abrirConversa} revisao={revisao}/>}
-   {aba==='campanhas'&&<DisparosCampanhas cliente={cliente} painel={painel} campanhas={painel.campanhas} selecionada={campanhaAberta} selecionar={setCampanhaAberta} pode={pode} falhar={falhar} avisar={avisar} atualizar={atualizar} novaCampanha={()=>setAba('nova')}/>}
+   {aba==='campanhas'&&(editando?<DisparosNova key={editando.id+':'+editando.versao} cliente={cliente} painel={painel} pode={pode} falhar={falhar} avisar={avisar} campanha={editando} sair={()=>setEditando(null)} criada={id=>{setEditando(null);setCampanhaAberta(id);atualizar();}}/>
+    :<DisparosCampanhas cliente={cliente} painel={painel} campanhas={painel.campanhas} selecionada={campanhaAberta} selecionar={setCampanhaAberta} pode={pode} falhar={falhar} avisar={avisar} atualizar={atualizar} novaCampanha={()=>irPara('nova')} editar={c=>{setCampanhaAberta(c.id);setEditando(c);}}/>)}
    {aba==='nova'&&<DisparosNova cliente={cliente} painel={painel} pode={pode} falhar={falhar} avisar={avisar} criada={id=>{setCampanhaAberta(id);setAba('campanhas');atualizar();}}/>}
    {aba==='descadastrados'&&<Descadastrados painel={painel}/>}
    {aba==='regras'&&<DisparosRegras key={painel.versaoRegras} cliente={cliente} regras={painel.regras} versao={painel.versaoRegras} pode={pode} falhar={falhar} avisar={avisar} salvas={atualizar}/>}

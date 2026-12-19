@@ -204,13 +204,14 @@ export class EnvioDisparos{
 
  /** Confere, na transação que liga a campanha, o que o envio exige: teste recente do
  * template, confirmação igual ao número de contatos e o limite das Regras. */
- async conferirInicioTx(tx:PoolClient,c:{id:string;modelo_id:string;quem_responde:string},confirmacao:number){
+ /** exigirTeste false só na edição de campanha agendada que manteve template e variável. */
+ async conferirInicioTx(tx:PoolClient,c:{id:string;modelo_id:string;quem_responde:string},confirmacao:number,exigirTeste=true){
   if(!this.ligado())throw Error('DISPARO_ENVIO_DESLIGADO');
   if(c.quem_responde!=='donatella')throw Error('DISPARO_COMERCIAL_INDISPONIVEL');
   if(!await this.modeloTx(tx,c.modelo_id))throw Error('DISPARO_MODELO_INVALIDO');
   const teste=await tx.query(`SELECT 1 FROM atendimento_operacao.disparo_teste t JOIN atendimento_operacao.intencao i ON i.id=t.intencao_id
    WHERE t.modelo_id=$1 AND t.em>now()-make_interval(hours=>$2) AND i.estado NOT IN ('recusado','cancelado') LIMIT 1`,[c.modelo_id,HORAS_TESTE_DISPARO]);
-  if(!teste.rowCount)throw Error('DISPARO_TESTE_PENDENTE_INVALIDO');
+  if(exigirTeste&&!teste.rowCount)throw Error('DISPARO_TESTE_PENDENTE_INVALIDO');
   const naFila=Number((await tx.query<{n:string}>("SELECT count(*) n FROM atendimento_operacao.disparo_contato WHERE campanha_id=$1 AND situacao='na_fila'",[c.id])).rows[0].n);
   if(!naFila||naFila!==confirmacao)throw Error('DISPARO_CONFIRMACAO_INVALIDA');
   const {regras}=await regrasDisparoTx(tx);if(naFila>regras.limiteInicial)throw Error('DISPARO_ACIMA_LIMITE_INVALIDO');

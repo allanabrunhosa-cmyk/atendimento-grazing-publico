@@ -7,7 +7,7 @@ import {normalizarTelefoneWoo} from './operacao-woocommerce-automacoes';
 import {configuracaoChamadosTx,telefoneCanonicoSql} from './operacao-chamado-humano';
 import type {EnvioDisparos} from './operacao-disparos-envio';
 import {
- AMOSTRA_FORA_DISPARO,HORAS_TESTE_DISPARO,RITMOS_DISPARO,chaveTelefoneDisparo,formatarTelefoneDisparo,regrasGuardadasDisparo,telefoneValidoDisparo,validarListaDisparo,validarRegrasDisparo,
+ AMOSTRA_FORA_DISPARO,HORAS_TESTE_DISPARO,RITMOS_DISPARO,campanhaEditavelDisparo,chaveTelefoneDisparo,mesmaMensagemDisparo,formatarTelefoneDisparo,regrasGuardadasDisparo,telefoneValidoDisparo,validarListaDisparo,validarRegrasDisparo,
  type AcaoCampanhaDisparo,type BotaoModeloDisparo,type CampanhaDisparo,type ComoSaiuDisparo,type ConferenciaListaDisparo,type ContatoListaDisparo,
  type DescadastroDisparo,type FeedDisparos,type ForaListaDisparo,type ListaDisparo,type ModeloDisparo,type MotivoExclusaoDisparo,type NumerosDisparo,
  type EnvioDisparo,type PainelDisparos,type PedidoTesteDisparo,type QuantidadeMotivoDisparo,type RegrasDisparo,type SituacaoCampanhaDisparo,type SituacaoEnvioDisparo,type TesteDisparo,
@@ -209,9 +209,9 @@ export class ServicoDisparosOperacao{
   return d.getTime()>Date.now()?d:null;
  }
  /** Liga a campanha na transação que a salvou ou que a tirou do rascunho. */
- private async ligarTx(tx:PoolClient,i:IdentidadeOperacao,c:{id:string;modelo_id:string;quem_responde:string},confirmacao:number,inicio:Date|null){
+ private async ligarTx(tx:PoolClient,i:IdentidadeOperacao,c:{id:string;modelo_id:string;quem_responde:string},confirmacao:number,inicio:Date|null,exigirTeste=true){
   if(!this.op.envio)throw Error('DISPARO_ENVIO_DESLIGADO');
-  const qualidade=await this.op.envio.conferirInicioTx(tx,c,confirmacao);
+  const qualidade=await this.op.envio.conferirInicioTx(tx,c,confirmacao,exigirTeste);
   const situacao:SituacaoCampanhaDisparo=inicio?'agendada':'enviando';
   const v=(await tx.query<{versao:string}>(`UPDATE atendimento_operacao.disparo_campanha SET situacao=$2,inicio=$3,iniciada_por=$4,iniciada_por_nome=$5,qualidade_inicio=$6,
    iniciada_em=CASE WHEN $2='enviando' THEN now() END,motivo_pausa=null,versao=versao+1,atualizada_em=now() WHERE id=$1 RETURNING versao`,[c.id,situacao,inicio,i.id,(i.nome||i.id).slice(0,200),qualidade])).rows[0];
@@ -219,9 +219,8 @@ export class ServicoDisparosOperacao{
   return {id:c.id,versao:Number(v.versao),situacao};
  }
 
- /** Guarda a campanha, com quem recebe na ordem da lista. Com enviar, já sai da fila ou fica agendada. */
- async salvarCampanha(i:IdentidadeOperacao,entrada:unknown){
-  const p=campos(entrada,['id','nome','lista','modeloId','variavel','quemResponde','inicio','ritmo','enviar','confirmacao','idempotencia']);
+ /** Campos comuns de criar e editar a campanha. A lista é conferida à parte. */
+ private camposCampanha(p:Objeto){
   validarIdOperacao(p.id);validarIdOperacao(p.idempotencia);
   if(typeof p.nome!=='string'||!p.nome.trim()||p.nome.length>120||/[\x00-\x1f]/.test(p.nome))throw Error('DISPARO_NOME_INVALIDO');
   if(typeof p.modeloId!=='string'||!p.modeloId||p.modeloId.length>180)throw Error('DISPARO_MODELO_INVALIDO');
@@ -229,25 +228,80 @@ export class ServicoDisparosOperacao{
   if(!RITMOS_DISPARO.includes(p.ritmo as number))throw Error('DISPARO_RITMO_INVALIDO');
   const inicio=p.inicio===null?null:typeof p.inicio==='string'&&p.inicio.length<=40&&Number.isFinite(Date.parse(p.inicio))?new Date(p.inicio):null;
   if(p.inicio!==null&&!inicio)throw Error('DISPARO_INICIO_INVALIDO');
-  const lista=validarListaDisparo(p.lista);
   if(p.enviar&&!this.ligado())throw Error('DISPARO_ENVIO_DESLIGADO');
   const inicioEnvio=p.enviar?this.inicioEnvio(p.inicio):null;
   const {id,nome,modeloId,variavel,quemResponde,ritmo,idempotencia}=p as {id:string;nome:string;modeloId:string;variavel:string;quemResponde:string;ritmo:number;idempotencia:string};
+  return {id,nome:nome.trim(),modeloId,variavel,quemResponde,ritmo,idempotencia,inicio,inicioEnvio,enviar:p.enviar as boolean,confirmacao:p.confirmacao as number};
+ }
+ private async modeloCampanhaTx(tx:PoolClient,modeloId:string){
+  const m=(await tx.query<{id:string;nome:string;categoria:string|null;componentes:unknown}>("SELECT id,nome,categoria,componentes FROM atendimento_operacao.modelo WHERE id=$1 AND estado='APPROVED' AND upper(categoria)='MARKETING'",[modeloId])).rows[0];
+  const modelo=m&&modeloDisparo(m);if(!modelo||modelo.variaveis>1)throw Error('DISPARO_MODELO_INVALIDO');
+  return modelo;
+ }
+ /** Confere a lista com as regras da casa; precisa sobrar alguém para receber. */
+ private async conferirContatosTx(tx:PoolClient,lista:ListaDisparo){
+  const r=await conferirListaTx(tx,lista,(await regrasTx(tx)).regras);
+  if(!r.recebem.length)throw Error('DISPARO_SEM_CONTATOS_INVALIDO');
+  return r;
+ }
+ /** Grava quem recebe, na ordem da lista. */
+ private async gravarContatosTx(tx:PoolClient,id:string,recebem:{telefone:string;nome:string}[]){
+  await tx.query('INSERT INTO atendimento_operacao.disparo_contato(campanha_id,chave,posicao,telefone,nome) SELECT $1,x.k,x.p,x.t,x.n FROM unnest($2::text[],$3::int[],$4::text[],$5::text[]) x(k,p,t,n)',
+   [id,recebem.map(c=>chaveTelefoneDisparo(c.telefone)),recebem.map((_,k)=>k),recebem.map(c=>c.telefone),recebem.map(c=>c.nome)]);
+ }
+
+ /** Guarda a campanha, com quem recebe na ordem da lista. Com enviar, já sai da fila ou fica agendada. */
+ async salvarCampanha(i:IdentidadeOperacao,entrada:unknown){
+  const p=campos(entrada,['id','nome','lista','modeloId','variavel','quemResponde','inicio','ritmo','enviar','confirmacao','idempotencia']);
+  const c=this.camposCampanha(p),lista=validarListaDisparo(p.lista);
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'configurar');
-   return this.op.repo.comando(tx,i,idempotencia,p,async()=>{
-    const m=(await tx.query<{id:string;nome:string;categoria:string|null;componentes:unknown}>("SELECT id,nome,categoria,componentes FROM atendimento_operacao.modelo WHERE id=$1 AND estado='APPROVED' AND upper(categoria)='MARKETING'",[modeloId])).rows[0];
-    const modelo=m&&modeloDisparo(m);if(!modelo||modelo.variaveis>1)throw Error('DISPARO_MODELO_INVALIDO');
-    if((await tx.query('SELECT 1 FROM atendimento_operacao.disparo_campanha WHERE id=$1',[id])).rowCount)throw Error('DISPARO_CAMPANHA_CONFLITO');
-    const {conferencia,recebem}=await conferirListaTx(tx,lista,(await regrasTx(tx)).regras);
-    if(!recebem.length)throw Error('DISPARO_SEM_CONTATOS_INVALIDO');
+   return this.op.repo.comando(tx,i,c.idempotencia,p,async()=>{
+    const modelo=await this.modeloCampanhaTx(tx,c.modeloId);
+    if((await tx.query('SELECT 1 FROM atendimento_operacao.disparo_campanha WHERE id=$1',[c.id])).rowCount)throw Error('DISPARO_CAMPANHA_CONFLITO');
+    const {conferencia,recebem}=await this.conferirContatosTx(tx,lista);
     await tx.query(`INSERT INTO atendimento_operacao.disparo_campanha(id,nome,modelo_id,modelo_nome,variavel,quem_responde,inicio,ritmo,lista_nome,linhas,exclusoes,criada_por,criada_por_nome)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)`,[id,nome.trim(),modelo.id,modelo.nome,variavel,quemResponde,inicio,ritmo,lista.nome,conferencia.linhas,JSON.stringify(conferencia.exclusoes),i.id,(i.nome||i.id).slice(0,200)]);
-    await tx.query('INSERT INTO atendimento_operacao.disparo_contato(campanha_id,chave,posicao,telefone,nome) SELECT $1,x.k,x.p,x.t,x.n FROM unnest($2::text[],$3::int[],$4::text[],$5::text[]) x(k,p,t,n)',
-     [id,recebem.map(c=>chaveTelefoneDisparo(c.telefone)),recebem.map((_,k)=>k),recebem.map(c=>c.telefone),recebem.map(c=>c.nome)]);
-    await this.op.repo.auditar(tx,i,id,'disparos_campanha_criar',1);
-    if(p.enviar)return this.ligarTx(tx,i,{id,modelo_id:modelo.id,quem_responde:quemResponde},p.confirmacao as number,inicioEnvio);
-    return {id,versao:1,situacao:'rascunho' as SituacaoCampanhaDisparo};
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)`,[c.id,c.nome,modelo.id,modelo.nome,c.variavel,c.quemResponde,c.inicio,c.ritmo,lista.nome,conferencia.linhas,JSON.stringify(conferencia.exclusoes),i.id,(i.nome||i.id).slice(0,200)]);
+    await this.gravarContatosTx(tx,c.id,recebem);
+    await this.op.repo.auditar(tx,i,c.id,'disparos_campanha_criar',1);
+    if(c.enviar)return this.ligarTx(tx,i,{id:c.id,modelo_id:modelo.id,quem_responde:c.quemResponde},c.confirmacao,c.inicioEnvio);
+    return {id:c.id,versao:1,situacao:'rascunho' as SituacaoCampanhaDisparo};
+   },()=>this.op.repo.exigir(tx,i,'configurar'));
+  });
+ }
+
+ /** Edita rascunho ou campanha agendada que ainda não começou. Lista nova troca os contatos;
+  * lista null mantém os já conferidos. Com enviar, volta a ser agendada (ou começa); sem,
+  * fica como rascunho. Agendada que manteve template e variável não pede teste novo. */
+ async editarCampanha(i:IdentidadeOperacao,entrada:unknown){
+  const p=campos(entrada,['id','versao','nome','lista','modeloId','variavel','quemResponde','inicio','ritmo','enviar','confirmacao','idempotencia']);
+  validarVersaoOperacao(p.versao);
+  const c=this.camposCampanha(p),lista=p.lista===null?null:validarListaDisparo(p.lista);
+  return this.op.repo.transacao(async tx=>{
+   await this.op.repo.exigir(tx,i,'configurar');
+   return this.op.repo.comando(tx,i,c.idempotencia,p,async()=>{
+    const atual=(await tx.query<{situacao:SituacaoCampanhaDisparo;versao:string;modelo_id:string|null;variavel:string}>('SELECT situacao,versao,modelo_id,variavel FROM atendimento_operacao.disparo_campanha WHERE id=$1 FOR UPDATE',[c.id])).rows[0];
+    if(!atual)throw Error('DISPARO_CAMPANHA_AUSENTE');
+    if(!campanhaEditavelDisparo(atual.situacao))throw Error('DISPARO_EDICAO_INVALIDA');
+    if(Number(atual.versao)!==p.versao)throw Error('DISPARO_CAMPANHA_CONFLITO');
+    const modelo=await this.modeloCampanhaTx(tx,c.modeloId);
+    let conferencia:ConferenciaListaDisparo|null=null;
+    if(lista){
+     // Rascunho e agendada nunca colocaram ninguém na fila do Chat; a conferência garante isso.
+     if((await tx.query("SELECT 1 FROM atendimento_operacao.disparo_contato WHERE campanha_id=$1 AND (situacao<>'na_fila' OR intencao_id IS NOT NULL) LIMIT 1",[c.id])).rowCount)throw Error('DISPARO_EDICAO_INVALIDA');
+     const r=await this.conferirContatosTx(tx,lista);conferencia=r.conferencia;
+     await tx.query('DELETE FROM atendimento_operacao.disparo_contato WHERE campanha_id=$1',[c.id]);
+     await this.gravarContatosTx(tx,c.id,r.recebem);
+    }
+    const v=(await tx.query<{versao:string}>(`UPDATE atendimento_operacao.disparo_campanha SET nome=$2,modelo_id=$3,modelo_nome=$4,variavel=$5,quem_responde=$6,inicio=$7,ritmo=$8,
+     lista_nome=coalesce($9,lista_nome),linhas=coalesce($10,linhas),exclusoes=coalesce($11::jsonb,exclusoes),situacao='rascunho',iniciada_por=null,iniciada_por_nome=null,qualidade_inicio=null,motivo_pausa=null,
+     versao=versao+1,atualizada_em=now() WHERE id=$1 RETURNING versao`,[c.id,c.nome,modelo.id,modelo.nome,c.variavel,c.quemResponde,c.inicio,c.ritmo,lista?.nome??null,conferencia?.linhas??null,conferencia?JSON.stringify(conferencia.exclusoes):null])).rows[0];
+    await this.op.repo.auditar(tx,i,c.id,'disparos_campanha_editar',Number(v.versao));
+    if(c.enviar){
+     const mesma=mesmaMensagemDisparo({situacao:atual.situacao,modeloId:atual.modelo_id,variavel:atual.variavel},modelo.id,c.variavel);
+     return this.ligarTx(tx,i,{id:c.id,modelo_id:modelo.id,quem_responde:c.quemResponde},c.confirmacao,c.inicioEnvio,!mesma);
+    }
+    return {id:c.id,versao:Number(v.versao),situacao:'rascunho' as SituacaoCampanhaDisparo};
    },()=>this.op.repo.exigir(tx,i,'configurar'));
   });
  }
@@ -324,7 +378,7 @@ export class ServicoDisparosOperacao{
 
 function enviar(res:ServerResponse,valor:unknown,head=false){res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(head?undefined:JSON.stringify(valor));}
 /** Rotas que recebem a lista inteira: o servidor aceita corpo maior nelas. */
-export const ROTAS_LISTA_DISPARO=new Set(['/disparos/lista','/disparos/campanhas']);
+export const ROTAS_LISTA_DISPARO=new Set(['/disparos/lista','/disparos/campanhas','/disparos/campanha/editar']);
 /** Chamada depois de sessão HUB, origem e CSRF do handler operacional. */
 export function criarExtensaoDisparos(s:ServicoDisparosOperacao){
  return async(req:IncomingMessage,res:ServerResponse,i:IdentidadeOperacao,p?:Record<string,unknown>)=>{
@@ -337,6 +391,7 @@ export function criarExtensaoDisparos(s:ServicoDisparosOperacao){
   if(path==='/disparos/campanhas'){enviar(res,await s.salvarCampanha(i,p));return true;}
   if(path==='/disparos/campanha/acao'){enviar(res,await s.agir(i,p));return true;}
   if(path==='/disparos/campanha/enviar'){enviar(res,await s.enviarRascunho(i,p));return true;}
+  if(path==='/disparos/campanha/editar'){enviar(res,await s.editarCampanha(i,p));return true;}
   if(path==='/disparos/regras'){enviar(res,await s.salvarRegras(i,p));return true;}
   if(path==='/disparos/teste'){enviar(res,await s.testar(i,p));return true;}
   return false;
