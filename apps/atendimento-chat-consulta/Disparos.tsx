@@ -1,7 +1,9 @@
 import {useCallback,useEffect,useState,type KeyboardEvent} from 'react';
-import {Ban,Inbox,Plus,Radio,ShieldCheck,SlidersHorizontal,TriangleAlert} from 'lucide-react';
+import {Ban,Inbox,Mail,MessageCircle,Plus,Radio,ShieldCheck,SlidersHorizontal,TriangleAlert} from 'lucide-react';
 import {COMO_SAIU,QUALIDADES_NUMERO,porcentagemDisparo,type CampanhaDisparo,type NumeroDisparo,type PainelDisparos} from '../../src/lib/atendimento/operacao-disparos';
+import type {PainelEmail} from '../../src/lib/atendimento/operacao-disparos-email';
 import {ErroOperacao,type ClienteOperacao,type SessaoOperacao} from './operacao-api';
+import DisparosEmail from './DisparosEmail';
 import DisparosFeed from './DisparosFeed';
 import DisparosCampanhas from './DisparosCampanhas';
 import DisparosNova from './DisparosNova';
@@ -29,6 +31,8 @@ export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Pr
  const [painel,setPainel]=useState<PainelDisparos|null>(null),[indisponivel,setIndisponivel]=useState(false),[aba,setAba]=useState<Aba>('feed'),[campanhaAberta,setCampanhaAberta]=useState<string|null>(null),[revisao,setRevisao]=useState(0);
  // Campanha em edição, como estava ao abrir: a versão dela vai junto para o servidor recusar se mudou.
  const [editando,setEditando]=useState<CampanhaDisparo|null>(null);
+ // Sem o canal E-mail no servidor (404), a central continua só com o WhatsApp.
+ const [canal,setCanal]=useState<'whatsapp'|'email'>('whatsapp'),[email,setEmail]=useState<PainelEmail|null>(null);
  const irPara=(a:Aba)=>{setAba(a);setEditando(null);};
  const pode=sessao.usuario.permissoes.includes('configurar');
  const carregar=useCallback(async(signal?:AbortSignal)=>{
@@ -36,11 +40,15 @@ export default function Disparos({cliente,sessao,falhar,avisar,abrirConversa}:Pr
   catch(e){if(signal?.aborted)return;if(e instanceof ErroOperacao&&e.status===404)setIndisponivel(true);else falhar(e);}
  },[cliente,falhar]);
  useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(!c.signal.aborted)void carregar(c.signal);});return()=>c.abort();},[carregar,revisao]);
+ useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(c.signal.aborted)return;cliente.painelEmail(c.signal).then(p=>{if(!c.signal.aborted)setEmail(p);},e=>{if(!c.signal.aborted)falhar(e);});});return()=>c.abort();},[cliente,falhar,revisao]);
  const atualizar=useCallback(()=>setRevisao(v=>v+1),[]);
  function teclado(e:KeyboardEvent<HTMLDivElement>){let n=ABAS.findIndex(a=>a.id===aba);if(e.key==='ArrowRight')n=(n+1)%ABAS.length;else if(e.key==='ArrowLeft')n=(n+ABAS.length-1)%ABAS.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=ABAS.length-1;else return;e.preventDefault();irPara(ABAS[n].id);e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')[n]?.focus();}
  if(indisponivel)return <section className="panel empty-state"><h2>Central de Disparos</h2><p>Esta central ainda não está ligada no servidor. Nenhuma mensagem é enviada por aqui.</p></section>;
  if(!painel)return <section className="panel"><p role="status">Carregando a central…</p></section>;
+ const canais=email&&<div className="disparos-segmento disparos-canais" role="group" aria-label="Canal"><button type="button" aria-pressed={canal==='whatsapp'} onClick={()=>setCanal('whatsapp')}><MessageCircle size={15} aria-hidden="true"/>WhatsApp</button><button type="button" aria-pressed={canal==='email'} onClick={()=>{setEditando(null);setCanal('email');}}><Mail size={15} aria-hidden="true"/>E-mail</button></div>;
+ if(email&&canal==='email')return <div className="disparos">{canais}<DisparosEmail cliente={cliente} sessao={sessao} painel={email} falhar={falhar} avisar={avisar} atualizar={atualizar} revisao={revisao}/></div>;
  return <div className="disparos">
+  {canais}
   <NumeroEnvio numero={painel.numero}/>
   {!sessao.escritasReais&&<div className="disparos-faixa disparos-tinta-aviso" role="status"><TriangleAlert size={17} aria-hidden="true"/><span>Envios reais desarmados: nada desta tela sai para clientes.</span></div>}
   {painel.numero.qualidade==='media'||painel.numero.qualidade==='baixa'?<div className="disparos-faixa disparos-tinta-perigo" role="alert"><ShieldCheck size={17} aria-hidden="true"/><span>A qualidade do número caiu para {QUALIDADES_NUMERO[painel.numero.qualidade]}. {painel.regras.pausarQualidade?'As campanhas ficam pausadas até ela voltar a Alta.':'Considere pausar as campanhas.'}</span></div>:null}

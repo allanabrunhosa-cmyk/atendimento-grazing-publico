@@ -87,7 +87,7 @@
 .disparos-campanha.cabeca{cursor:default;border-top:0;padding-top:0;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted-foreground)}
 .disparos-campanha.cabeca:hover{background:none}
 .disparos-campanha small{display:block;margin-top:2px;font-size:12px;color:var(--muted-foreground)}
-.disparos-campanha .disparos-barra{width:100%}
+.disparos-campanha .disparos-barra{display:block;width:100%}
 .disparos-direita-num{text-align:right;font-variant-numeric:tabular-nums}
 .disparos-receita{color:var(--disparo-ok);font-weight:700}
 .disparos-detalhes{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px}
@@ -183,3 +183,31 @@
 .disparos-lista-topo small{display:block;font-size:12px;color:var(--muted-foreground)}
 .disparos-lista-numeros{display:flex;flex-wrap:wrap;gap:8px}
 .disparos-lista-numeros span{padding:5px 10px;border-radius:999px;font-size:12.5px}
+
+/* canal: WhatsApp ou e-mail */
+.disparos-canais{justify-self:start}
+.disparos-canais button{display:inline-flex;align-items:center;gap:7px;padding:7px 16px;font-size:13px}
+.disparos-segmento button{display:inline-flex;align-items:center;gap:5px}
+.disparos-segmento button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* e-mail */
+.disparos-kpis.email{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:1250px){.disparos-kpis.email{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.disparos-kpis.email{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.disparos-item-botao.parado{cursor:default}
+.disparos-item-botao.parado:hover{background:none}
+.disparos-previa{position:sticky;top:12px;display:grid;gap:12px;min-width:0}
+.disparos-previa .disparos-cabeca{margin:0}
+.disparos-caixa{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:var(--surface);font-size:13px}
+.disparos-caixa>span:last-child{min-width:0}
+.disparos-caixa strong,.disparos-caixa b,.disparos-caixa small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.disparos-caixa b{font-weight:600}
+.disparos-caixa small{color:var(--muted-foreground)}
+.disparos-quadro{overflow:hidden;border:1px solid var(--border);border-radius:14px;background:#f9f6e7}
+.disparos-quadro.celular{width:min(100%,375px);justify-self:center}
+.disparos-quadro iframe{display:block;width:100%;height:620px;border:0}
+.disparos-foto{display:flex;align-items:center;gap:12px;font-size:13px}
+.disparos-foto img{width:120px;height:72px;border-radius:8px;object-fit:cover}
+.disparos-produtos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.disparos-botao-email{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+@media (max-width:1050px){.disparos-previa{position:static}}
