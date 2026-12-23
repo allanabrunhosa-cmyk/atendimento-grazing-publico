@@ -18,7 +18,7 @@ export function lerListaDisparo(texto:string,nome:string):EntradaListaDisparo|st
  return {nome,linhas,colunas};
 }
 /** Excel no Windows salva o .csv em Latin-1; se o UTF-8 não fecha, lê de novo assim. */
-async function textoDoArquivo(arquivo:File){
+export async function textoDoArquivo(arquivo:File){
  const bytes=await arquivo.arrayBuffer(),utf8=new TextDecoder('utf-8').decode(bytes);
  return utf8.includes('�')?new TextDecoder('windows-1252').decode(bytes):utf8;
 }

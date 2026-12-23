@@ -1,0 +1,26 @@
+import {useEffect,useState} from 'react';
+import {Ban,Banknote,CheckCheck,CircleX,Inbox,MailOpen,MousePointerClick,ShoppingBag,TriangleAlert} from 'lucide-react';
+import {CampoBusca} from '../../src/components/campo-busca';
+import {porcentagemDisparo} from '../../src/lib/atendimento/operacao-disparos';
+import {SITUACOES_ENVIO_EMAIL,falhaEmail,type CampanhaEmail,type ConsultaFeedEmail,type FeedEmail,type FiltroFeedEmail,type SituacaoEnvioEmail} from '../../src/lib/atendimento/operacao-disparos-email';
+import {Escolha} from './operacao-ui';
+import {limparTextoOperacao,type ClienteOperacao} from './operacao-api';
+import {iniciais,qtd,quando,reais} from './disparos-ui';
+
+const TINTA:Record<SituacaoEnvioEmail,string>={na_fila:'neutra',enviado:'neutra',entregue:'neutra',aberto:'roxo',clicou:'ok',falhou:'perigo'};
+const PERIODOS=[['hoje','Hoje'],['7d','7 dias'],['30d','30 dias']] as const;
+
+/** Quem recebeu, abriu e clicou. Cada número do topo filtra a lista. */
+export default function DisparosEmailFeed({cliente,campanhas,falhar,revisao}:{cliente:ClienteOperacao;campanhas:CampanhaEmail[];falhar:(e:unknown)=>void;revisao:number}){
+ const [consulta,setConsulta]=useState<ConsultaFeedEmail>({periodo:'7d',filtro:'todos',campanhaId:'',busca:''}),[busca,setBusca]=useState(''),[feed,setFeed]=useState<FeedEmail|null>(null);
+ useEffect(()=>{const t=setTimeout(()=>setConsulta(c=>c.busca===busca?c:{...c,busca}),300);return()=>clearTimeout(t);},[busca]);
+ useEffect(()=>{const c=new AbortController();queueMicrotask(()=>{if(c.signal.aborted)return;cliente.feedEmail(consulta,c.signal).then(f=>{if(!c.signal.aborted)setFeed(f);},e=>{if(!c.signal.aborted)falhar(e);});});return()=>c.abort();},[cliente,consulta,falhar,revisao]);
+ const n=feed?.numeros,dos=(v:number)=>`${porcentagemDisparo(v,n?.entregues??0)}% dos entregues`;
+ const cartoes:[FiltroFeedEmail,typeof Ban,string,string,string][]=n?[['entregues',CheckCheck,'Entregues',qtd(n.entregues),`${porcentagemDisparo(n.entregues,n.enviados)}% de ${qtd(n.enviados)}`],['abertos',MailOpen,'Abriram',qtd(n.abertos),dos(n.abertos)],['clicaram',MousePointerClick,'Clicaram',qtd(n.clicaram),dos(n.clicaram)],['pedidos',Banknote,'Pedidos depois',reais(n.receita),`${qtd(n.pedidos)} ${n.pedidos===1?'pedido':'pedidos'}`],['descadastros',Ban,'Descadastros',qtd(n.descadastros),dos(n.descadastros)],['falharam',CircleX,'Não chegaram',qtd(n.falharam),'ver motivos']]:[];
+ return <>
+  <div className="disparos-periodo"><span className="muted">Números de</span><div className="disparos-segmento" role="group" aria-label="Período">{PERIODOS.map(([v,r])=><button key={v} type="button" aria-pressed={consulta.periodo===v} onClick={()=>setConsulta(c=>({...c,periodo:v}))}>{r}</button>)}</div><span className="flex-spacer"/><span className="muted" style={{fontSize:12}}>Clique num número para filtrar a lista</span></div>
+  <div className="disparos-kpis email">{cartoes.map(([id,Icone,titulo,valor,sub])=><button key={id} type="button" className={'disparos-kpi'+(id==='pedidos'?' receita':'')} aria-pressed={consulta.filtro===id} onClick={()=>setConsulta(c=>({...c,filtro:c.filtro===id?'todos':id}))}><small><Icone size={13} aria-hidden="true"/>{titulo}</small><strong>{valor}</strong><span>{sub}</span></button>)}</div>
+  <section className="panel disparos-filtros" aria-label="Filtros do feed de e-mail"><CampoBusca containerClassName="disparos-busca" aria-label="Buscar por cliente ou e-mail" placeholder="Buscar por cliente ou e-mail…" maxLength={120} value={busca} onChange={v=>setBusca(limparTextoOperacao(v,120))}/><Escolha label="Campanha" value={consulta.campanhaId||'todas'} options={[{valor:'todas',rotulo:'Todas as campanhas'},...campanhas.filter(c=>c.numeros.enviados>0).map(c=>({valor:c.id,rotulo:c.nome}))]} onChange={v=>setConsulta(c=>({...c,campanhaId:v==='todas'?'':v}))}/></section>
+  <section className="panel" aria-label="E-mails enviados">{!feed?<p role="status">Carregando e-mails…</p>:!feed.registros.length?<div className="disparos-vazio"><Inbox size={34} aria-hidden="true"/><strong>Nenhum e-mail</strong>Ajuste os filtros ou aguarde a primeira campanha sair.</div>:<ul className="disparos-lista">{feed.registros.map(e=><li key={e.id} className="disparos-item"><div className="disparos-item-botao parado"><span className="avatar" aria-hidden="true">{iniciais(e.nome)}</span><span><span className="disparos-linha"><span className="disparos-nome">{e.nome}</span><span className="disparos-tel">{e.email}</span><span className="disparos-etiqueta">{e.campanha.split(' · ')[0]}</span></span>{e.falha&&<span className="disparos-falha"><TriangleAlert size={14} aria-hidden="true"/><span>{falhaEmail(e.falha)}</span></span>}{(e.descadastrou||e.pedido)&&<span className="disparos-selos">{e.descadastrou&&<span className="disparos-selo disparos-tinta-perigo"><Ban size={12} aria-hidden="true"/>Saiu da lista</span>}{e.pedido&&<span className="disparos-selo disparos-tinta-ok"><ShoppingBag size={12} aria-hidden="true"/>Pedido #{e.pedido.numero} · {reais(e.pedido.valor)}</span>}</span>}</span><span className="disparos-direita"><span className={'disparos-situacao disparos-tinta-'+TINTA[e.situacao]}>{SITUACOES_ENVIO_EMAIL[e.situacao]}</span><time dateTime={e.em}>{quando(e.em)}</time></span></div></li>)}</ul>}</section>
+ </>;
+}

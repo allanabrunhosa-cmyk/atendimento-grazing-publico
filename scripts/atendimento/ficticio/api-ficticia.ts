@@ -23,6 +23,7 @@ import type { IdentidadeOperacao } from '../../../src/lib/atendimento/operacao-t
 import { CAPACIDADES_ATENDIMENTO } from '../../../src/lib/permissoes/atendimento';
 import { RepositorioDuvidasMemoria } from './repositorio-duvidas-memoria';
 import { criarDisparosFicticios } from './disparos-ficticios';
+import { criarEmailFicticio } from './disparos-email-ficticios';
 import { criarResultadosFicticios } from './resultados-ficticios';
 import { saudacaoSimples } from '../../../src/lib/atendimento/mensagem-solta';
 import { MOTIVOS_FALHA_IA, type FalhaSeguidaIA, type MotivoFalhaIA } from '../../../src/lib/atendimento/ia-falhas';
@@ -38,6 +39,8 @@ export type ApiFicticia = { atender(req: IncomingMessage, res: ServerResponse): 
 
 const PREFIXO = '/api/atendimento/operacao';
 const LIMITE_CORPO = 65536;
+/** Lista de contatos e foto do e-mail passam do limite comum. */
+const LIMITE_CORPO_DISPAROS = 1024 * 1024;
 const hostLocal = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
 const origemLocal = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
 const POR_PAGINA = 30;
@@ -53,10 +56,10 @@ function enviar(res: ServerResponse, status: number, dados: unknown) { res.write
 function conferir(atual: number, pedida: unknown) { if (pedida !== atual) falha('OPERACAO_CONFLITO'); }
 function texto(v: unknown, max: number, vazio = false): string { if (typeof v !== 'string' || v.length > max || (!vazio && !v.trim()) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)) falha('OPERACAO_ENTRADA_INVALIDA'); return v as string; }
 function instanteIso(v: unknown) { const s = texto(v, 64); const t = Date.parse(s); if (!Number.isFinite(t)) falha('OPERACAO_ENTRADA_INVALIDA'); return new Date(t).toISOString(); }
-async function lerCorpo(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function lerCorpo(req: IncomingMessage, limite = LIMITE_CORPO): Promise<Record<string, unknown>> {
   if (!/^application\/json(?:;|$)/i.test(String(req.headers['content-type'] ?? ''))) falha('OPERACAO_JSON_INVALIDO');
   const partes: Buffer[] = []; let total = 0;
-  for await (const parte of req) { const b = Buffer.from(parte as Buffer); total += b.length; if (total > LIMITE_CORPO) falha('OPERACAO_CORPO_GRANDE'); partes.push(b); }
+  for await (const parte of req) { const b = Buffer.from(parte as Buffer); total += b.length; if (total > limite) falha('OPERACAO_CORPO_GRANDE'); partes.push(b); }
   let valor: unknown; try { valor = JSON.parse(Buffer.concat(partes).toString('utf8')); } catch { falha('OPERACAO_JSON_INVALIDO'); }
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) falha('OPERACAO_ENTRADA_INVALIDA');
   return valor as Record<string, unknown>;
@@ -72,6 +75,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
   const identidade: IdentidadeOperacao = { ...USUARIO_FICTICIO, sessaoVersao: 1, permissoes: Object.keys(CAPACIDADES_ATENDIMENTO), tipo: 'usuario' };
   const ator: AtorDuvidas = { id: identidade.id, empresaId: EMPRESA_FICTICIA, versaoSessao: 1 };
   const { conversas, mensagens } = conversasFicticias(agora());
+  const disparosEmail = criarEmailFicticio(agora);
   const disparos = criarDisparosFicticios(agora, { envio: process.env.DONATELLA_FICTICIA_DISPAROS_ENVIO !== 'desligado' });
   const resultados = criarResultadosFicticios(agora);
   const sse = new Set<ServerResponse>();
@@ -443,6 +447,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
 
   async function rotas(metodo: string, path: string, u: URL, p: Record<string, unknown> | undefined): Promise<unknown> {
     const corpo = p ?? {};
+    if (path === '/disparos/email' || path.startsWith('/disparos/email/')) return disparosEmail.rota(metodo, path, u, corpo);
     if (path === '/disparos' || path.startsWith('/disparos/')) return disparos.rota(metodo, path, u, corpo);
     if (metodo === 'GET') {
       if (path === '/ficticio/conversa') return conversaIA.estado();
@@ -515,7 +520,7 @@ export async function criarApiFicticia(o: { agora?: () => Date; ia?: IaFicticia;
         if (!['GET', 'HEAD'].includes(metodo)) {
           if (req.headers.origin !== undefined && !origemLocal.test(req.headers.origin) || req.headers['x-csrf-token'] !== csrf) { enviar(res, 403, { erro: 'ORIGEM_RECUSADA' }); return true; }
           if (!['POST', 'PUT'].includes(metodo)) { enviar(res, 405, { erro: 'METODO_RECUSADO' }); return true; }
-          p = await lerCorpo(req);
+          p = await lerCorpo(req, path.startsWith('/disparos/') ? LIMITE_CORPO_DISPAROS : LIMITE_CORPO);
         }
         const resultado = await rotas(metodo, path, u, p);
         if (resultado !== undefined) { enviar(res, 200, resultado); if (p) avisar(path === '/mensagens/envio'); return true; }
