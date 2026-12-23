@@ -12,14 +12,15 @@ const agora=new Date('2026-12-07T19:40:00.000Z');
 const json=(v:unknown,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
 const base:ConteudoEmail={assunto:'Oi',previa:'',modelo:'carta',imagem:null,imagemDescricao:'',titulo:'',texto:'Oi, {{nome}}!',produtos:[],botaoTexto:'Ver',botaoLink:'https://loja.exemplo.invalid/a?b=1'};
 
-async function abrir({comEmail=true,permissoes=['consultar','configurar']}={}){
+async function abrir({comEmail=true,desligado=false,permissoes=['consultar','configurar']}={}){
  vi.useFakeTimers({toFake:['Date'],now:agora});
  const zap=criarDisparosFicticios(()=>new Date(agora)),email=criarEmailFicticio(()=>new Date(agora)),pedidos:string[]=[];
  const buscar=vi.fn<typeof fetch>(async(u,o)=>{
   const url=new URL(String(u),'https://ficticio.invalid'),p=url.pathname.replace('/api/atendimento/operacao',''),m=o?.method??'GET';pedidos.push(m+' '+p);
   if(p==='/sessao')return json({usuario:{id:'f',nome:'Pessoa fictícia',perfilId:'f',permissoes},csrf:'csrf-ficticio',modo:'homologacao',escritasReais:false});
   const doEmail=p.startsWith('/disparos/email');
-  try{const r=doEmail&&!comEmail?undefined:(doEmail?email:zap).rota(m,p,url,JSON.parse(String(o?.body??'{}')) as Record<string,unknown>);return r===undefined?json({erro:'ROTA_INDISPONIVEL'},404):json(r);}
+  try{const r=doEmail&&!comEmail?undefined:(doEmail?email:zap).rota(m,p,url,JSON.parse(String(o?.body??'{}')) as Record<string,unknown>);if(desligado&&m==='GET'&&p==='/disparos/email')Object.assign(r as object,{envio:false,produtos:[],remetente:{nome:'Grazing Table',endereco:'',dominioVerificado:false},regras:{...(r as {regras:object}).regras,respostasPara:'',emailsEquipe:[]}});
+   return r===undefined?json({erro:'ROTA_INDISPONIVEL'},404):json(r);}
   catch(e){const erro=(e as Error).message;return json({erro},erro.includes('CONFLITO')?409:400);}
  });
  const api=criarClienteOperacao(buscar,'ensaio'),falhar=vi.fn(),avisar=vi.fn(),sessao=await api.sessao();
@@ -70,6 +71,17 @@ describe('tela do canal E-mail',()=>{
   await waitFor(()=>expect(pedidos).toContain('GET /disparos/email'));
   expect(screen.queryByRole('button',{name:'E-mail'})).toBeNull();expect(falhar).not.toHaveBeenCalled();
  });
+ it('com o envio desligado e sem endereço definido, avisa e ainda salva o rascunho',async()=>{
+  const {avisar,falhar}=await abrir({desligado:true});
+  fireEvent.click(await screen.findByRole('button',{name:'E-mail'}));
+  expect(screen.getByText(/O envio de e-mails ainda não está ligado/)).toBeTruthy();expect(screen.getByText('endereço a definir')).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab',{name:/Nova campanha/}));
+  escrever('E-mails colados','Maria; maria@exemplo.com');clicar('Usar estes e-mails');await screen.findByText('1 contatos');clicar('Continuar');
+  fireEvent.click(screen.getByRole('radio',{name:/Produtos/}));expect(screen.getByText(/Não consegui ler os produtos do site/)).toBeTruthy();
+  clicar('Continuar');expect(screen.getByText(/Falta escolher em Regras quem recebe as respostas/)).toBeTruthy();clicar('Continuar');
+  escrever(/Para confirmar/,'1');expect((screen.getByRole('button',{name:'Agendar envio'}) as HTMLButtonElement).disabled).toBe(true);
+  clicar('Salvar rascunho');await waitFor(()=>expect(avisar).toHaveBeenCalledWith('Rascunho salvo.'));expect(falhar).not.toHaveBeenCalled();
+ });
  it('vai da lista ao agendamento, com teste e confirmação obrigatórios',async()=>{
   const {avisar,falhar}=await abrir();
   fireEvent.click(await screen.findByRole('button',{name:'E-mail'}));
@@ -77,8 +89,8 @@ describe('tela do canal E-mail',()=>{
   escrever('E-mails colados','Maria; maria@exemplo.com\nJoão; joao@exemplo.com\nAna; saiu.ana@exemplo.com\nZé; ze@gmail.con');clicar('Usar estes e-mails');
   await screen.findByText('2 contatos');
   escrever('Nome da campanha','Campanha de teste');clicar('Continuar');
-  fireEvent.click(screen.getByRole('radio',{name:/Carta/}));escrever('Assunto','{{nome}}, olha só');escrever('Texto','Oi, {{nome}}!');
-  expect(screen.getByText('Marina, olha só')).toBeTruthy();
+  fireEvent.click(screen.getByRole('radio',{name:/Carta/}));escrever('Assunto','{{nome}}, olha só');expect(screen.getByText('Marina, olha só')).toBeTruthy();escrever('Assunto','Olha só');escrever('Texto','Oi, {{nome}}!');
+  expect(screen.getByText('Olha só')).toBeTruthy();
   expect(screen.getByTitle('E-mail como o cliente recebe').getAttribute('sandbox')).toBe('');
   clicar('Continuar');clicar('Continuar');
   escrever(/Para confirmar/,'2');

@@ -27,8 +27,8 @@ describe('portas do servidor',()=>{
  it('o modo do chat humano libera as rotas da central; quem segura o envio é disparos.envio no servidor',()=>{
   for(const rota of ['/disparos/lista','/disparos/campanhas','/disparos/campanha/acao','/disparos/campanha/enviar','/disparos/campanha/editar','/disparos/regras','/disparos/teste'])expect(escritaChatPermitida(rota,{})).toBe(true);
  });
- it('só as rotas com a lista aceitam corpo grande',()=>{
-  expect([...ROTAS_LISTA_DISPARO].sort()).toEqual(['/disparos/campanha/editar','/disparos/campanhas','/disparos/lista']);
+ it('só as rotas com a lista ou a foto aceitam corpo grande',()=>{
+  expect([...ROTAS_LISTA_DISPARO].sort()).toEqual(['/disparos/campanha/editar','/disparos/campanhas','/disparos/email/campanha','/disparos/email/imagem','/disparos/email/lista','/disparos/lista']);
  });
  it('envio desligado é conflito e dado errado é 400, para o painel não tratar como resultado incerto',()=>{
   expect(statusErroOperacao('DISPARO_ENVIO_DESLIGADO')).toBe(409);

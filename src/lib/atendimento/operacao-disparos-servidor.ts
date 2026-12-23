@@ -98,11 +98,21 @@ export async function conferirListaTx(tx:PoolClient,l:ListaDisparo,r:RegrasDispa
  return {conferencia:{linhas:l.contatos.length+l.invalidos+l.repetidos,exclusoes,recebem:recebem.length,fora:amostra},recebem};
 }
 
-export async function regrasDisparoTx(tx:PoolClient,trava=false){
- const r=(await tx.query<{conteudo:unknown;versao:string}>(`SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave=$1${trava?' FOR UPDATE':''}`,[CHAVE_REGRAS_DISPARO])).rows[0];
- return {regras:regrasGuardadasDisparo(r?.conteudo),versao:Number(r?.versao??0),existe:!!r};
+export async function regrasDisparoTx(tx:PoolClient){
+ const r=(await tx.query<{conteudo:unknown;versao:string}>('SELECT conteudo,versao FROM atendimento_operacao.configuracao WHERE chave=$1',[CHAVE_REGRAS_DISPARO])).rows[0];
+ return {regras:regrasGuardadasDisparo(r?.conteudo),versao:Number(r?.versao??0)};
 }
 const regrasTx=regrasDisparoTx;
+/** Grava regras em configuracao se a versão ainda for a que a tela leu. Devolve a versão nova. */
+export async function guardarRegrasTx(tx:PoolClient,chave:string,regras:unknown,versao:number){
+ const atual=(await tx.query<{versao:string}>('SELECT versao FROM atendimento_operacao.configuracao WHERE chave=$1 FOR UPDATE',[chave])).rows[0];
+ if(Number(atual?.versao??0)!==versao)throw Error('DISPARO_REGRAS_CONFLITO');
+ const r=atual
+  ?await tx.query<{versao:string}>('UPDATE atendimento_operacao.configuracao SET conteudo=$2::jsonb,versao=versao+1,atualizada_em=now() WHERE chave=$1 RETURNING versao',[chave,JSON.stringify(regras)])
+  :await tx.query<{versao:string}>('INSERT INTO atendimento_operacao.configuracao(chave,conteudo,versao) VALUES($1,$2::jsonb,1) ON CONFLICT DO NOTHING RETURNING versao',[chave,JSON.stringify(regras)]);
+ if(r.rowCount!==1)throw Error('DISPARO_REGRAS_CONFLITO');
+ return Number(r.rows[0].versao);
+}
 const exclusoesGuardadas=(v:unknown):QuantidadeMotivoDisparo[]=>Array.isArray(v)?v.filter(objetoOperacao).filter(x=>ORDEM.includes(x.motivo as MotivoExclusaoDisparo)&&Number.isSafeInteger(x.quantidade)).map(x=>({motivo:x.motivo as MotivoExclusaoDisparo,quantidade:Number(x.quantidade)})):[];
 /** Exclusões da conferência ao salvar somadas a quem saiu por regra na hora do envio. */
 function somarExclusoes(a:QuantidadeMotivoDisparo[],b:QuantidadeMotivoDisparo[]){const n=new Map<MotivoExclusaoDisparo,number>();for(const x of [...a,...b])n.set(x.motivo,(n.get(x.motivo)??0)+x.quantidade);return ORDEM.map(motivo=>({motivo,quantidade:n.get(motivo)??0})).filter(x=>x.quantidade>0);}
@@ -353,12 +363,7 @@ export class ServicoDisparosOperacao{
   return this.op.repo.transacao(async tx=>{
    await this.op.repo.exigir(tx,i,'configurar');
    return this.op.repo.comando(tx,i,p.idempotencia as string,p,async()=>{
-    const atual=await regrasTx(tx,true);if(atual.versao!==versao)throw Error('DISPARO_REGRAS_CONFLITO');
-    const r=atual.existe
-     ?await tx.query<{versao:string}>('UPDATE atendimento_operacao.configuracao SET conteudo=$2::jsonb,versao=versao+1,atualizada_em=now() WHERE chave=$1 RETURNING versao',[CHAVE_REGRAS_DISPARO,JSON.stringify(regras)])
-     :await tx.query<{versao:string}>('INSERT INTO atendimento_operacao.configuracao(chave,conteudo,versao) VALUES($1,$2::jsonb,1) ON CONFLICT DO NOTHING RETURNING versao',[CHAVE_REGRAS_DISPARO,JSON.stringify(regras)]);
-    if(r.rowCount!==1)throw Error('DISPARO_REGRAS_CONFLITO');
-    const nova=Number(r.rows[0].versao);
+    const nova=await guardarRegrasTx(tx,CHAVE_REGRAS_DISPARO,regras,versao);
     await this.op.repo.auditar(tx,i,CHAVE_REGRAS_DISPARO,'configurar_disparos_regras',nova);
     return {versao:nova};
    },()=>this.op.repo.exigir(tx,i,'configurar'));
@@ -377,8 +382,8 @@ export class ServicoDisparosOperacao{
 }
 
 function enviar(res:ServerResponse,valor:unknown,head=false){res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(head?undefined:JSON.stringify(valor));}
-/** Rotas que recebem a lista inteira: o servidor aceita corpo maior nelas. */
-export const ROTAS_LISTA_DISPARO=new Set(['/disparos/lista','/disparos/campanhas','/disparos/campanha/editar']);
+/** Rotas que recebem a lista inteira ou a foto do e-mail: o servidor aceita corpo maior nelas. */
+export const ROTAS_LISTA_DISPARO=new Set(['/disparos/lista','/disparos/campanhas','/disparos/campanha/editar','/disparos/email/lista','/disparos/email/campanha','/disparos/email/imagem']);
 /** Chamada depois de sessão HUB, origem e CSRF do handler operacional. */
 export function criarExtensaoDisparos(s:ServicoDisparosOperacao){
  return async(req:IncomingMessage,res:ServerResponse,i:IdentidadeOperacao,p?:Record<string,unknown>)=>{

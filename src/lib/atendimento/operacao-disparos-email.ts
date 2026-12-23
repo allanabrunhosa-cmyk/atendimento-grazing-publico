@@ -3,8 +3,8 @@ import { primeiroNomeDisparo, slugCampanhaDisparo, tabelaListaDisparo, type Situ
 /**
  * Canal E-mail da Central de Disparos. É o contrato entre o painel e o servidor, com o
  * HTML do e-mail num lugar só: a prévia da tela e o envio usam a mesma função.
- * O público vem de uma lista .csv, como no WhatsApp. Por enquanto só o ambiente
- * fictício responde a estas rotas; no servidor real a tela não aparece.
+ * O público vem de uma lista .csv, como no WhatsApp. No servidor real o canal só
+ * aparece com disparosEmail.painel ligado na configuração.
  */
 
 export type SituacaoEnvioEmail = 'na_fila' | 'enviado' | 'entregue' | 'aberto' | 'clicou' | 'falhou';
@@ -22,7 +22,21 @@ export const FALHAS_EMAIL: Record<string, string> = {
   inexistente: 'O endereço não existe. Sai das próximas campanhas.',
   caixa_cheia: 'A caixa de entrada está cheia.',
   recusado: 'O provedor da pessoa recusou o e-mail.',
+  bloqueado: 'A Resend não envia mais para este endereço, porque ele já voltou ou reclamou.',
+  nao_saiu: 'A Resend não conseguiu enviar.',
 };
+/** Por que a campanha parou sozinha. */
+export const MOTIVOS_PAUSA_EMAIL: Record<string, string> = {
+  FALHAS_ACIMA: 'Muitos e-mails não chegaram, acima do limite das Regras.',
+  DENUNCIAS_ACIMA: 'Três ou mais pessoas marcaram como spam.',
+  RESEND_COTA_CONTATOS: 'A Resend atingiu o limite de contatos do plano.',
+  RESEND_COTA_ENVIOS: 'A Resend atingiu o limite de envios do plano.',
+  RESEND_CHAVE_RECUSADA: 'A Resend recusou a chave de acesso.',
+  RESEND_RECUSOU: 'A Resend recusou o pedido.',
+  RESEND_LISTA_DIVERGENTE: 'A lista na Resend não ficou igual à da campanha. Nada desta parte saiu.',
+  RESEND_INDISPONIVEL: 'A Resend ficou muito tempo sem responder.',
+};
+export const motivoPausaEmail = (codigo: string) => MOTIVOS_PAUSA_EMAIL[codigo] ?? `Parou sozinha (${codigo}).`;
 export const falhaEmail = (codigo: string) => FALHAS_EMAIL[codigo] ?? `Não chegou (${codigo}).`;
 export const MODELOS_EMAIL: Record<ModeloEmail, { nome: string; ajuda: string }> = {
   destaque: { nome: 'Destaque', ajuda: 'uma foto grande, texto curto e botão' },
@@ -40,10 +54,10 @@ export type QuantidadeMotivoEmail = { motivo: MotivoExclusaoEmail; quantidade: n
 export type DiasEnvioEmail = 1 | 2 | 3;
 export type CampanhaEmail = {
   id: string; nome: string; situacao: SituacaoCampanhaDisparo; conteudo: ConteudoEmail; lista: string | null; inicio: string | null; dias: DiasEnvioEmail; criadaPor: string;
-  numeros: NumerosEmail; exclusoes: QuantidadeMotivoEmail[]; falhas: { codigo: string; quantidade: number }[]; versao: number; naFila: number;
+  numeros: NumerosEmail; exclusoes: QuantidadeMotivoEmail[]; falhas: { codigo: string; quantidade: number }[]; versao: number; naFila: number; motivoPausa: string | null;
 };
 export type RemetenteEmail = { nome: string; endereco: string; dominioVerificado: boolean };
-/** Contatos diferentes que o plano aceita no mês e quantos já foram usados. */
+/** Contatos diferentes que o plano gratuito guarda e quantos já estão ocupados. */
 export type CotaEmail = { limiteContatos: number; usados: number };
 export type RegrasEmail = { respostasPara: string; emailsEquipe: string[]; intervaloDias: number; pausarFalhasPct: number; janelaPedidoDias: number };
 export type DescadastroEmail = { id: string; nome: string; email: string; como: ComoSaiuEmail; campanha: string | null; em: string };
@@ -59,7 +73,7 @@ export type FeedEmail = { numeros: NumerosEmail; registros: EnvioEmail[] };
 
 export type ContatoEmail = { email: string; nome: string };
 export type ListaEmail = { nome: string; contatos: ContatoEmail[]; invalidos: number; repetidos: number };
-/** novos: contatos que ainda não contam na cota do mês. */
+/** novos: contatos que ainda não ocupam lugar no plano. */
 export type ConferenciaEmail = { linhas: number; exclusoes: QuantidadeMotivoEmail[]; recebem: number; novos: number; fora: { nome: string; email: string; motivo: MotivoExclusaoEmail }[] };
 /** Com versao, edita a campanha; sem, cria. Com lista null, ficam os contatos já guardados. */
 export type SalvarCampanhaEmail = {
@@ -139,10 +153,14 @@ export function linkEmail(v: string): string | null {
   try { const u = new URL(v.trim()); return u.protocol === 'https:' && !u.username && u.hostname.includes('.') && v.length <= 500 ? u.toString() : null; } catch { return null; }
 }
 const imagemValida = (v: unknown) => v === null || typeof v === 'string' && (/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= LIMITE_IMAGEM_EMAIL * 1.4 || !!linkEmail(v));
+const NOME_EMAIL = /\{\{\s*nome\s*\}\}/i;
+/** O e-mail chama a pessoa pelo nome em algum lugar do corpo. */
+export const usaNomeEmail = (c: ConteudoEmail) => [c.previa, c.titulo, c.texto, c.botaoTexto].some(t => NOME_EMAIL.test(t));
 /** O que falta para o e-mail poder sair, em frases para a tela. */
 export function pendenciasConteudoEmail(c: ConteudoEmail): string[] {
   const p: string[] = [];
   if (!c.assunto.trim()) p.push('Escreva o assunto.');
+  if (NOME_EMAIL.test(c.assunto)) p.push('O nome da pessoa só funciona no texto. Tire {{nome}} do assunto.');
   if (!c.texto.trim()) p.push('Escreva o texto.');
   if (c.modelo === 'destaque' && !c.imagem) p.push('Escolha a foto do modelo Destaque.');
   if (c.modelo === 'produtos' && !c.produtos.length) p.push('Escolha pelo menos um produto.');

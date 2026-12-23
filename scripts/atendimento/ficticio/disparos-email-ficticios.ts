@@ -26,9 +26,9 @@ const ALCANCE: Record<FiltroFeedEmail, (e: EnvioEmail) => boolean> = {
 export function criarEmailFicticio(agora: () => Date) {
   const atras = (min: number) => new Date(agora().getTime() - min * 60000).toISOString(), DIA = 1440;
   const campanhas: CampanhaEmail[] = [
-    { id: 'email-verao', nome: 'Verão · clientes recentes', situacao: 'agendada', lista: 'clientes-recentes.csv', inicio: atras(-2 * DIA), dias: 3, criadaPor: 'Usuário Exemplo', versao: 1, naFila: 480, numeros: { ...VAZIO, publico: 480 }, exclusoes: [{ motivo: 'descadastrado', quantidade: 6 }, { motivo: 'email_invalido', quantidade: 9 }], falhas: [],
-      conteudo: conteudo({ modelo: 'produtos', assunto: '{{nome}}, sua mesa de verão está pronta', previa: 'Quatro ideias leves para receber em casa', titulo: 'Para receber sem trabalho', texto: 'Oi, {{nome}}!\n\nSeparamos opções leves para os encontros de verão. É só escolher, e a gente leva tudo montado.', produtos: PRODUTOS_EMAIL_FICTICIOS.slice(0, 4), botaoTexto: 'Ver todas as opções' }) },
-    { id: 'email-recompra', nome: 'Recompra · seis meses', situacao: 'concluida', lista: 'seis-meses.csv', inicio: atras(3 * DIA), dias: 1, criadaPor: 'Usuário Exemplo', versao: 3, naFila: 0, numeros: { publico: 320, enviados: 320, entregues: 311, abertos: 128, clicaram: 24, descadastros: 3, denuncias: 0, falharam: 9, pedidos: 5, receita: '1890.00' }, exclusoes: [{ motivo: 'descadastrado', quantidade: 2 }, { motivo: 'repetido', quantidade: 4 }], falhas: [{ codigo: 'inexistente', quantidade: 6 }, { codigo: 'caixa_cheia', quantidade: 3 }],
+    { motivoPausa: null, id: 'email-verao', nome: 'Verão · clientes recentes', situacao: 'agendada', lista: 'clientes-recentes.csv', inicio: atras(-2 * DIA), dias: 3, criadaPor: 'Usuário Exemplo', versao: 1, naFila: 480, numeros: { ...VAZIO, publico: 480 }, exclusoes: [{ motivo: 'descadastrado', quantidade: 6 }, { motivo: 'email_invalido', quantidade: 9 }], falhas: [],
+      conteudo: conteudo({ modelo: 'produtos', assunto: 'Sua mesa de verão está pronta', previa: 'Quatro ideias leves para receber em casa', titulo: 'Para receber sem trabalho', texto: 'Oi, {{nome}}!\n\nSeparamos opções leves para os encontros de verão. É só escolher, e a gente leva tudo montado.', produtos: PRODUTOS_EMAIL_FICTICIOS.slice(0, 4), botaoTexto: 'Ver todas as opções' }) },
+    { motivoPausa: null, id: 'email-recompra', nome: 'Recompra · seis meses', situacao: 'concluida', lista: 'seis-meses.csv', inicio: atras(3 * DIA), dias: 1, criadaPor: 'Usuário Exemplo', versao: 3, naFila: 0, numeros: { publico: 320, enviados: 320, entregues: 311, abertos: 128, clicaram: 24, descadastros: 3, denuncias: 0, falharam: 9, pedidos: 5, receita: '1890.00' }, exclusoes: [{ motivo: 'descadastrado', quantidade: 2 }, { motivo: 'repetido', quantidade: 4 }], falhas: [{ codigo: 'inexistente', quantidade: 6 }, { codigo: 'caixa_cheia', quantidade: 3 }],
       conteudo: conteudo({ assunto: 'Faz tempo que a gente não se vê', previa: 'Tem novidade no cardápio', titulo: 'Bateu saudade', texto: 'Oi, {{nome}}!\n\nJá faz um tempo desde a sua última mesa. O cardápio mudou, e queríamos que você visse primeiro.', botaoTexto: 'Ver o cardápio' }) },
   ];
   const e = (id: string, nome: string, situacao: SituacaoEnvioEmail, min: number, extra: Partial<EnvioEmail> = {}): EnvioEmail => ({ id: 'e-' + id, campanhaId: 'email-recompra', campanha: 'Recompra · seis meses', nome: nome + ' Exemplo', email: id + '@exemplo.invalid', situacao, em: atras(3 * DIA - min), descadastrou: false, pedido: null, falha: null, ...extra });
@@ -79,7 +79,7 @@ export function criarEmailFicticio(agora: () => Date) {
       cota.usados += novos;
     }
     novosDe.set(id, enviar ? 0 : novos);
-    const nova: CampanhaEmail = { id, nome, conteudo: c, dias, situacao: !enviar ? 'rascunho' : t === null ? 'enviando' : 'agendada', lista: l?.nome ?? antiga?.lista ?? null, inicio: t === null ? (enviar ? agora().toISOString() : null) : new Date(t).toISOString(), criadaPor: antiga?.criadaPor ?? 'Usuário Exemplo', versao: (antiga?.versao ?? 0) + 1, naFila: contatos, numeros: { ...VAZIO, publico: contatos }, exclusoes: conf?.exclusoes ?? antiga?.exclusoes ?? [], falhas: [] };
+    const nova: CampanhaEmail = { motivoPausa: null, id, nome, conteudo: c, dias, situacao: !enviar ? 'rascunho' : t === null ? 'enviando' : 'agendada', lista: l?.nome ?? antiga?.lista ?? null, inicio: t === null ? (enviar ? agora().toISOString() : null) : new Date(t).toISOString(), criadaPor: antiga?.criadaPor ?? 'Usuário Exemplo', versao: (antiga?.versao ?? 0) + 1, naFila: contatos, numeros: { ...VAZIO, publico: contatos }, exclusoes: conf?.exclusoes ?? antiga?.exclusoes ?? [], falhas: [] };
     if (antiga) campanhas[campanhas.indexOf(antiga)] = nova; else campanhas.unshift(nova);
     idempotencias.set(chave, { id, versao: nova.versao });
     return { id, versao: nova.versao, situacao: nova.situacao };
@@ -103,6 +103,8 @@ export function criarEmailFicticio(agora: () => Date) {
       if (r === 'GET ') return { envio: true, remetente: { nome: 'Grazing Table', endereco: 'contato@novidades.exemplo.invalid', dominioVerificado: false }, cota, campanhas, produtos: PRODUTOS_EMAIL_FICTICIOS, regras, versaoRegras, descadastros: { total: descadastros.length, registros: descadastros }, testes: recentes() } satisfies PainelEmail;
       if (r === 'GET /feed') return feed(u);
       if (r === 'POST /lista') return conferir(validarListaEmail(corpo.lista));
+      // No servidor real a foto vira um link https; aqui ela volta como veio.
+      if (r === 'POST /imagem') return { url: typeof corpo.imagem === 'string' && corpo.imagem.startsWith('data:image/') ? corpo.imagem : falha('DISPARO_EMAIL_IMAGEM_INVALIDA') };
       if (r === 'POST /teste') {
         const c = validarConteudoEmail(corpo.conteudo); if (pendenciasConteudoEmail(c).length) falha('DISPARO_EMAIL_CONTEUDO_INVALIDO');
         const email = typeof corpo.email === 'string' && regras.emailsEquipe.includes(emailDisparo(corpo.email) ?? '') ? corpo.email : falha('DISPARO_EMAIL_TESTE_INVALIDO');

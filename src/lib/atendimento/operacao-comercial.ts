@@ -227,6 +227,8 @@ export class ServicoComercialOperacao{
  private readonly site:LeitorSite|undefined;
  constructor(private readonly d:Dependencias){this.agora=d.agora??Date.now;this.woo=d.woo?criarConsultasWoo(d.woo,d.transporteWoo):undefined;this.site=d.woo?criarLeitorSite(d.woo.site,d.transporteWoo??fetch,this.agora):undefined;}
  /** O que a Donatella sempre tem em mãos na conversa: catálogo e páginas de informação do site. */
+ /** Produtos publicados no site, da mesma leitura que a conversa usa. */
+ async produtosSite(signal:AbortSignal):Promise<ProdutoSite[]>{return this.site?this.site.catalogo(signal):[];}
  async fontesSite(t:TarefaIA,signal:AbortSignal):Promise<FonteIA[]>{
   if(!this.site)return [];
   const agora=this.agora(),[catalogo,paginas,checkout]=await Promise.all([this.site.catalogo(signal).catch(()=>[] as ProdutoSite[]),this.site.paginas(signal).catch(()=>[] as PaginaSite[]),this.site.checkout(signal).catch(()=>null)]);

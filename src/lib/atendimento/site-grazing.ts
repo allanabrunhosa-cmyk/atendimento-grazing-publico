@@ -2,7 +2,7 @@
  * Lê só o que o site publica para qualquer visitante: o catálogo da loja e as
  * páginas de informação (FAQ, contato e entrega, ingredientes, trocas, eventos).
  * Sem credencial, sem escrita. O cadastro do HUB só complementa. */
-export type ProdutoSite = { id: number; nome: string; url: string; categorias: string[]; descricao: string; preco: string | null; opcoes: string[]; emEstoque: boolean };
+export type ProdutoSite = { id: number; nome: string; url: string; categorias: string[]; descricao: string; preco: string | null; opcoes: string[]; emEstoque: boolean; imagem?: string };
 export type PaginaSite = { slug: string; titulo: string; url: string; texto: string };
 /** Frete como o checkout do site calcula para um CEP. */
 export type FreteSite =
@@ -114,6 +114,8 @@ function precoSite(p: unknown): string | null {
   const valor = minimo ?? unico;
   return valor && valor > 0 ? reais(valor) : null;
 }
+/** Foto do próprio site, na versão reduzida quando existe: a original pesa demais num e-mail. */
+const fotoDoSite = (v: unknown, origem: string) => { const f = (v ?? {}) as { src?: unknown; thumbnail?: unknown }; return [f.thumbnail, f.src].find((x): x is string => typeof x === 'string' && x.startsWith(origem + '/') && x.length <= 500); };
 function produtoSite(bruto: unknown, origem: string): ProdutoSite | null {
   if (!bruto || typeof bruto !== 'object') return null;
   const b = bruto as Record<string, unknown>;
@@ -124,7 +126,8 @@ function produtoSite(bruto: unknown, origem: string): ProdutoSite | null {
   const nomes = (lista: unknown) => Array.isArray(lista) ? lista.flatMap(i => i && typeof i === 'object' && typeof (i as { name?: unknown }).name === 'string' ? [textoHtml((i as { name: string }).name, 80)] : []).filter(Boolean) : [];
   const curta = textoHtml(b.short_description, 1200), longa = textoHtml(b.description, 2400);
   const opcoes = Array.isArray(b.attributes) ? b.attributes.flatMap(a => { const n = nomes([a])[0], termos = nomes((a as { terms?: unknown })?.terms); return n && termos.length ? [`${n}: ${termos.slice(0, 20).join(', ')}`] : []; }).slice(0, 12) : [];
-  return { id: b.id as number, nome, url: url.href, categorias: nomes(b.categories).slice(0, 6), descricao: longa.includes(curta) || !curta ? longa : `${curta}\n${longa}`.slice(0, 2400), preco: precoSite(b.prices), opcoes, emEstoque: b.is_in_stock !== false };
+  const foto = Array.isArray(b.images) ? fotoDoSite(b.images[0], origem) : undefined;
+  return { ...(foto ? { imagem: foto } : {}), id: b.id as number, nome, url: url.href, categorias: nomes(b.categories).slice(0, 6), descricao: longa.includes(curta) || !curta ? longa : `${curta}\n${longa}`.slice(0, 2400), preco: precoSite(b.prices), opcoes, emEstoque: b.is_in_stock !== false };
 }
 
 export function criarLeitorSite(site: string, transporte: typeof fetch = fetch, agora: () => number = Date.now): LeitorSite {

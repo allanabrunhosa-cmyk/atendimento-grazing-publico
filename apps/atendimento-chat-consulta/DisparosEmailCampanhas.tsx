@@ -1,8 +1,8 @@
 import {useRef,useState} from 'react';
-import {CalendarClock,Clock,Eye,Pause,Pencil,Play,Plus,Square} from 'lucide-react';
+import {CalendarClock,Clock,Eye,Pause,Pencil,Play,Plus,Square,TriangleAlert} from 'lucide-react';
 import {Dialog,DialogClose,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '../../src/components/ui/dialog';
 import {porcentagemDisparo,type AcaoCampanhaDisparo} from '../../src/lib/atendimento/operacao-disparos';
-import {MOTIVOS_EXCLUSAO_EMAIL,comNomeEmail,falhaEmail,type CampanhaEmail,type PainelEmail} from '../../src/lib/atendimento/operacao-disparos-email';
+import {MOTIVOS_EXCLUSAO_EMAIL,comNomeEmail,falhaEmail,motivoPausaEmail,type CampanhaEmail,type PainelEmail} from '../../src/lib/atendimento/operacao-disparos-email';
 import {ErroOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
 import DisparosEmailPrevia from './DisparosEmailPrevia';
 import {SituacaoCampanha,qtd,quando,reais} from './disparos-ui';
@@ -36,6 +36,7 @@ export default function DisparosEmailCampanhas({cliente,painel,selecionada,selec
    </div></div>
    {erro&&<div className="aviso" role="alert">{erro}</div>}
    {c.situacao==='agendada'&&c.inicio&&<div className="disparos-faixa disparos-tinta-roxo"><CalendarClock size={16} aria-hidden="true"/><span>Começa em {quando(c.inicio)}{c.dias>1?` e se divide em ${c.dias} dias, cerca de ${qtd(Math.ceil(c.naFila/c.dias))} contatos por dia`:''}. Quem se descadastrar até lá não recebe.</span></div>}
+   {c.situacao==='pausada'&&c.motivoPausa&&<div className="disparos-faixa disparos-tinta-aviso" role="status"><TriangleAlert size={16} aria-hidden="true"/><span>Pausou sozinha: {motivoPausaEmail(c.motivoPausa)} Faltam {qtd(c.naFila)} contatos.</span></div>}
    {c.situacao==='enviando'&&<div className="disparos-faixa disparos-tinta-roxo"><Clock size={16} aria-hidden="true"/><span>Enviando. Faltam {qtd(c.naFila)} contatos.</span></div>}
    {c.situacao==='rascunho'?<p className="muted">Rascunho com {qtd(c.naFila)} contatos guardados. Ainda não tem envio marcado.</p>:n.enviados>0&&<><div className="disparos-funil">{funil.map(([r,v])=><div key={r} className="disparos-funil-linha"><span>{r}</span><span className="disparos-funil-barra" aria-hidden="true"><i style={{width:largura(v)}}/></span><span>{qtd(v)} {r!=='Público'&&<span className="muted">{porcentagemDisparo(v,base)}%</span>}</span></div>)}<div className="disparos-funil-linha dinheiro"><span>Fizeram pedido</span><span className="disparos-funil-barra" aria-hidden="true"><i style={{width:largura(n.pedidos)}}/></span><span>{qtd(n.pedidos)} · <span className="disparos-receita">{reais(n.receita)}</span></span></div></div>
     <div className="disparos-mini"><div><b>{qtd(n.descadastros)}</b><span>saíram da lista</span></div><div><b>{qtd(n.denuncias)}</b><span>marcaram como spam</span></div><div><b>{qtd(n.falharam)}</b><span>não chegaram</span></div></div><p className="disparos-ajuda" style={{marginTop:10}}>A abertura é aproximada: alguns aplicativos abrem o e-mail sozinhos e outros escondem. Confie mais nos cliques e pedidos.</p></>}
