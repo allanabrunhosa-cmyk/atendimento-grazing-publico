@@ -1,14 +1,14 @@
 import {useRef,useState} from 'react';
-import {CalendarClock,Clock,Pause,Play,Plus,Send,Square,TriangleAlert} from 'lucide-react';
+import {CalendarClock,Clock,Pause,Pencil,Play,Plus,Send,Square,TriangleAlert} from 'lucide-react';
 import {Dialog,DialogClose,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '../../src/components/ui/dialog';
 import {MOTIVOS_EXCLUSAO,duracaoDisparo,falhaDisparo,motivoPausaDisparo,porcentagemDisparo,type AcaoCampanhaDisparo,type CampanhaDisparo,type PainelDisparos} from '../../src/lib/atendimento/operacao-disparos';
 import {ErroOperacao,mensagemErroOperacao,type ClienteOperacao} from './operacao-api';
 import DisparosEnviar from './DisparosEnviar';
 import {CUSTO_REFERENCIA_MENSAGEM,SituacaoCampanha,qtd,quando,reais} from './disparos-ui';
 
-type Propriedades={cliente:ClienteOperacao;painel:PainelDisparos;campanhas:CampanhaDisparo[];selecionada:string|null;selecionar:(id:string)=>void;pode:boolean;falhar:(e:unknown)=>void;avisar:(s:string)=>void;atualizar:()=>void;novaCampanha:()=>void};
+type Propriedades={cliente:ClienteOperacao;painel:PainelDisparos;campanhas:CampanhaDisparo[];selecionada:string|null;selecionar:(id:string)=>void;pode:boolean;falhar:(e:unknown)=>void;avisar:(s:string)=>void;atualizar:()=>void;novaCampanha:()=>void;editar:(c:CampanhaDisparo)=>void};
 
-export default function DisparosCampanhas({cliente,painel,campanhas,selecionada,selecionar,pode,falhar,avisar,atualizar,novaCampanha}:Propriedades){
+export default function DisparosCampanhas({cliente,painel,campanhas,selecionada,selecionar,pode,falhar,avisar,atualizar,novaCampanha,editar}:Propriedades){
  const atual=campanhas.find(c=>c.id===selecionada)??campanhas.find(c=>c.situacao==='enviando')??campanhas[0];
  const [ocupado,setOcupado]=useState(false),[erro,setErro]=useState(''),[cancelando,setCancelando]=useState<CampanhaDisparo|null>(null),[enviando,setEnviando]=useState<string|null>(null);
  const paraEnviar=campanhas.find(c=>c.id===enviando&&c.situacao==='rascunho');
@@ -33,7 +33,7 @@ export default function DisparosCampanhas({cliente,painel,campanhas,selecionada,
     </button>)}
    </>}
   </section>
-  {atual&&<Detalhe campanha={atual} pode={pode} envio={painel.envio} ocupado={ocupado} erro={erro} agir={a=>a==='cancelar'?setCancelando(atual):void agir(atual,a)} enviar={()=>{setErro('');setEnviando(atual.id);}}/>}
+  {atual&&<Detalhe campanha={atual} pode={pode} envio={painel.envio} ocupado={ocupado} erro={erro} agir={a=>a==='cancelar'?setCancelando(atual):void agir(atual,a)} enviar={()=>{setErro('');setEnviando(atual.id);}} editar={()=>{setErro('');editar(atual);}}/>}
   {paraEnviar&&<DisparosEnviar key={paraEnviar.id+paraEnviar.versao} cliente={cliente} painel={painel} campanha={paraEnviar} fechar={()=>setEnviando(null)} falhar={falhar} avisar={avisar} enviada={()=>{setEnviando(null);atualizar();}}/>}
   {cancelando&&<Dialog open onOpenChange={v=>{if(!v&&!ocupado)setCancelando(null);}}><DialogContent className="modal">
    <DialogHeader><DialogTitle>{cancelando.situacao==='agendada'||cancelando.situacao==='rascunho'?'Cancelar a campanha?':'Cancelar o que falta enviar?'}</DialogTitle></DialogHeader>
@@ -43,20 +43,21 @@ export default function DisparosCampanhas({cliente,painel,campanhas,selecionada,
  </>;
 }
 
-function Detalhe({campanha:c,pode,envio,ocupado,erro,agir,enviar}:{campanha:CampanhaDisparo;pode:boolean;envio:boolean;ocupado:boolean;erro:string;agir:(a:AcaoCampanhaDisparo)=>void;enviar:()=>void}){
+function Detalhe({campanha:c,pode,envio,ocupado,erro,agir,enviar,editar}:{campanha:CampanhaDisparo;pode:boolean;envio:boolean;ocupado:boolean;erro:string;agir:(a:AcaoCampanhaDisparo)=>void;enviar:()=>void;editar:()=>void}){
  const n=c.numeros,base=n.publico||1,faltam=c.naFila;
  const linhas:[string,number][]=[['Público',n.publico],['Enviados',n.enviados],['Entregues',n.entregues],['Lidos',n.lidos],['Responderam',n.responderam]];
  const largura=(v:number)=>Math.max(v?2:0,porcentagemDisparo(v,base))+'%';
+ const botaoEditar=<button type="button" className="btn" disabled={ocupado} onClick={editar}><Pencil size={15} aria-hidden="true"/>Editar</button>;
  const acoes=!pode?null:c.situacao==='enviando'?<><button type="button" className="btn" disabled={ocupado} onClick={()=>agir('pausar')}><Pause size={15} aria-hidden="true"/>Pausar</button><button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar o que falta</button></>
   :c.situacao==='pausada'?<><button type="button" className="btn" disabled={ocupado||!envio} title={envio?undefined:'O envio está desligado no servidor.'} onClick={()=>agir('retomar')}><Play size={15} aria-hidden="true"/>Retomar</button><button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar o que falta</button></>
-  :c.situacao==='rascunho'?<>{envio&&<button type="button" className="btn primary" disabled={ocupado} onClick={enviar}><Send size={15} aria-hidden="true"/>Enviar…</button>}<button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar</button></>
-  :c.situacao==='agendada'?<button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar</button>:null;
+  :c.situacao==='rascunho'?<>{envio&&<button type="button" className="btn primary" disabled={ocupado} onClick={enviar}><Send size={15} aria-hidden="true"/>Enviar…</button>}{botaoEditar}<button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar</button></>
+  :c.situacao==='agendada'?<>{botaoEditar}<button type="button" className="btn" disabled={ocupado} onClick={()=>agir('cancelar')}><Square size={15} aria-hidden="true"/>Cancelar</button></>:null;
  return <div className="disparos-detalhes">
   <section className="panel" aria-label={'Campanha '+c.nome}>
    <div className="disparos-cabeca"><h3>{c.nome}</h3><SituacaoCampanha situacao={c.situacao}/><span className="flex-spacer"/><div className="toolbar">{acoes}</div></div>
    {erro&&<div className="aviso" role="alert">{erro}</div>}
    {c.situacao==='enviando'&&<div className="disparos-faixa disparos-tinta-roxo" style={{marginBottom:12}}><Clock size={16} aria-hidden="true"/><span>Enviando {c.ritmo} por minuto. Faltam {qtd(faltam)} contatos, cerca de {duracaoDisparo(faltam,c.ritmo)}. Fora do horário permitido, pausa e continua no próximo dia.</span></div>}
-   {c.situacao==='agendada'&&c.inicio&&<div className="disparos-faixa disparos-tinta-roxo" style={{marginBottom:12}}><CalendarClock size={16} aria-hidden="true"/><span>Começa em {quando(c.inicio)}. O público é recalculado na hora: quem sair da lista ou fizer pedido até lá não recebe.</span></div>}
+   {c.situacao==='agendada'&&c.inicio&&<div className="disparos-faixa disparos-tinta-roxo" style={{marginBottom:12}}><CalendarClock size={16} aria-hidden="true"/><span>Começa em {quando(c.inicio)}. O público é recalculado na hora: quem sair da lista ou fizer pedido até lá não recebe. Até começar, dá para editar data, hora, template, ritmo e lista.</span></div>}
    {c.situacao==='pausada'&&c.motivoPausa&&<div className="disparos-faixa disparos-tinta-aviso" role="status" style={{marginBottom:12}}><TriangleAlert size={16} aria-hidden="true"/><span>Pausou sozinha: {motivoPausaDisparo(c.motivoPausa)} Faltam {qtd(faltam)} contatos.</span></div>}
    {c.situacao==='rascunho'?<p className="muted">Rascunho: ainda não tem envio marcado. {qtd(c.naFila)} contatos guardados.{!envio&&' O envio ainda não está ligado no servidor.'}</p>:<div className="disparos-funil">
     {linhas.map(([rotulo,v])=><div key={rotulo} className="disparos-funil-linha"><span>{rotulo}</span><span className="disparos-funil-barra" aria-hidden="true"><i style={{width:largura(v)}}/></span><span>{qtd(v)} {rotulo!=='Público'&&<span className="muted">{porcentagemDisparo(v,base)}%</span>}</span></div>)}

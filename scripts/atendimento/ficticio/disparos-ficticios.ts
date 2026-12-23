@@ -1,5 +1,5 @@
 import {
-  AMOSTRA_FORA_DISPARO, HORAS_TESTE_DISPARO, REGRAS_DISPARO_PADRAO, chaveTelefoneDisparo, formatarTelefoneDisparo, validarListaDisparo, validarRegrasDisparo,
+  AMOSTRA_FORA_DISPARO, HORAS_TESTE_DISPARO, REGRAS_DISPARO_PADRAO, campanhaEditavelDisparo, chaveTelefoneDisparo, formatarTelefoneDisparo, mesmaMensagemDisparo, validarListaDisparo, validarRegrasDisparo,
   type AcaoCampanhaDisparo, type CampanhaDisparo, type ConferenciaListaDisparo, type DescadastroDisparo, type EnvioDisparo,
   type FeedDisparos, type ForaListaDisparo, type ListaDisparo, type ModeloDisparo, type MotivoExclusaoDisparo, type NumerosDisparo,
   type PainelDisparos, type RegrasDisparo, type SituacaoEnvioDisparo, type TesteDisparo,
@@ -178,6 +178,36 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
     return { id: c.id, versao: c.versao, situacao: c.situacao };
   }
 
+  /** Edita rascunho ou agendada, como o servidor: lista null mantém os contatos guardados;
+   * agendada que manteve template e variável não pede teste novo. */
+  function editarCampanha(p: Record<string, unknown>) {
+    const chave = typeof p.idempotencia === 'string' ? p.idempotencia : falha('DISPARO_IDEMPOTENCIA_INVALIDA');
+    const repetido = idempotencias.get(chave); if (repetido) return { ...repetido, situacao: campanha(repetido.id).situacao };
+    const c = campanha(p.id);
+    if (!campanhaEditavelDisparo(c.situacao)) falha('DISPARO_EDICAO_INVALIDA');
+    if (p.versao !== c.versao) falha('DISPARO_CAMPANHA_CONFLITO');
+    const nome = typeof p.nome === 'string' && p.nome.trim() && p.nome.length <= 120 ? p.nome.trim() : falha('DISPARO_NOME_INVALIDO');
+    const modelo = MODELOS_DISPARO_FICTICIOS.find(m => m.id === p.modeloId && m.categoria === 'MARKETING') ?? falha('DISPARO_MODELO_INVALIDO');
+    const enviar = p.enviar === true; if (enviar && !envio) falha('DISPARO_ENVIO_DESLIGADO');
+    const quemResponde = p.quemResponde === 'comercial' ? 'comercial' : 'donatella', variavel = p.variavel === 'texto_fixo' ? 'texto_fixo' : 'primeiro_nome';
+    const ritmo = Number(p.ritmo); if (![10, 20, 30, 40, 50, 60].includes(ritmo)) falha('DISPARO_RITMO_INVALIDO');
+    const inicio = p.inicio === null ? null : typeof p.inicio === 'string' && Number.isFinite(Date.parse(p.inicio)) ? p.inicio : falha('DISPARO_INICIO_INVALIDO');
+    const l = p.lista === null ? null : lista(p.lista), conferencia = l && conferir(l);
+    if (conferencia && !conferencia.recebem) falha('DISPARO_SEM_CONTATOS_INVALIDO');
+    const contatos = conferencia ? conferencia.recebem : c.naFila, comeca = enviar ? inicioEnvio(inicio) : null;
+    if (enviar) {
+      if (quemResponde !== 'donatella') falha('DISPARO_COMERCIAL_INDISPONIVEL');
+      if (!mesmaMensagemDisparo(c, modelo.id, variavel) && !testado(modelo.id)) falha('DISPARO_TESTE_PENDENTE_INVALIDO');
+      if (!contatos || p.confirmacao !== contatos) falha('DISPARO_CONFIRMACAO_INVALIDA');
+      if (contatos > regras.limiteInicial) falha('DISPARO_ACIMA_LIMITE_INVALIDO');
+    }
+    Object.assign(c, { nome, modeloId: modelo.id, modeloNome: modelo.nome, variavel, quemResponde, ritmo, naFila: contatos, situacao: !enviar ? 'rascunho' : comeca ? 'agendada' : 'enviando', inicio: enviar ? comeca ?? agora().toISOString() : inicio });
+    if (l && conferencia) Object.assign(c, { lista: l.nome, exclusoes: conferencia.exclusoes, numeros: { ...c.numeros, publico: conferencia.recebem } });
+    c.versao += enviar ? 2 : 1;
+    idempotencias.set(chave, { id: c.id, versao: c.versao });
+    return { id: c.id, versao: c.versao, situacao: c.situacao };
+  }
+
   function agir(p: Record<string, unknown>) {
     if (p.acao === 'retomar' && !envio) falha('DISPARO_ENVIO_DESLIGADO');
     const c = campanha(p.id); if (p.versao !== c.versao) falha('DISPARO_CAMPANHA_CONFLITO');
@@ -218,6 +248,7 @@ export function criarDisparosFicticios(agora: () => Date, { envio = true }: { en
       if (metodo === 'POST' && path === '/disparos/campanhas') return salvarCampanha(corpo);
       if (metodo === 'POST' && path === '/disparos/campanha/acao') return agir(corpo);
       if (metodo === 'POST' && path === '/disparos/campanha/enviar') return enviarRascunho(corpo);
+      if (metodo === 'POST' && path === '/disparos/campanha/editar') return editarCampanha(corpo);
       if (metodo === 'POST' && path === '/disparos/regras') return salvarRegras(corpo);
       return undefined;
     },

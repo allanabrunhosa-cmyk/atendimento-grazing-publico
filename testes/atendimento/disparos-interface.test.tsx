@@ -265,6 +265,105 @@ describe('tela Disparos',()=>{
   expect(f.falhar).not.toHaveBeenCalled();
  });
 
+/** Abre a edição da campanha agendada fictícia. */
+ async function editarAgendada(){
+  aba(/Campanhas/);
+  fireEvent.click(await screen.findByRole('button',{name:/Corporativo · fim de ano para empresas/}));
+  fireEvent.click(within(await screen.findByRole('region',{name:'Campanha Corporativo · fim de ano para empresas'})).getByRole('button',{name:/Editar/}));
+  await screen.findByText(/Editando a campanha agendada/);
+ }
+ it('edita a campanha agendada sem cancelar: muda hora e ritmo, e o teste feito ao agendar continua valendo',async()=>{
+  const f=fixture();await f.abrir();
+  await editarAgendada();
+  expect(screen.getByText(/Fica a lista guardada \(empresas-fim-de-ano.csv\): 148 contatos/)).toBeTruthy();
+  expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe('148 contatos');
+  expect((screen.getByRole('textbox',{name:'Nome da campanha'}) as HTMLInputElement).value).toBe('Corporativo · fim de ano para empresas');
+  fireEvent.click(screen.getByRole('button',{name:/Mensagem/}));
+  fireEvent.click(screen.getByRole('radio',{name:/^Donatella responde/}));
+  fireEvent.click(screen.getByRole('button',{name:/Envio/}));
+  expect(screen.getByText(/o teste feito ao agendar continua valendo/)).toBeTruthy();
+  expect(screen.getByText('Opcional: o template não mudou.')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Hora do envio'),{target:{value:'15:30'}});
+  fireEvent.change(screen.getByLabelText(/Ritmo/),{target:{value:'40'}});
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  expect(screen.queryByText(/Falta enviar o teste|Você trocou o template/)).toBeNull();
+  expect(screen.getByText('empresas-fim-de-ano.csv (mantida)')).toBeTruthy();
+  const salvar=screen.getByRole('button',{name:/Salvar e manter agendada/}) as HTMLButtonElement;
+  expect(salvar.disabled).toBe(true);
+  fireEvent.change(screen.getByRole('textbox',{name:/digite o número de contatos/}),{target:{value:'148'}});
+  await waitFor(()=>expect(salvar.disabled).toBe(false));
+  fireEvent.click(salvar);
+  await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Campanha alterada e agendada.'));
+  const pedido=f.buscar.mock.calls.find(([u])=>String(u).endsWith('/disparos/campanha/editar'));
+  const corpo=JSON.parse(String(pedido?.[1]?.body)) as {inicio:string};
+  expect(corpo).toMatchObject({id:'campanha-corporativo',versao:1,lista:null,modeloId:'modelo-corporativo',ritmo:40,enviar:true,confirmacao:148,quemResponde:'donatella'});
+  expect([new Date(corpo.inicio).getHours(),new Date(corpo.inicio).getMinutes()]).toEqual([15,30]);
+  const depois=await screen.findByRole('region',{name:'Campanha Corporativo · fim de ano para empresas'});
+  expect(within(depois).getByText('Agendada')).toBeTruthy();
+  expect(f.falhar).not.toHaveBeenCalled();
+ });
+
+ it('trocar o template de uma agendada pede o teste de novo; sair sem salvar não muda nada',async()=>{
+  const f=fixture();await f.abrir();
+  await editarAgendada();
+  fireEvent.click(screen.getByRole('button',{name:/Mensagem/}));
+  fireEvent.click(screen.getByRole('radio',{name:/natal_exemplo/}));
+  fireEvent.click(screen.getByRole('radio',{name:/^Donatella responde/}));
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  expect(screen.getByText(/Você trocou o template ou a variável/)).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox',{name:/digite o número de contatos/}),{target:{value:'148'}});
+  expect((screen.getByRole('button',{name:/Salvar e manter agendada/}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:/Sair sem salvar/}));
+  expect(within(await screen.findByRole('region',{name:'Campanha Corporativo · fim de ano para empresas'})).getByText('Agendada')).toBeTruthy();
+  expect(f.buscar.mock.calls.some(([u])=>String(u).endsWith('/disparos/campanha/editar'))).toBe(false);
+ });
+
+ it('tira a campanha da agenda e guarda como rascunho',async()=>{
+  const f=fixture();await f.abrir();
+  await editarAgendada();
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  fireEvent.click(screen.getByRole('button',{name:/Tirar da agenda e salvar rascunho/}));
+  await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('A campanha saiu da agenda e voltou a rascunho.'));
+  expect(within(await screen.findByRole('region',{name:'Campanha Corporativo · fim de ano para empresas'})).getByText('Rascunho')).toBeTruthy();
+ });
+
+ it('troca a lista de um rascunho pela edição',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Nova campanha/);
+  fireEvent.change(screen.getByRole('textbox',{name:'Nome da campanha'}),{target:{value:'Natal | Lista 3'}});
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:COLADA}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  await waitFor(()=>expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe('2 contatos'));
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  fireEvent.click(screen.getByRole('button',{name:/Salvar rascunho/}));
+  await waitFor(()=>expect(f.avisar).toHaveBeenCalledWith('Rascunho salvo.'));
+  fireEvent.click(within(await screen.findByRole('region',{name:'Campanha Natal | Lista 3'})).getByRole('button',{name:/Editar/}));
+  await screen.findByText(/Editando o rascunho/);
+  fireEvent.click(screen.getByText('Ou colar os números'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Números colados'}),{target:{value:'Paula; 11 97777-1111\nRui; 21 96666-2222\nSol; 31 95555-3333'}});
+  fireEvent.click(screen.getByRole('button',{name:'Usar estes números'}));
+  await waitFor(()=>expect(document.querySelector('.disparos-contagem .grande')?.textContent).toBe('3 contatos'));
+  expect(screen.getByText(/A lista nova substitui os 2 contatos guardados/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:/Revisar/}));
+  fireEvent.click(screen.getByRole('button',{name:/Salvar rascunho/}));
+  await waitFor(()=>expect(f.avisar).toHaveBeenLastCalledWith('Rascunho salvo.'));
+  const pedido=f.buscar.mock.calls.find(([u])=>String(u).endsWith('/disparos/campanha/editar'));
+  expect(JSON.parse(String(pedido?.[1]?.body))).toMatchObject({versao:1,enviar:false,lista:{nome:'Números colados',contatos:[{telefone:'5511977771111'},{telefone:'5521966662222'},{telefone:'5531955553333'}]}});
+  expect(await screen.findByText(/Números colados · 3 contatos/)).toBeTruthy();
+  expect(f.falhar).not.toHaveBeenCalled();
+ });
+
+ it('campanha enviando, pausada ou concluída não tem Editar',async()=>{
+  const f=fixture();await f.abrir();
+  aba(/Campanhas/);
+  const enviando=await screen.findByRole('region',{name:'Campanha Natal · quem comprou no Natal passado'});
+  expect(within(enviando).queryByRole('button',{name:/Editar/})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/Reativação · sem compra/}));
+  expect(within(await screen.findByRole('region',{name:/Campanha Reativação/})).queryByRole('button',{name:/Editar/})).toBeNull();
+  expect(f.falhar).not.toHaveBeenCalled();
+ });
+
  it('explica a recusa do teste para número fora da equipe',async()=>{
   const buscar=vi.fn<typeof fetch>(async u=>String(u).endsWith('/sessao')?json({usuario:{id:'ficticio',nome:'Pessoa fictícia',perfilId:'ficticio',permissoes:['configurar']},csrf:'csrf-ficticio',modo:'homologacao',escritasReais:false}):json({erro:'DISPARO_TESTE_NUMERO_INVALIDO'},400));
   const api=criarClienteOperacao(buscar,'ensaio');await api.sessao();
@@ -342,6 +441,14 @@ describe('central fictícia',()=>{
   expect(()=>c.rota('POST','/disparos/teste',url,{modeloId:'modelo-natal'})).toThrow('DISPARO_TESTE_DESLIGADO');
   expect(()=>c.rota('POST','/disparos/campanhas',url,{...base,enviar:true})).toThrow('DISPARO_ENVIO_DESLIGADO');
   expect(c.rota('POST','/disparos/campanhas',url,{...base,enviar:false})).toMatchObject({situacao:'rascunho'});
+ });
+ it('edita só rascunho e agendada, com a versão atual',()=>{
+  const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/');
+  const base={nome:'X',lista:null,modeloId:'modelo-natal',variavel:'primeiro_nome',quemResponde:'donatella',inicio:null,ritmo:30,enviar:false,confirmacao:0};
+  expect(()=>c.rota('POST','/disparos/campanha/editar',url,{...base,id:'campanha-natal',versao:3,idempotencia:'e1'})).toThrow('DISPARO_EDICAO_INVALIDA');
+  expect(()=>c.rota('POST','/disparos/campanha/editar',url,{...base,id:'campanha-corporativo',versao:0,idempotencia:'e2'})).toThrow('DISPARO_CAMPANHA_CONFLITO');
+  expect(()=>c.rota('POST','/disparos/campanha/editar',url,{...base,id:'campanha-corporativo',versao:1,enviar:true,inicio:'2026-12-20T13:00:00.000Z',confirmacao:148,idempotencia:'e3'})).toThrow('DISPARO_TESTE_PENDENTE_INVALIDO');
+  expect(c.rota('POST','/disparos/campanha/editar',url,{...base,id:'campanha-corporativo',versao:1,idempotencia:'e4'})).toMatchObject({situacao:'rascunho',versao:2});
  });
  it('recusa disparo sem teste, com confirmação errada ou acima do limite inicial',()=>{
   const c=criarDisparosFicticios(()=>new Date(agora)),url=new URL('https://x.invalid/');

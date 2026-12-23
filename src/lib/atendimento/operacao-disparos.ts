@@ -127,6 +127,15 @@ export type NovaCampanhaDisparo = {
   id: string; nome: string; lista: ListaDisparo; modeloId: string; variavel: 'primeiro_nome' | 'texto_fixo';
   quemResponde: QuemRespondeDisparo; inicio: string | null; ritmo: number; enviar: boolean; confirmacao: number; idempotencia: string;
 };
+/** Edição de rascunho ou de campanha agendada que ainda não começou. Com lista null, os
+ * contatos já conferidos ficam como estão. Com enviar false, a campanha volta a rascunho. */
+export type EdicaoCampanhaDisparo = Omit<NovaCampanhaDisparo, 'lista'> & { versao: number; lista: ListaDisparo | null };
+/** Situações em que a campanha ainda pode ser editada. */
+export const campanhaEditavelDisparo = (situacao: SituacaoCampanhaDisparo) => situacao === 'rascunho' || situacao === 'agendada';
+/** Campanha agendada que continua com o mesmo template e a mesma variável: o teste feito ao
+ * agendar ainda vale, então mudar data, hora, nome, ritmo ou lista não pede teste novo. */
+export const mesmaMensagemDisparo = (c: { situacao: SituacaoCampanhaDisparo; modeloId: string | null; variavel: string }, modeloId: string, variavel: string) =>
+  c.situacao === 'agendada' && c.modeloId === modeloId && c.variavel === variavel;
 
 /** Linhas que uma lista pode ter. O limite por campanha fica nas Regras. */
 export const LIMITE_LISTA_DISPARO = 5000;
